@@ -48,7 +48,10 @@ class _RoleGuardState extends State<RoleGuard> {
         return;
       }
 
-      final role = await DI.authRepo.getUserRole() ?? await DI.userRepo.getUserRole(user.id);
+      final phone = user.phone;
+      final role = await DI.authRepo.getUserRole() ??
+          (phone != null ? await DI.userRepo.getUserRoleByPhone(phone) : null) ??
+          await DI.userRepo.getUserRole(user.id);
       final metaRole = (user.appMetadata['role'] ?? user.userMetadata?['role'])?.toString().toUpperCase();
 
       // Normalize required role for comparison
@@ -67,30 +70,32 @@ class _RoleGuardState extends State<RoleGuard> {
             metaRole == 'FEDERATION_ADMIN';
       }
 
-      // CUSTOMER route: An authenticated user who is not explicitly an Admin is authorized for Customer
-      // (especially for onboarding and initial registration).
+      // CUSTOMER route: Strictly disallow workers and admins
       if (!authorized && required == 'CUSTOMER') {
-        final isAdmin = roleUpper == 'ADMIN' ||
+        final isOtherRole = roleUpper == 'ADMIN' ||
             roleUpper == 'SUPER_ADMIN' ||
             roleUpper == 'FEDERATION_ADMIN' ||
+            roleUpper == 'WORKER' ||
             metaRole == 'ADMIN' ||
             metaRole == 'SUPER_ADMIN' ||
-            metaRole == 'FEDERATION_ADMIN';
-        if (!isAdmin && (roleUpper == null || roleUpper == 'CUSTOMER')) {
+            metaRole == 'FEDERATION_ADMIN' ||
+            metaRole == 'WORKER';
+        if (!isOtherRole && (roleUpper == null || roleUpper == 'CUSTOMER')) {
           authorized = true;
         }
       }
 
-      // WORKER route: An authenticated user registering as a worker is authorized
-      // unless they are already an Admin.
+      // WORKER route: Strictly disallow customers and admins
       if (!authorized && required == 'WORKER') {
-        final isAdmin = roleUpper == 'ADMIN' ||
+        final isOtherRole = roleUpper == 'ADMIN' ||
             roleUpper == 'SUPER_ADMIN' ||
             roleUpper == 'FEDERATION_ADMIN' ||
+            roleUpper == 'CUSTOMER' ||
             metaRole == 'ADMIN' ||
             metaRole == 'SUPER_ADMIN' ||
-            metaRole == 'FEDERATION_ADMIN';
-        if (!isAdmin && (roleUpper == null || roleUpper == 'CUSTOMER' || roleUpper == 'WORKER')) {
+            metaRole == 'FEDERATION_ADMIN' ||
+            metaRole == 'CUSTOMER';
+        if (!isOtherRole && (roleUpper == null || roleUpper == 'WORKER')) {
           authorized = true;
         }
       }

@@ -76,7 +76,7 @@ class _SplashScreenState extends State<SplashScreen> {
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                  content: Text('Access denied: This Google account is registered as a Worker Partner. Please use the Worker portal.'),
+                  content: Text('Access denied: This account is registered as a Worker Partner. Please use the Worker portal.'),
                   backgroundColor: AppColors.error,
                 ),
               );
@@ -88,7 +88,7 @@ class _SplashScreenState extends State<SplashScreen> {
             if (mounted) {
               ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(
-                  content: Text('Access denied: This Google account is registered as a Customer. Please use the Customer portal.'),
+                  content: Text('Access denied: This account is registered as a Customer. Please use the Customer portal.'),
                   backgroundColor: AppColors.error,
                 ),
               );

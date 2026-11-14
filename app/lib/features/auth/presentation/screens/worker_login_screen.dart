@@ -85,11 +85,26 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
           final userId = user?.id ?? 'worker_$cleanPhone';
 
           // Authoritative cross-role protection:
-          // Check if this account is registered as an Administrator.
-          final existingRole = await DI.authRepo.getUserRole() ?? await DI.userRepo.getUserRole(userId);
-          if (existingRole != null && (existingRole.toUpperCase() == 'ADMIN' || existingRole.toUpperCase() == 'SUPER_ADMIN' || existingRole.toUpperCase() == 'FEDERATION_ADMIN')) {
+          // Check if this account is registered as another role (Customer or Administrator).
+          final existingRole = await DI.userRepo.getUserRoleByPhone(cleanPhone) ??
+              await DI.authRepo.getUserRole() ??
+              await DI.userRepo.getUserRole(userId);
+
+          if (existingRole != null) {
+            final upper = existingRole.toUpperCase();
+            if (upper == 'CUSTOMER') {
+              await DI.authRepo.logout();
+              throw Exception('Access denied: This phone number is registered as a Customer. Please use the Customer portal to sign in.');
+            }
+            if (upper == 'ADMIN' || upper == 'SUPER_ADMIN' || upper == 'FEDERATION_ADMIN') {
+              await DI.authRepo.logout();
+              throw Exception('Access denied: This phone number is registered as a Cooperative Administrator. Please use the Administrator portal to sign in.');
+            }
+          }
+
+          if (LocalStorageService.getBool('customer_is_complete_$cleanPhone') == true) {
             await DI.authRepo.logout();
-            throw Exception('Access denied: This phone number is registered as a Cooperative Administrator. Please use the Administrator portal to sign in.');
+            throw Exception('Access denied: This phone number is registered as a Customer. Please use the Customer portal to sign in.');
           }
 
           try {
@@ -179,7 +194,8 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
         final userId = user.id;
 
         // Authoritative cross-role protection:
-        final existingRole = await DI.userRepo.getUserRole(userId);
+        final existingRole = await DI.userRepo.getUserRole(userId) ??
+            (user.phone != null ? await DI.userRepo.getUserRoleByPhone(user.phone!) : null);
         if (existingRole != null && existingRole.toUpperCase() != 'WORKER') {
           await DI.authRepo.logout();
           final roleName = existingRole.toUpperCase() == 'CUSTOMER' ? 'Customer' : 'Cooperative Administrator';

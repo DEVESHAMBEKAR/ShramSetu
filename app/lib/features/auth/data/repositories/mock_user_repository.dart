@@ -99,6 +99,20 @@ class MockUserRepository implements IUserRepository {
   }
 
   @override
+  Future<String?> getUserRoleByPhone(String phone) async {
+    final clean = phone.replaceAll(RegExp(r'\D'), '');
+    for (final entry in _mockUsers.entries) {
+      final p = (entry.value['phone'] as String? ?? '').replaceAll(RegExp(r'\D'), '');
+      if (p.isNotEmpty && clean.isNotEmpty) {
+        if (p == clean || (p.endsWith(clean) && clean.length >= 10) || (clean.endsWith(p) && p.length >= 10)) {
+          return entry.value['role'] as String?;
+        }
+      }
+    }
+    return null;
+  }
+
+  @override
   Future<Map<String, dynamic>?> getUserProfile(String userId) async {
     if (_mockUsers.containsKey(userId)) {
       return _mockUsers[userId];

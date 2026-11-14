@@ -14,6 +14,9 @@ abstract class IUserRepository {
   /// Get the role of the current user.
   Future<String?> getUserRole(String userId);
 
+  /// Get the role of a user by their phone number (authoritative cross-role protection).
+  Future<String?> getUserRoleByPhone(String phone);
+
   /// Get the user profile record from the users table.
   Future<Map<String, dynamic>?> getUserProfile(String userId);
 

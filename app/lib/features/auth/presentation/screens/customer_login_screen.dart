@@ -6,6 +6,7 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../features/customer/data/models/customer_profile.dart';
 import '../../../../core/utils/phone_number_util.dart';
+import '../../../../core/services/local_storage_service.dart';
 import '../../../../shared/widgets/google_sign_in_button.dart';
 import '../../data/repositories/mock_auth_repository.dart';
 
@@ -83,11 +84,26 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
           final userId = user?.id ?? 'customer_$phone';
 
           // Authoritative cross-role protection:
-          // Check if this account is already registered with an admin role.
-          final existingRole = await DI.authRepo.getUserRole() ?? await DI.userRepo.getUserRole(userId);
-          if (existingRole != null && (existingRole.toUpperCase() == 'ADMIN' || existingRole.toUpperCase() == 'SUPER_ADMIN' || existingRole.toUpperCase() == 'FEDERATION_ADMIN')) {
+          // Check if this account is already registered with another role (Worker or Administrator).
+          final existingRole = await DI.userRepo.getUserRoleByPhone(phone) ??
+              await DI.authRepo.getUserRole() ??
+              await DI.userRepo.getUserRole(userId);
+
+          if (existingRole != null) {
+            final upper = existingRole.toUpperCase();
+            if (upper == 'WORKER') {
+              await DI.authRepo.logout();
+              throw Exception('Access denied: This phone number is registered as a Worker Partner. Please use the Worker portal to sign in.');
+            }
+            if (upper == 'ADMIN' || upper == 'SUPER_ADMIN' || upper == 'FEDERATION_ADMIN') {
+              await DI.authRepo.logout();
+              throw Exception('Access denied: This phone number is registered as a Cooperative Administrator. Please use the Administrator portal to sign in.');
+            }
+          }
+
+          if (LocalStorageService.getBool('worker_registered_$phone') == true) {
             await DI.authRepo.logout();
-            throw Exception('Access denied: This phone number is registered as a Cooperative Administrator. Please use the Administrator portal to sign in.');
+            throw Exception('Access denied: This phone number is registered as a Worker Partner. Please use the Worker portal to sign in.');
           }
 
           // 1. Check if customer already exists (by userId or phone)
@@ -175,7 +191,8 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
         final userId = user.id;
 
         // Authoritative cross-role protection:
-        final existingRole = await DI.userRepo.getUserRole(userId);
+        final existingRole = await DI.userRepo.getUserRole(userId) ??
+            (user.phone != null ? await DI.userRepo.getUserRoleByPhone(user.phone!) : null);
         if (existingRole != null && existingRole.toUpperCase() != 'CUSTOMER') {
           await DI.authRepo.logout();
           final roleName = existingRole.toUpperCase() == 'WORKER' ? 'Worker Partner' : 'Cooperative Administrator';

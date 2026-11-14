@@ -172,6 +172,59 @@ class SupabaseUserRepository implements IUserRepository {
   }
 
   @override
+  Future<String?> getUserRoleByPhone(String phone) async {
+    final clean = PhoneNumberUtil.cleanIndianPhone(phone);
+    if (clean.isEmpty) return null;
+
+    // 1. Authoritative check in public.users table across all Indian phone formats
+    try {
+      final response = await _client
+          .from('users')
+          .select('role')
+          .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
+          .maybeSingle();
+      if (response != null && response['role'] != null) {
+        final dbRole = response['role'].toString().trim().toUpperCase();
+        if (dbRole.isNotEmpty) {
+          LocalStorageService.setString('user_role_$clean', dbRole);
+          return dbRole;
+        }
+      }
+    } catch (_) {}
+
+    // 2. Check public.workers table in case worker record exists
+    try {
+      final userRow = await _client
+          .from('users')
+          .select('id, role')
+          .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
+          .maybeSingle();
+      if (userRow != null && userRow['id'] != null) {
+        final dbId = userRow['id'] as String;
+        final w = await _client.from('workers').select('id').eq('id', dbId).maybeSingle();
+        if (w != null) {
+          LocalStorageService.setString('user_role_$clean', 'WORKER');
+          return 'WORKER';
+        }
+      }
+    } catch (_) {}
+
+    // 3. Fallback to local persistent cache
+    final cachedRole = LocalStorageService.getString('user_role_$clean');
+    if (cachedRole != null && cachedRole.isNotEmpty) {
+      return cachedRole.toUpperCase();
+    }
+    if (LocalStorageService.getBool('worker_registered_$clean') == true) {
+      return 'WORKER';
+    }
+    if (LocalStorageService.getBool('customer_is_complete_$clean') == true) {
+      return 'CUSTOMER';
+    }
+
+    return null;
+  }
+
+  @override
   Future<Map<String, dynamic>?> getUserProfile(String userId) async {
     try {
       final response = await _client
@@ -232,15 +285,31 @@ class SupabaseUserRepository implements IUserRepository {
     final trimmedPhone = phone.trim();
 
     try {
-      // Check if user record already exists
-      final existing = await _client
+      // Check if user record already exists (first by ID, then by phone)
+      var existing = await _client
           .from('users')
           .select('id, full_name, role, phone, email, avatar_url')
           .eq('id', safeUserId)
           .maybeSingle();
 
+      final cleanDigits = PhoneNumberUtil.cleanIndianPhone(trimmedPhone);
+      if (existing == null && cleanDigits.isNotEmpty) {
+        try {
+          existing = await _client
+              .from('users')
+              .select('id, full_name, role, phone, email, avatar_url')
+              .or('phone.eq.$cleanDigits,phone.eq.+91$cleanDigits,phone.eq.91$cleanDigits')
+              .maybeSingle();
+        } catch (_) {}
+      }
+
       if (existing != null) {
+        final targetId = existing['id'] as String;
         final existingName = existing['full_name'] as String?;
+        final existingRole = (existing['role'] as String?)?.toUpperCase() ?? role;
+        if (cleanDigits.isNotEmpty) {
+          LocalStorageService.setString('user_role_$cleanDigits', existingRole);
+        }
         final updates = <String, dynamic>{
           'updated_at': DateTime.now().toIso8601String(),
         };
@@ -266,7 +335,7 @@ class SupabaseUserRepository implements IUserRepository {
               : (effectiveEmail != null ? effectiveEmail.split('@').first : 'User');
         }
 
-        await _client.from('users').update(updates).eq('id', safeUserId);
+        await _client.from('users').update(updates).eq('id', targetId);
       } else {
         final effectiveName = (fullName != null && fullName.isNotEmpty)
             ? fullName

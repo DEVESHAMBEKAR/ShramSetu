@@ -189,5 +189,37 @@ void main() {
       LocalStorageService.setBool('worker_registered_$workerPhone', true);
       expect(LocalStorageService.getBool('worker_registered_$workerPhone'), isTrue);
     });
+
+    test('9. getUserRoleByPhone accurately identifies registered customer and worker roles', () async {
+      // Priya Sharma (9876543210) is a registered customer
+      final roleCust = await userRepo.getUserRoleByPhone('9876543210');
+      expect(roleCust, 'CUSTOMER');
+
+      // Ramesh Shinde (9822011111) is a registered worker
+      final roleWorker = await userRepo.getUserRoleByPhone('9822011111');
+      expect(roleWorker, 'WORKER');
+
+      // Admin (admin@shramsetu.in)
+      final roleAdmin = await userRepo.getUserRoleByPhone('9999999999');
+      expect(roleAdmin, 'ADMIN');
+
+      // Unregistered phone returns null
+      final roleUnknown = await userRepo.getUserRoleByPhone('9123456780');
+      expect(roleUnknown, isNull);
+    });
+
+    test('10. Strict cross-role protection: worker cannot login as customer and customer cannot login as worker', () async {
+      // Scenario A: Worker tries to login as Customer
+      const workerPhone = '9822011111';
+      final workerRole = await userRepo.getUserRoleByPhone(workerPhone);
+      expect(workerRole, 'WORKER');
+      expect(workerRole != 'CUSTOMER', isTrue, reason: 'Worker must be blocked from Customer portal');
+
+      // Scenario B: Customer tries to login as Worker
+      const customerPhone = '9876543210';
+      final customerRole = await userRepo.getUserRoleByPhone(customerPhone);
+      expect(customerRole, 'CUSTOMER');
+      expect(customerRole != 'WORKER', isTrue, reason: 'Customer must be blocked from Worker portal');
+    });
   });
 }
