@@ -9,6 +9,7 @@ import '../../data/models/customer_models.dart';
 import '../../../booking/data/models/booking_models.dart';
 import '../../../booking/presentation/screens/booking_date_time_screen.dart';
 import '../../../../shared/widgets/shramsetu_brand_mark.dart';
+import '../../../../core/localization/locale_controller.dart';
 
 class WorkerProfileScreen extends StatefulWidget {
   final Worker worker;
@@ -168,7 +169,11 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                     ),
                   ),
                   Text(
-                    'नागरिक सेवा हमी कायदा अंतर्गत प्रमाणीकृत',
+                    LocaleController.instance.isMarathi
+                        ? 'नागरिक सेवा हमी कायदा अंतर्गत प्रमाणीकृत'
+                        : (LocaleController.instance.isHindi
+                            ? 'नागरिक सेवा गारंटी अधिनियम अंतर्गत प्रमाणित'
+                            : 'Certified under Public Services Guarantee Act'),
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.8),
                       fontSize: 8.5,
@@ -688,7 +693,11 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                           ),
                         ),
                         Text(
-                          'शासकीय राजपत्रातील प्रमाणित दर • Standardized pricing',
+                          LocaleController.instance.isMarathi
+                              ? 'शासकीय राजपत्रातील प्रमाणित दर'
+                              : (LocaleController.instance.isHindi
+                                  ? 'शासकीय राजपत्र प्रमाणित दर'
+                                  : 'Gazette Approved Standardized Pricing'),
                           style: AppTypography.labelSm.copyWith(
                             color: AppColors.onSurfaceVariant,
                             fontSize: 9.5,
@@ -733,7 +742,11 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'तपासणी व प्राथमिक निदान (Diagnostic)',
+                          LocaleController.instance.isMarathi
+                              ? 'तपासणी व प्राथमिक निदान'
+                              : (LocaleController.instance.isHindi
+                                  ? 'जांच एवं प्राथमिक निदान'
+                                  : 'Inspection & Diagnostic'),
                           style: AppTypography.labelMd.copyWith(
                             color: AppColors.onSurface,
                             fontWeight: FontWeight.w600,
@@ -1286,7 +1299,11 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                   children: [
                     Flexible(
                       child: Text(
-                        'Book at Gazette Tariff (कारीगर निवडा)',
+                        LocaleController.instance.isMarathi
+                            ? 'कारीगर निवडा (राजपत्र दर)'
+                            : (LocaleController.instance.isHindi
+                                ? 'कारीगर चुनें (राजपत्र दर)'
+                                : 'Book at Gazette Tariff'),
                         style: AppTypography.labelMd.copyWith(
                           color: AppColors.onPrimary,
                           fontWeight: FontWeight.bold,

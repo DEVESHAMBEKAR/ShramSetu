@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'local_storage_service_stub.dart'
     if (dart.library.html) 'local_storage_service_web.dart' as platform;
 
@@ -19,6 +20,22 @@ class LocalStorageService {
 
   static void setBool(String key, bool value) {
     setString(key, value ? 'true' : 'false');
+  }
+
+  static List<String>? getStringList(String key) {
+    final val = getString(key);
+    if (val == null || val.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(val);
+      if (decoded is List) {
+        return decoded.map((e) => e.toString()).toList();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  static void setStringList(String key, List<String> value) {
+    setString(key, jsonEncode(value));
   }
 
   static void clear() => platform.LocalStoragePlatform.clear();

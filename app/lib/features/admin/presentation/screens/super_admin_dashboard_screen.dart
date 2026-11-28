@@ -5,6 +5,7 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../shared/widgets/shramsetu_brand_mark.dart';
+import 'admin_complaints_screen.dart';
 
 /// Super Admin Dashboard — enterprise governance-grade administration console.
 /// Displays REAL Supabase data, no hardcoded statistics.
@@ -58,6 +59,10 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
       final bookings = await client.getBookings();
       final payments = await client.getPayments();
       final complaints = await client.getComplaints();
+      List<Map<String, dynamic>> areaTickets = [];
+      try {
+        areaTickets = await client.getAreaChangeTickets();
+      } catch (_) {}
 
       if (mounted) {
         setState(() {
@@ -70,7 +75,7 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
           _completedBookings = bookings.where((b) => b.status.name.toLowerCase() == 'completed').length;
           _cancelledBookings = bookings.where((b) => b.status.name.toLowerCase() == 'cancelled').length;
           _totalPayments = payments.length;
-          _totalComplaints = complaints.length;
+          _totalComplaints = complaints.length + areaTickets.length;
           _totalAdmins = 1; // At least the current admin
           _totalFederations = 5; // Will be fetched from federations table
           _activeFederations = 5;
@@ -283,33 +288,46 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
         _buildStatCard('Completed', '$_completedBookings', Icons.check_circle, const Color(0xFF10B981)),
         _buildStatCard('Cancelled', '$_cancelledBookings', Icons.cancel, const Color(0xFFEF4444)),
         _buildStatCard('Payments', '$_totalPayments', Icons.payment, const Color(0xFF8B5CF6)),
-        _buildStatCard('Complaints', '$_totalComplaints', Icons.report_problem, const Color(0xFFF59E0B)),
+        _buildStatCard(
+          'Complaints & Tickets',
+          '$_totalComplaints',
+          Icons.support_agent,
+          const Color(0xFFF59E0B),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AdminComplaintsScreen(isSuperAdmin: true)),
+          ),
+        ),
       ],
     );
   }
 
-  Widget _buildStatCard(String label, String value, IconData icon, Color color) {
-    return Container(
-      width: MediaQuery.of(context).size.width > 600 ? 160 : (MediaQuery.of(context).size.width - 56) / 2,
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF111827),
-        borderRadius: AppRadius.radiusMd,
-        border: Border.all(color: const Color(0xFF1F2937)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Icon(icon, color: color, size: 18),
-              Text(value, style: AppTypography.titleMd.copyWith(color: Colors.white, fontWeight: FontWeight.bold)),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(label, style: AppTypography.labelSm.copyWith(color: Colors.white54, fontSize: 10)),
-        ],
+  Widget _buildStatCard(String label, String value, IconData icon, Color color, {VoidCallback? onTap}) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: AppRadius.radiusMd,
+      child: Container(
+        width: MediaQuery.of(context).size.width > 600 ? 160 : (MediaQuery.of(context).size.width - 56) / 2,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFF111827),
+          borderRadius: AppRadius.radiusMd,
+          border: Border.all(color: onTap != null ? color.withValues(alpha: 0.5) : const Color(0xFF1F2937)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Icon(icon, color: color, size: 18),
+                Text(value, style: AppTypography.titleMd.copyWith(color: Colors.white, fontWeight: FontWeight.bold)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(label, style: AppTypography.labelSm.copyWith(color: Colors.white54, fontSize: 10)),
+          ],
+        ),
       ),
     );
   }

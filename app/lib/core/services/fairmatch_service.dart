@@ -42,8 +42,13 @@ class FairMatchService implements IFairMatchService {
         limit: limit,
       );
 
+      // Strictly filter to within 3.5 km dispatch radius when coordinates are available
+      final withinRadius = (customerLat != null && customerLng != null)
+          ? results.where((res) => res.worker.distanceKm <= FairMatchConfig.operationalRadiusKm).toList()
+          : results;
+
       // Enhance workers with customer-friendly explanation tags
-      return results.map((res) {
+      return withinRadius.map((res) {
         final friendlyTags = getCustomerFriendlyExplanations(res);
         final updatedWorker = Worker(
           id: res.worker.id,

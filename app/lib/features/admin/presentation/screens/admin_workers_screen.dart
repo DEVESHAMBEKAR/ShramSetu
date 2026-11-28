@@ -3,6 +3,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/config/app_config.dart';
 import '../../../../core/models/federation_models.dart';
 import '../../../../core/services/india_geography_service.dart';
 import '../../../worker/data/models/worker_models.dart';
@@ -33,6 +34,7 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
   String? _selectedArea;
   String _sortBy = 'recent'; // 'recent', 'oldest', 'name_asc', 'name_desc', 'federation', 'location', 'rating', 'experience'
   bool _showAdvancedFilters = false;
+  List<Map<String, dynamic>> _pendingAreaTickets = [];
 
   @override
   void initState() {
@@ -140,6 +142,13 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
     setState(() {
       _workersFuture = DI.adminRepo.getWorkers();
     });
+    DI.adminRepo.getAreaChangeTickets().then((tickets) {
+      if (mounted) {
+        setState(() {
+          _pendingAreaTickets = tickets.where((t) => t['status'] == 'PENDING').toList();
+        });
+      }
+    }).catchError((_) {});
   }
 
   Future<void> _openDetailScreen(WorkerProfile worker) async {
@@ -369,6 +378,24 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
         }
 
         final rawWorkers = snapshot.data ?? [];
+        final seenWorkerIds = <String>{};
+        final seenWorkerPhones = <String>{};
+        final seenWorkerNames = <String>{};
+        final uniqueRawWorkers = <WorkerProfile>[];
+        for (final w in rawWorkers) {
+          if (!AppConfig.useMockData && (w.id.startsWith('w10') || (w.id.length <= 4 && w.id.toUpperCase().startsWith('W')))) {
+            continue;
+          }
+          if (seenWorkerIds.contains(w.id)) continue;
+          if (w.phone.isNotEmpty && w.phone != 'Unknown' && seenWorkerPhones.contains(w.phone)) continue;
+          final lower = w.name.trim().toLowerCase();
+          if (lower.isNotEmpty && lower != 'unknown' && !lower.startsWith('user ') && seenWorkerNames.contains(lower)) continue;
+          seenWorkerIds.add(w.id);
+          if (w.phone.isNotEmpty && w.phone != 'Unknown') seenWorkerPhones.add(w.phone);
+          if (lower.isNotEmpty && lower != 'unknown') seenWorkerNames.add(lower);
+          uniqueRawWorkers.add(w);
+        }
+
         // STRICT FEDERATION ACCESS ISOLATION AT THE ROOT:
         // A Federation Admin can ONLY view and count workers from their own assigned federation.
         final List<WorkerProfile> allWorkers;
@@ -377,7 +404,7 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
           if (scopedIds.isEmpty) {
             allWorkers = [];
           } else {
-            allWorkers = rawWorkers.where((w) {
+            allWorkers = uniqueRawWorkers.where((w) {
               String fedId = w.federationRefId ?? '';
               if (fedId.isEmpty) {
                 fedId = FederationModel.resolveFederation(
@@ -393,7 +420,7 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
             }).toList();
           }
         } else {
-          allWorkers = rawWorkers;
+          allWorkers = uniqueRawWorkers;
         }
 
         final pendingWorkers = allWorkers.where((w) => w.verificationStatus == VerificationStatus.pending).toList();
@@ -564,6 +591,30 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
 
               // Active filter chips (ONLY shown for Super Admin when filters are active)
               if (_isSuperAdmin && _hasActiveFilters) _buildActiveFilterChipsBar(filteredList.length),
+
+              // Notice when workers have raised an Area Change Ticket
+              if (_pendingAreaTickets.isNotEmpty)
+                Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF8E1),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFFFB74D)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.assignment_late, size: 18, color: Color(0xFFE65100)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${_pendingAreaTickets.length} worker(s) raised an Area Change Ticket. Tap a highlighted worker below to review and approve/reject.',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFBF360C)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
 
               _buildFilterBar(
                 allCount: allWorkers.length,
@@ -1062,6 +1113,7 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
     final status = worker.verificationStatus;
     final isPending = status == VerificationStatus.pending;
     final isUnderReview = status == VerificationStatus.underReview;
+    final hasPendingAreaTicket = _pendingAreaTickets.any((t) => t['worker_id'] == worker.id);
 
     return InkWell(
       onTap: () => _openDetailScreen(worker),
@@ -1073,8 +1125,10 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: isPending || isUnderReview ? const Color(0xFFFFB74D) : AppColors.outlineVariant,
-            width: isPending || isUnderReview ? 1.5 : 1,
+            color: hasPendingAreaTicket
+                ? const Color(0xFFE65100)
+                : (isPending || isUnderReview ? const Color(0xFFFFB74D) : AppColors.outlineVariant),
+            width: hasPendingAreaTicket ? 2 : (isPending || isUnderReview ? 1.5 : 1),
           ),
           boxShadow: [
             BoxShadow(
@@ -1087,6 +1141,34 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            if (hasPendingAreaTicket) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFF8E1),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFFB74D)),
+                ),
+                child: const Row(
+                  children: [
+                    Icon(Icons.assignment_late, size: 14, color: Color(0xFFE65100)),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Area Change Ticket Pending • Tap to Review & Resolve',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFFBF360C),
+                        ),
+                      ),
+                    ),
+                    Icon(Icons.chevron_right, size: 16, color: Color(0xFFBF360C)),
+                  ],
+                ),
+              ),
+            ],
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

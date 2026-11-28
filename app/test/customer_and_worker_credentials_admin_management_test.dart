@@ -119,5 +119,52 @@ void main() {
       expect(updatedWorker.phone, equals('9888877777'));
       expect(updatedWorker.email, equals('santosh.master@shramsetu.in'));
     });
+
+    test('5. Complaints & Support Hub: Admin can fetch complaints and raised area change tickets', () async {
+      final adminRepo = MockAdminRepository();
+      final complaints = await adminRepo.getComplaints();
+      final tickets = await adminRepo.getAreaChangeTickets();
+
+      expect(complaints, isNotEmpty);
+      expect(tickets, isNotEmpty);
+      expect(complaints.first.subject, isNotEmpty);
+      expect(tickets.first['status'], equals('PENDING'));
+      expect(tickets.first['requested_areas'], isA<List>());
+    });
+
+    test('6. Raised Ticket Resolution: Admin approves ticket and worker service areas are updated', () async {
+      final adminRepo = MockAdminRepository();
+      final workerRepo = MockWorkerRepository();
+      const workerId = 'ambekar-devesh-pune-uid';
+
+      // Ensure ticket exists
+      final tickets = await adminRepo.getAreaChangeTickets();
+      final ticket = tickets.firstWhere(
+        (t) => t['worker_id'] == workerId || t['worker_id'] == '19b8e615-d600-4945-8ecf-173a6e6d079e' || t['worker_name'] == 'Devesh',
+        orElse: () => tickets.first,
+      );
+      final ticketId = ticket['id'] as String;
+      final effectiveWorkerId = ticket['worker_id'] as String? ?? workerId;
+      final requestedAreas = List<String>.from(ticket['requested_areas'] as List);
+
+      // Approve ticket
+      await adminRepo.resolveAreaChangeTicket(
+        ticketId: ticketId,
+        workerId: effectiveWorkerId,
+        isApproved: true,
+        approvedAreas: requestedAreas,
+        remarks: 'Approved by admin for expansion',
+      );
+
+      // Verify ticket marked approved
+      final updatedTickets = await adminRepo.getAreaChangeTickets();
+      final updatedTicket = updatedTickets.firstWhere((t) => t['id'] == ticketId);
+      expect(updatedTicket['status'], equals('APPROVED'));
+      expect(updatedTicket['admin_remarks'], equals('Approved by admin for expansion'));
+
+      // Verify worker's operating areas updated
+      final worker = await workerRepo.getWorkerProfile(workerId);
+      expect(worker.serviceAreas, equals(requestedAreas));
+    });
   });
 }

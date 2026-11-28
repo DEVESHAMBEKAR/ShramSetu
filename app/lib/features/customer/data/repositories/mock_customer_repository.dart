@@ -20,6 +20,30 @@ class MockCustomerRepository implements ICustomerRepository {
   List<Worker> get workers => _mockWorkers;
 
   static final List<Worker> _mockWorkers = [
+    // 0. Registered Worker: Devesh (Sinhagad Road / Vadgaon Budruk, Pune - Plumbing)
+    const Worker(
+      id: '19b8e615-d600-4945-8ecf-173a6e6d079e',
+      name: 'Devesh',
+      categoryId: 'c2',
+      rate: 349,
+      rating: 4.88,
+      reviewCount: 28,
+      jobsCompleted: 35,
+      distanceKm: 0.7,
+      experience: '5 Years exp',
+      availability: 'Available Today',
+      specializations: ['Plumbing & Pipe Fitting', 'Leak Detection', 'Tap & Sanitary Repair'],
+      locationTag: 'Sinhagad Road, Pune',
+      imageUrl: 'https://lh3.googleusercontent.com/aida-public/AB6AXuCFWmnrpgJ4kd56nQH1OgpgB-Go8-4UJrte6eOqT6EXAvAeIC-ldV519i-40O0beZWiHN1I8tEP73Fgfr5k494CA9lm4PpYPy4-GUwbsZBPVsdV5iUEJG5mTHa9vUJlAyqPgr8sNunCXE3JpT34qQKh5p-pL5Rc7v98w1BlDg8ls00g9yw6owMLyeUPWbh9_dF_WmJtMZKum-FX-vv0YUZdr5X6RhdMkEICHMX_9eibi7oiEEgKDe9hJw',
+      customTag: 'Union Certified Artisan',
+      bio: 'Verified artisan registered with Pune District Labour Cooperative Federation. Specializes in sanitary fittings, pipe repairs, and home maintenance along Sinhagad Road, Vadgaon Budruk, and Katraj.',
+      federationId: 'FED-PUN-2024-1986',
+      insuranceAmount: 'Up to ₹1,50,000',
+      languages: ['मराठी', 'हिंदी', 'English'],
+      serviceAreas: ['Sinhagad Road', 'Vadgaon Budruk', 'Katraj & Dhankawadi, Pune', 'Pune', 'All Areas'],
+      isUnionGold: true,
+      isCoopMaster: true,
+    ),
     // 1. Registered Worker: Rahul Patil (Kothrud, Pune - Plumbing)
     const Worker(
       id: 'w101',
@@ -467,14 +491,16 @@ class MockCustomerRepository implements ICustomerRepository {
 
     if (serviceArea != null && serviceArea.isNotEmpty && serviceArea != 'All Areas') {
       final areaLower = serviceArea.toLowerCase().trim();
-      filtered = filtered.where((w) {
-        return w.serviceAreas.any((a) =>
+      final areaFiltered = filtered.where((w) {
+        final matchesArea = w.serviceAreas.any((a) =>
           a.toLowerCase().contains(areaLower) || a.toLowerCase().contains('all areas')
         );
+        final matchesTag = w.locationTag.toLowerCase().contains(areaLower);
+        final isNearby = w.distanceKm <= 3.5;
+        return matchesArea || matchesTag || isNearby;
       }).toList();
-      // If service area was explicitly requested and no workers match, return empty
-      if (filtered.isEmpty) {
-        return [];
+      if (areaFiltered.isNotEmpty) {
+        filtered = areaFiltered;
       }
     }
 
@@ -489,33 +515,8 @@ class MockCustomerRepository implements ICustomerRepository {
       }
     }
 
-    if (filtered.isNotEmpty) {
-      return filtered;
-    }
-
-    return _mockWorkers.map((w) => Worker(
-      id: w.id,
-      name: w.name,
-      categoryId: serviceId,
-      rate: w.rate,
-      rating: w.rating,
-      reviewCount: w.reviewCount,
-      jobsCompleted: w.jobsCompleted,
-      distanceKm: w.distanceKm,
-      experience: w.experience,
-      availability: 'Available Today',
-      specializations: w.specializations,
-      locationTag: w.locationTag,
-      imageUrl: w.imageUrl,
-      customTag: w.customTag,
-      bio: w.bio,
-      federationId: w.federationId,
-      insuranceAmount: w.insuranceAmount,
-      languages: w.languages,
-      serviceAreas: w.serviceAreas,
-      isUnionGold: w.isUnionGold,
-      isCoopMaster: w.isCoopMaster,
-    )).toList();
+    // Strictly return only workers matching the requested service trade - never morph unrelated trades!
+    return filtered;
   }
 
   @override
@@ -529,13 +530,20 @@ class MockCustomerRepository implements ICustomerRepository {
     String? notes,
     String bookingType = 'NORMAL',
     String paymentMethod = 'RAZORPAY',
+    String? customerId,
   }) async {
     await Future.delayed(const Duration(milliseconds: 300));
-    final worker = workers.firstWhere((w) => w.id == workerId, orElse: () => workers.first);
+    final eligible = await getEligibleWorkers(serviceId);
+    final worker = eligible.firstWhere(
+      (w) => w.id == workerId,
+      orElse: () => eligible.isNotEmpty
+          ? eligible.first
+          : throw Exception('No eligible verified worker available within 3.5 km for this service.'),
+    );
     final category = categories.firstWhere((c) => c.id == serviceId, orElse: () => categories.first);
 
     return SharedBookingStore.instance.createBooking(
-      workerId: workerId,
+      workerId: worker.id,
       serviceId: serviceId,
       serviceName: category.name,
       workerName: worker.name,

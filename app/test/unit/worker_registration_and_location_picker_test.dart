@@ -27,7 +27,16 @@ void main() {
       final worker = WorkerProfile(
         id: 'w-1',
         name: 'Ganesh Shinde',
+        profileImage: '',
         phone: '9876543210',
+        skills: const ['Plumbing & Pipe Fitting'],
+        rating: 4.8,
+        completedJobs: 12,
+        earnings: 12000.0,
+        isVerified: false,
+        isAvailable: true,
+        guildName: 'Ahmednagar Artisan Federation',
+        guildId: 'GUILD-AHM-01',
         district: 'Ahmednagar',
         city: 'Savedi',
         serviceLocation: 'Savedi, Ahmednagar',
@@ -36,7 +45,6 @@ void main() {
         experience: '3 Years',
         verificationStatus: VerificationStatus.pending,
         federationRefId: 'fed_nagar_01',
-        federationName: 'Ahmednagar Artisan Federation',
       );
 
       expect(worker.verificationStatus, VerificationStatus.pending);

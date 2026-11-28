@@ -30,6 +30,7 @@ abstract class ICustomerRepository {
     String? notes,
     String bookingType = 'NORMAL',
     String paymentMethod = 'RAZORPAY',
+    String? customerId,
   });
 
   /// Get the authenticated customer's booking history

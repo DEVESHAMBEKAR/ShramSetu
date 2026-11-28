@@ -332,7 +332,43 @@ class MockWorkerRepository implements IWorkerRepository {
     );
   }
 
-  static final List<Map<String, dynamic>> mockAreaTickets = [];
+  @override
+  Future<void> updateWorkerTrade(String workerId, String trade) async {
+    currentWorker = currentWorker.copyWith(
+      trade: trade.trim(),
+      primarySkill: trade.trim(),
+      skills: [trade.trim()],
+    );
+  }
+
+  static final List<Map<String, dynamic>> mockAreaTickets = [
+    {
+      'id': 'TKT-AREA-101',
+      'worker_id': '19b8e615-d600-4945-8ecf-173a6e6d079e', // Real Devesh UUID in Supabase
+      'worker_name': 'Devesh',
+      'worker_trade': 'Plumbing & Pipe Fitting',
+      'federation_id': '11111111-0000-0000-0000-000000000001',
+      'federation_name': 'Pune District Labour Cooperative Federation',
+      'current_areas': ['Katraj & Dhankawadi, Pune'],
+      'requested_areas': ['Katraj & Dhankawadi, Pune', 'Sinhagad Road', 'Kothrud, Pune'],
+      'reason': 'Customer volume surging in Sinhagad Road and Kothrud sectors. Requesting territory expansion.',
+      'status': 'PENDING',
+      'created_at': DateTime.now().subtract(const Duration(hours: 3)).toIso8601String(),
+    },
+    {
+      'id': 'TKT-AREA-102',
+      'worker_id': 'f3af7b05-79f8-43e7-a0ea-7bde1c218b72', // Real Dev UUID in Supabase
+      'worker_name': 'Dev',
+      'worker_trade': 'Electrician',
+      'federation_id': '55555555-0000-0000-0000-000000000005',
+      'federation_name': 'Nagpur District Shramik Cooperative Union',
+      'current_areas': ['Sadar & Civil Lines, Nagpur'],
+      'requested_areas': ['Sadar & Civil Lines, Nagpur', 'Dharampeth, Nagpur', 'Sitabuldi, Nagpur'],
+      'reason': 'Customer volume high near industrial hub, requesting additional operating localities.',
+      'status': 'PENDING',
+      'created_at': DateTime.now().subtract(const Duration(days: 1)).toIso8601String(),
+    },
+  ];
 
   @override
   Future<void> updateWorkerServiceAreas(String workerId, List<String> serviceAreas) async {

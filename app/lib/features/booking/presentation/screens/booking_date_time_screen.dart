@@ -6,6 +6,7 @@ import '../../../../core/theme/app_radius.dart';
 import '../../data/models/booking_models.dart';
 import '../../../../shared/widgets/shramsetu_brand_mark.dart';
 import 'booking_details_screen.dart';
+import '../../../../core/localization/locale_controller.dart';
 
 class BookingDateTimeScreen extends StatefulWidget {
   const BookingDateTimeScreen({super.key});
@@ -93,7 +94,11 @@ class _BookingDateTimeScreenState extends State<BookingDateTimeScreen> {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               Text(
-                                'श्रम व रोजगार मंत्रालय • DPI Scheduled Dispatch',
+                                LocaleController.instance.isMarathi
+                                    ? 'श्रम व रोजगार मंत्रालय • DPI नियोजित डिस्पॅच'
+                                    : (LocaleController.instance.isHindi
+                                        ? 'श्रम एवं रोजगार मंत्रालय • DPI शेड्यूल डिस्पैच'
+                                        : 'Ministry of Labour & Employment • DPI Scheduled Dispatch'),
                                 style: AppTypography.labelSm.copyWith(
                                   color: AppColors.onSurfaceVariant,
                                   fontSize: 10,
@@ -305,7 +310,11 @@ class _BookingDateTimeScreenState extends State<BookingDateTimeScreen> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Text(
-                  'Proceed to Sovereign Escrow (पुढे चला)',
+                  LocaleController.instance.isMarathi
+                      ? 'सॉव्हेरीन एस्क्रो कडे चला'
+                      : (LocaleController.instance.isHindi
+                          ? 'सॉवरेन एस्क्रो की ओर बढ़ें'
+                          : 'Proceed to Sovereign Escrow'),
                   style: AppTypography.labelLg.copyWith(
                     color: isReady ? AppColors.onPrimary : AppColors.outline,
                     fontWeight: FontWeight.bold,

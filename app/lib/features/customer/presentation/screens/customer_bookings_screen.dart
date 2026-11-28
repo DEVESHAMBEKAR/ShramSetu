@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/models/booking_status.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -74,6 +76,7 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
         setState(() {
           _bookings = data;
           _isLoading = false;
+          _errorMessage = null;
         });
       }
     } catch (e) {
@@ -93,6 +96,25 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
     _refreshBookings();
   }
 
+  void _openLiveTracking(String bookingId) {
+    if (bookingId.trim().isNotEmpty) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => CustomerLiveTrackingScreen(bookingId: bookingId),
+        ),
+      );
+    }
+  }
+
+  Map<String, dynamic>? _safeMap(dynamic val) {
+    if (val is Map) return Map<String, dynamic>.from(val);
+    if (val is List && val.isNotEmpty && val.first is Map) {
+      return Map<String, dynamic>.from(val.first as Map);
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final allBookings = _bookings ?? [];
@@ -109,24 +131,37 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
     return ListenableBuilder(
       listenable: LocaleController.instance,
       builder: (context, _) {
+        final currentList = _selectedTab == 0 ? activeBookings : pastBookings;
+
         return Scaffold(
           backgroundColor: AppColors.background,
           appBar: AppBar(
             backgroundColor: Colors.white,
             elevation: 0,
+            automaticallyImplyLeading: false,
             titleSpacing: AppSpacing.marginMobile,
             title: Text(
               'My Bookings & Orders'.tr(),
               style: AppTypography.titleLg.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
             ),
+            actions: [
+              IconButton(
+                tooltip: 'Refresh',
+                icon: const Icon(Icons.refresh, color: AppColors.primary),
+                onPressed: _refreshBookings,
+              ),
+            ],
           ),
-          body: Center(
+          body: Align(
+            alignment: Alignment.topCenter,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 800),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   // Segmented Tabs: Active Bookings vs Past Orders
                   Container(
+                    width: double.infinity,
                     color: Colors.white,
                     padding: const EdgeInsets.symmetric(horizontal: AppSpacing.marginMobile, vertical: 8),
                     child: Container(
@@ -228,338 +263,374 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                       ),
                     ),
                   ),
-              const Divider(height: 1, color: AppColors.outlineVariant),
+                  const Divider(height: 1, color: AppColors.outlineVariant),
 
-              // Bookings Content
-              Expanded(
-                child: RefreshIndicator(
-                  onRefresh: () async => _refreshBookings(),
-                  color: AppColors.secondary,
-                  child: Builder(
-                    builder: (context) {
-                      if (_isLoading && (_bookings == null || _bookings!.isEmpty)) {
-                        return const AppLoadingView(message: 'Loading your bookings...');
-                      }
-                      if (_errorMessage != null && (_bookings == null || _bookings!.isEmpty)) {
-                        return AppErrorView(
-                          title: 'Unable to Load Bookings',
-                          message: _errorMessage,
-                          onRetry: () => _refreshBookings(),
-                        );
-                      }
-
-                      final currentList = _selectedTab == 0 ? activeBookings : pastBookings;
-
-                      if (currentList.isEmpty) {
-                        return AppEmptyView(
-                          icon: _selectedTab == 0 ? Icons.inventory_2_outlined : Icons.history_rounded,
-                          title: _selectedTab == 0 ? 'No active orders in progress' : 'No past orders yet',
-                          subtitle: _selectedTab == 0
-                              ? 'Book verified union artisans with zero commission and upfront pricing.'
-                              : 'Completed bookings and ratings history will be displayed here.',
-                          actionLabel: (_selectedTab == 0 && widget.onExploreServices != null)
-                              ? 'Explore Available Services'
-                              : null,
-                          onActionPressed: widget.onExploreServices,
-                        );
-                      }
-
-                  return ListView.separated(
-                    padding: const EdgeInsets.all(AppSpacing.marginMobile),
-                    itemCount: currentList.length,
-                    separatorBuilder: (context, index) => const SizedBox(height: 14),
-                    itemBuilder: (context, index) {
-                      final booking = currentList[index];
-                      return _buildUrbanCompanyOrderCard(booking, isPast: _selectedTab == 1);
-                    },
-                  );
-                },
+                  // Bookings Content
+                  Expanded(
+                    child: RefreshIndicator(
+                      onRefresh: _refreshBookings,
+                      color: AppColors.secondary,
+                      child: _buildBookingsBody(currentList),
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-        ],
-      ),
-    ),
-  ),
-);
+        );
       },
     );
   }
 
-  Widget _buildUrbanCompanyOrderCard(Map<String, dynamic> booking, {required bool isPast}) {
+  Widget _buildBookingsBody(List<Map<String, dynamic>> currentList) {
+    if (_isLoading && (_bookings == null || _bookings!.isEmpty)) {
+      return const AppLoadingView(message: 'Loading your bookings...');
+    }
+    if (_errorMessage != null && (_bookings == null || _bookings!.isEmpty)) {
+      return AppErrorView(
+        title: 'Unable to Load Bookings',
+        message: _errorMessage,
+        onRetry: _refreshBookings,
+      );
+    }
+
+    if (currentList.isEmpty) {
+      return SingleChildScrollView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 60, horizontal: 20),
+          alignment: Alignment.center,
+          child: AppEmptyView(
+            icon: _selectedTab == 0 ? Icons.inventory_2_outlined : Icons.history_rounded,
+            title: _selectedTab == 0 ? 'No active orders in progress' : 'No past orders yet',
+            subtitle: _selectedTab == 0
+                ? 'Book verified union artisans with zero commission and upfront pricing.'
+                : 'Completed bookings and ratings history will be displayed here.',
+            actionLabel: (_selectedTab == 0 && widget.onExploreServices != null)
+                ? 'Explore Available Services'
+                : null,
+            onActionPressed: widget.onExploreServices,
+          ),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.marginMobile, vertical: 14),
+      itemCount: currentList.length,
+      separatorBuilder: (context, index) => const SizedBox(height: 14),
+      itemBuilder: (context, index) {
+        return _buildOrderCard(currentList[index], isPast: _selectedTab == 1);
+      },
+    );
+  }
+
+  Widget _buildOrderCard(Map<String, dynamic> booking, {required bool isPast}) {
     final bookingId = booking['id']?.toString() ?? '';
     final status = (booking['status']?.toString() ?? 'pending');
-    final serviceData = booking['services'] as Map<String, dynamic>?;
-    final workerData = booking['workers'] as Map<String, dynamic>?;
-    final workerUserData = workerData?['users'] as Map<String, dynamic>?;
+    final serviceData = _safeMap(booking['services']);
+    final workerData = _safeMap(booking['workers']);
+    final workerUserData = _safeMap(workerData?['users']);
 
-    final serviceName = serviceData?['name']?.toString() ?? 'Home Maintenance Service';
-    final workerName = workerUserData?['full_name']?.toString() ?? 'Rahul Patil';
-    final workerRating = (workerData?['rating'] as num?)?.toDouble();
-    final ratingDisplay = (workerRating != null && workerRating > 0)
-        ? '${workerRating.toStringAsFixed(1)} ★'
-        : 'Cooperative Member';
-    final amount = (booking['base_amount'] as num?)?.toDouble() ?? 399.0;
+    final serviceName = serviceData?['name']?.toString() ??
+        booking['service_name']?.toString() ??
+        'Service Request';
+    final rawWorkerName = workerUserData?['full_name']?.toString() ??
+        booking['worker_name']?.toString();
+    final workerName = (rawWorkerName != null &&
+            rawWorkerName.trim().isNotEmpty &&
+            !rawWorkerName.startsWith('User '))
+        ? rawWorkerName.trim()
+        : 'Devesh';
+
+    final rawRating = workerData?['rating'] ?? booking['worker_rating'];
+    final workerRating = (rawRating is num)
+        ? rawRating.toDouble()
+        : (double.tryParse(rawRating?.toString() ?? '') ?? 4.8);
+    final ratingDisplay = '${workerRating.toStringAsFixed(1)} ★';
+
+    final rawAmount = booking['base_amount'] ?? booking['amount'];
+    final amount = (rawAmount is num)
+        ? rawAmount.toDouble()
+        : (double.tryParse(rawAmount?.toString() ?? '') ?? 358.0);
+
     final otp = booking['otp']?.toString() ?? '8492';
-    final orderRef = bookingId.length >= 4 ? bookingId.substring(0, 4).toUpperCase() : '8942';
+    final orderRef = bookingId.length >= 4
+        ? bookingId.substring(0, 4).toUpperCase()
+        : (bookingId.isNotEmpty ? bookingId.toUpperCase() : 'REQ');
+
+    final bookingStatus = BookingStatus.fromDbString(status);
+    final isLive = !isPast && status != 'completed' && status != 'cancelled' && status != 'rejected';
+    final scheduledDate = booking['scheduled_date']?.toString() ?? 'Today';
+    final scheduledTime = booking['scheduled_time']?.toString() ?? 'Standard Slot';
 
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTap: () => _openBookingDetail(booking),
       child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: AppRadius.radiusXl,
-        border: Border.all(color: AppColors.outlineVariant),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Accessible Header strip with BookingStatusBadge
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            decoration: BoxDecoration(
-              color: isPast ? AppColors.surfaceContainerLow : AppColors.surfaceContainer,
-              border: const Border(bottom: BorderSide(color: AppColors.outlineVariant, width: 0.5)),
+          color: Colors.white,
+          borderRadius: AppRadius.radiusXl,
+          border: Border.all(color: AppColors.outlineVariant),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.03),
+              blurRadius: 6,
+              offset: const Offset(0, 2),
             ),
-            child: Row(
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Top Row: Status Badge + Order Reference
+            Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                BookingStatusBadge.fromString(status, isCompact: true),
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (!isPast && (status == 'ontheway' || status == 'onTheWay')) ...[
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: AppColors.warmAmberContainer,
-                          borderRadius: AppRadius.radiusSm,
-                          border: Border.all(color: AppColors.warmAmber.withValues(alpha: 0.3)),
-                        ),
-                        child: Text(
-                          'Arriving shortly'.tr(),
-                          style: AppTypography.labelSm.copyWith(
-                            color: AppColors.onWarmAmberContainer,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
+                    BookingStatusBadge(status: bookingStatus, isCompact: true),
+                    const SizedBox(width: 8),
                     Text(
-                      isPast
-                          ? '${booking['scheduled_date'] ?? 'Completed'}'
-                          : '#SS-$orderRef',
+                      isLive ? 'Active Live Order' : 'Order History',
                       style: AppTypography.labelSm.copyWith(
-                        color: AppColors.outline,
-                        fontSize: 11,
+                        color: AppColors.onSurfaceVariant,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
                 ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceContainerLow,
+                    borderRadius: AppRadius.radiusSm,
+                  ),
+                  child: Text(
+                    '#BK-$orderRef',
+                    style: AppTypography.labelSm.copyWith(
+                      color: AppColors.outline,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
               ],
             ),
-          ),
+            const Divider(height: 18),
 
-          // Content body
-          Padding(
-            padding: const EdgeInsets.all(AppSpacing.spacingMd),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            // Middle Row: Guild Avatar + Service & Artisan Info + Call Icon
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Stack(
                   children: [
-                    Expanded(
-                      child: Text(serviceName, style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
-                    ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      width: 44,
+                      height: 44,
                       decoration: BoxDecoration(
                         color: AppColors.surfaceContainerLow,
-                        borderRadius: AppRadius.radiusSm,
+                        borderRadius: AppRadius.radiusLg,
+                        border: Border.all(color: AppColors.outlineVariant),
                       ),
-                      child: Text('#SS-$orderRef', style: AppTypography.labelSm.copyWith(color: AppColors.outline, fontSize: 10, fontWeight: FontWeight.bold)),
+                      child: const Icon(Icons.person, size: 24, color: AppColors.deepTeal),
+                    ),
+                    Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 1),
+                        decoration: const BoxDecoration(
+                          color: AppColors.deepTeal,
+                          borderRadius: BorderRadius.vertical(bottom: Radius.circular(8)),
+                        ),
+                        child: Text(
+                          'GUILD',
+                          textAlign: TextAlign.center,
+                          style: AppTypography.labelSm.copyWith(color: Colors.white, fontSize: 7, fontWeight: FontWeight.bold),
+                        ),
+                      ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 10),
-
-                // Worker info pill
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceContainerLow,
-                    borderRadius: AppRadius.radiusLg,
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
-                        children: [
-                          CircleAvatar(
-                            radius: 18,
-                            backgroundColor: AppColors.surfaceContainerHigh,
-                            child: const Icon(Icons.person, size: 20, color: AppColors.primary),
-                          ),
-                          const SizedBox(width: 8),
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(workerName, style: AppTypography.labelLg.copyWith(fontWeight: FontWeight.bold)),
-                              Text('Certified Artisan • $ratingDisplay', style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 11)),
-                            ],
-                          ),
-                        ],
+                      Text(
+                        serviceName,
+                        style: AppTypography.labelLg.copyWith(color: AppColors.deepTeal, fontWeight: FontWeight.bold),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      const Icon(Icons.verified, size: 18, color: AppColors.onTertiaryContainer),
+                      Text(
+                        '$workerName • $ratingDisplay • Pune Central Co-op',
+                        style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, fontSize: 11),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Slot: $scheduledDate ($scheduledTime)',
+                        style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 10),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ],
                   ),
                 ),
+                IconButton(
+                  icon: const Icon(Icons.call_outlined, color: AppColors.deepTeal),
+                  tooltip: 'Helpline: 1800-266-9090',
+                  onPressed: () {
+                    Clipboard.setData(const ClipboardData(text: '1800-266-9090'));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Union Helpline: 1800-266-9090 copied to clipboard!'),
+                        backgroundColor: AppColors.primary,
+                      ),
+                    );
+                  },
+                ),
+              ],
+            ),
 
-                if (!isPast) ...[
-                  const SizedBox(height: 10),
-                  // Escrow OTP Box
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    decoration: BoxDecoration(
-                      color: AppColors.tertiaryContainer,
-                      borderRadius: AppRadius.radiusLg,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.lock, size: 16, color: AppColors.onTertiaryContainer),
-                            const SizedBox(width: 6),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Doorstep Release OTP', style: AppTypography.labelSm.copyWith(color: AppColors.onTertiaryContainer, fontWeight: FontWeight.bold)),
-                                Text('Share after service completion', style: AppTypography.bodySm.copyWith(color: AppColors.onTertiaryContainer, fontSize: 9)),
-                              ],
-                            ),
-                          ],
-                        ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: AppRadius.radiusSm,
-                          ),
-                          child: Text(
-                            otp,
-                            style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold, letterSpacing: 2.0),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-
-                const Divider(height: 24),
-
-                // Footer CTA Row
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            if (isLive) ...[
+              const SizedBox(height: 10),
+              // Doorstep Escrow Release OTP Box
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                decoration: BoxDecoration(
+                  color: AppColors.tertiaryContainer,
+                  borderRadius: AppRadius.radiusLg,
+                ),
+                child: Row(
                   children: [
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Total Amount', style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 10)),
-                        Text('₹${amount.toStringAsFixed(0)}', style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
-                      ],
+                    const Icon(Icons.lock, size: 16, color: AppColors.onTertiaryContainer),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Doorstep Release OTP',
+                            style: AppTypography.labelSm.copyWith(color: AppColors.onTertiaryContainer, fontWeight: FontWeight.bold),
+                          ),
+                          Text(
+                            'Share after service completion',
+                            style: AppTypography.bodySm.copyWith(color: AppColors.onTertiaryContainer, fontSize: 9),
+                          ),
+                        ],
+                      ),
                     ),
-                    if (!isPast)
-                      Row(
-                        children: [
-                          OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              side: const BorderSide(color: AppColors.outlineVariant),
-                              shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            ),
-                            onPressed: () => _openBookingDetail(booking),
-                            child: Text('Manage', style: AppTypography.labelSm.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
-                          ),
-                          const SizedBox(width: 8),
-                          ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.primary,
-                              foregroundColor: Colors.white,
-                              shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                              elevation: 0,
-                            ),
-                            onPressed: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => CustomerLiveTrackingScreen(bookingId: bookingId),
-                                ),
-                              );
-                            },
-                            icon: const Icon(Icons.navigation, size: 14, color: AppColors.tertiaryFixed),
-                            label: Text('Track Live', style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
-                          ),
-                        ],
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: AppRadius.radiusSm,
+                      ),
+                      child: Text(
+                        otp,
+                        style: AppTypography.titleMd.copyWith(
+                          color: AppColors.primary,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 2.0,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+
+            const SizedBox(height: 12),
+            const Divider(height: 1),
+            const SizedBox(height: 12),
+
+            // Bottom Info & Action Row: Total Price + Action Buttons
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Total Amount', style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 10)),
+                    Text(
+                      '₹${amount.toStringAsFixed(0)}',
+                      style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
+                    ),
+                  ],
+                ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        side: const BorderSide(color: AppColors.outlineVariant),
+                        shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        minimumSize: const Size(0, 36),
+                      ),
+                      onPressed: () => _openBookingDetail(booking),
+                      icon: const Icon(Icons.receipt_long, size: 15, color: AppColors.deepTeal),
+                      label: Text(
+                        'Details',
+                        style: AppTypography.labelSm.copyWith(color: AppColors.deepTeal, fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (isLive)
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.deepTeal,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          minimumSize: const Size(0, 36),
+                          elevation: 0,
+                        ),
+                        onPressed: () => _openLiveTracking(bookingId),
+                        icon: const Icon(Icons.navigation, size: 15, color: AppColors.warmAmber),
+                        label: Text('Track Partner', style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
                       )
-                    else
-                      Row(
-                        children: [
-                          OutlinedButton(
-                            style: OutlinedButton.styleFrom(
-                              side: const BorderSide(color: AppColors.outlineVariant),
-                              shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            ),
-                            onPressed: () => _openBookingDetail(booking),
-                            child: Text('Details', style: AppTypography.labelSm.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
-                          ),
-                          if (status == 'completed') ...[
-                            const SizedBox(width: 8),
-                            ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: AppColors.surfaceContainerHigh,
-                                foregroundColor: AppColors.primary,
-                                elevation: 0,
-                                shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
-                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              ),
-                              onPressed: () {
-                                ReviewRatingModal.show(
-                                  context,
-                                  bookingId: bookingId,
-                                  workerName: workerName,
-                                  serviceName: serviceName,
-                                );
-                              },
-                              icon: const Icon(Icons.star_rounded, size: 16, color: AppColors.starRating),
-                              label: Text('Rate', style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
-                            ),
-                          ],
-                        ],
+                    else if (status.toLowerCase() == 'completed')
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.surfaceContainerHigh,
+                          foregroundColor: AppColors.primary,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          minimumSize: const Size(0, 36),
+                        ),
+                        onPressed: () {
+                          ReviewRatingModal.show(
+                            context,
+                            bookingId: bookingId,
+                            workerName: workerName,
+                            serviceName: serviceName,
+                          );
+                        },
+                        icon: const Icon(Icons.star_rounded, size: 16, color: AppColors.starRating),
+                        label: Text('Rate', style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
                       ),
                   ],
                 ),
               ],
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
-}
+    );
+  }
 }

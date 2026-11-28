@@ -60,7 +60,7 @@ class AppTheme {
           shape: RoundedRectangleBorder(
             borderRadius: AppRadius.radiusXl,
           ),
-          minimumSize: const Size.fromHeight(48),
+          minimumSize: const Size(64, 48),
           elevation: 0,
         ),
       ),

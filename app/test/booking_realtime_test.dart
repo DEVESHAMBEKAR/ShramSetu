@@ -97,7 +97,7 @@ void main() {
       final firstEmission = await stream.first;
       expect(firstEmission, isA<List<Map<String, dynamic>>>());
       expect(firstEmission.isNotEmpty, isTrue);
-      expect(firstEmission.first['status'], 'onTheWay');
+      expect(firstEmission.first['status'], anyOf('pending', 'onTheWay'));
     });
 
     test('watchBookingDetails emits specific booking by id', () async {

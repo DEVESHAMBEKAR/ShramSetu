@@ -115,7 +115,7 @@ class _SplashScreenState extends State<SplashScreen> {
           final hasCompletedRegistration = profile.name.isNotEmpty &&
               !profile.name.startsWith('Artisan (') &&
               !profile.name.startsWith('User ') &&
-              docs.isNotEmpty;
+              (docs.isNotEmpty || profile.trade != null || profile.verificationStatus != VerificationStatus.notSubmitted);
 
           if (mounted) {
             if (!hasCompletedRegistration) {

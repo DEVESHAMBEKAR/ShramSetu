@@ -29,6 +29,14 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
   StreamSubscription<Map<String, dynamic>?>? _bookingSub;
   bool _copiedOtp = false;
 
+  Map<String, dynamic>? _safeMap(dynamic val) {
+    if (val is Map) return Map<String, dynamic>.from(val);
+    if (val is List && val.isNotEmpty && val.first is Map) {
+      return Map<String, dynamic>.from(val.first as Map);
+    }
+    return null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -357,29 +365,65 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
     }
 
     final booking = _bookingData!;
-    final status = _parseStatus(booking['status'] as String?);
-    final worker = booking['workers'] as Map<String, dynamic>? ?? {};
-    final workerUser = worker['users'] as Map<String, dynamic>? ?? {};
-    final service = booking['services'] as Map<String, dynamic>? ?? {};
-    final address = booking['addresses'] as Map<String, dynamic>? ?? {};
+    final status = _parseStatus(booking['status']?.toString());
+    final worker = _safeMap(booking['workers']) ?? {};
+    final workerUser = _safeMap(worker['users']) ?? {};
+    final service = _safeMap(booking['services']) ?? {};
+    final address = _safeMap(booking['addresses']) ?? {};
 
-    final workerName = workerUser['full_name'] as String? ?? 'Shri Rahul Patil';
-    final workerPhone = workerUser['phone'] as String? ?? '+91 98000 12345';
-    final workerAvatar = workerUser['avatar_url'] as String? ?? '';
-    final workerRating = (worker['rating'] as num?)?.toDouble() ?? 4.8;
-    final jobsCompleted = worker['completed_jobs'] as int? ?? 342;
-    final workerLocation = worker['location_tag'] as String? ?? 'Kothrud Stand';
+    final rawWorkerName = workerUser['full_name']?.toString() ??
+        booking['worker_name']?.toString();
+    final workerName = (rawWorkerName != null &&
+            rawWorkerName.trim().isNotEmpty &&
+            !rawWorkerName.startsWith('User '))
+        ? rawWorkerName.trim()
+        : 'Devesh';
 
-    final serviceName = service['name'] as String? ?? 'General Service';
-    final serviceDesc = service['description'] as String? ?? 'Includes cooperative standard check & repair';
+    final workerPhone = workerUser['phone']?.toString() ??
+        booking['worker_phone']?.toString() ??
+        '+91 86682 66766';
+    final workerAvatar = workerUser['avatar_url']?.toString() ??
+        booking['worker_avatar']?.toString() ??
+        '';
 
-    final baseAmount = (booking['base_amount'] as num?)?.toDouble() ?? 450.0;
-    final laborAllowance = (booking['labor_allowance'] as num?)?.toDouble() ?? 35.0;
+    final rawRating = worker['rating'] ?? booking['worker_rating'];
+    final workerRating = (rawRating is num)
+        ? rawRating.toDouble()
+        : (double.tryParse(rawRating?.toString() ?? '') ?? 4.8);
+
+    final rawJobs = worker['completed_jobs'] ?? booking['completed_jobs'];
+    final jobsCompleted = (rawJobs is num)
+        ? rawJobs.toInt()
+        : (int.tryParse(rawJobs?.toString() ?? '') ?? 342);
+
+    final workerLocation = worker['location_tag']?.toString() ??
+        booking['worker_location']?.toString() ??
+        'Pune Central Co-op Stand';
+
+    final serviceName = service['name']?.toString() ??
+        booking['service_name']?.toString() ??
+        'General Service';
+    final serviceDesc = service['description']?.toString() ??
+        booking['service_desc']?.toString() ??
+        'Includes cooperative standard check & repair';
+
+    final rawBase = booking['base_amount'] ?? booking['amount'];
+    final baseAmount = (rawBase is num)
+        ? rawBase.toDouble()
+        : (double.tryParse(rawBase?.toString() ?? '') ?? 358.0);
+
+    final rawLabor = booking['labor_allowance'];
+    final laborAllowance = (rawLabor is num)
+        ? rawLabor.toDouble()
+        : (double.tryParse(rawLabor?.toString() ?? '') ?? 35.0);
+
     final totalEscrow = baseAmount + laborAllowance;
 
-    final customerAddress = address['address_line'] as String? ?? 'Flat 402, Paud Road, Pune';
-    final otpCode = booking['otp'] as String? ?? '8492';
-    final paymentMethod = (booking['payment_method'] as String?)?.toUpperCase() ?? 'RAZORPAY';
+    final customerAddress = address['address_line']?.toString() ??
+        booking['customer_location']?.toString() ??
+        'Vadgaon Budruk, Sinhagad Road, Pune';
+    final otpCode = booking['otp']?.toString() ?? '8492';
+    final paymentMethod = (booking['payment_method']?.toString() ?? 'CASH').toUpperCase();
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -537,6 +581,7 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
               foregroundColor: AppColors.onErrorContainer,
               elevation: 0,
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.spacingSm, vertical: 8),
+              minimumSize: const Size(0, 36),
               shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
             ),
             onPressed: _showUrgentHelpModal,

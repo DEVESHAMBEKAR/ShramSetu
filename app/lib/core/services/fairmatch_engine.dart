@@ -113,9 +113,14 @@ class FairMatchEngine {
   }
 
   /// Evaluates strict pre-scoring eligibility filter.
-  bool isEligible(FairMatchCandidate candidate) {
+  bool isEligible(FairMatchCandidate candidate, {bool enforceDispatchRadius = false}) {
     if (!candidate.hasVerifiedSkill) return false;
     if (!candidate.isAvailable) return false;
+    if (enforceDispatchRadius &&
+        candidate.distanceKm != null &&
+        candidate.distanceKm! > FairMatchConfig.operationalRadiusKm) {
+      return false;
+    }
     return true;
   }
 
@@ -125,11 +130,14 @@ class FairMatchEngine {
     FairMatchWeights? weights,
     int limit = FairMatchConfig.defaultTopN,
     String algorithm = FairMatchConfig.version,
+    bool enforceDispatchRadius = false,
   }) {
     final effectiveWeights = weights ?? FairMatchWeights.defaultWeights();
 
     // 1. Eligibility Filter
-    final eligible = candidates.where(isEligible).toList();
+    final eligible = candidates
+        .where((c) => isEligible(c, enforceDispatchRadius: enforceDispatchRadius))
+        .toList();
     if (eligible.isEmpty) return [];
 
     // 2. Feature extraction & Scoring

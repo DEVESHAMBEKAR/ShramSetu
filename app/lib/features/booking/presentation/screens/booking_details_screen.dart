@@ -8,9 +8,12 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../data/models/booking_models.dart';
+import '../../../customer/data/models/customer_models.dart';
 import '../../../../shared/widgets/shramsetu_brand_mark.dart';
 import '../../../../core/services/india_geography_service.dart';
+import '../../../../core/services/local_storage_service.dart';
 import 'booking_confirmation_screen.dart';
+import '../../../../core/localization/locale_controller.dart';
 
 class BookingDetailsScreen extends StatefulWidget {
   const BookingDetailsScreen({super.key});
@@ -31,6 +34,20 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
   void initState() {
     super.initState();
     _loadCustomerAddress();
+    if (bookingFlowState.selectedWorker == null) {
+      final categoryId = bookingFlowState.selectedCategory?.id ?? 'c2';
+      DI.customerRepo.getEligibleWorkers(
+        categoryId,
+        customerLat: bookingFlowState.latitude,
+        customerLng: bookingFlowState.longitude,
+      ).then((workers) {
+        if (mounted && workers.isNotEmpty) {
+          setState(() {
+            bookingFlowState.selectedWorker = workers.first;
+          });
+        }
+      });
+    }
     if (!kIsWeb) {
       _razorpay = Razorpay();
       _razorpay!.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
@@ -51,7 +68,9 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
 
     try {
       final user = await DI.authRepo.getCurrentUser();
-      String? userId = user?.id;
+      String? userId = user?.id ??
+          LocalStorageService.getString('active_user_id') ??
+          LocalStorageService.getString('active_customer_id');
       if (userId == null && !AppConfig.useMockData) {
         try {
           userId = AppConfig.supabaseClient.auth.currentUser?.id;
@@ -73,7 +92,9 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
 
   Future<void> _showAddressSelectionModal() async {
     final user = await DI.authRepo.getCurrentUser();
-    String? userId = user?.id;
+    String? userId = user?.id ??
+        LocalStorageService.getString('active_user_id') ??
+        LocalStorageService.getString('active_customer_id');
     if (userId == null && !AppConfig.useMockData) {
       try {
         userId = AppConfig.supabaseClient.auth.currentUser?.id;
@@ -481,7 +502,25 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final worker = bookingFlowState.selectedWorker!;
+    final worker = bookingFlowState.selectedWorker ??
+        Worker(
+          id: '',
+          name: 'FairMatch Verified Artisan',
+          categoryId: bookingFlowState.selectedCategory?.id ?? 'c2',
+          rate: 299,
+          rating: 4.8,
+          reviewCount: 25,
+          jobsCompleted: 30,
+          distanceKm: 1.5,
+          experience: '5 yrs exp',
+          availability: 'Available Today',
+          specializations: [
+            bookingFlowState.selectedCategory?.name ?? 'Home Service',
+            'Union Certified',
+          ],
+          locationTag: 'Central Ward',
+          imageUrl: '',
+        );
     
     // Transparent Gazette cooperative tariff breakdown
     final baseVisit = (worker.rate * 0.65).round();
@@ -526,7 +565,11 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               Text(
-                                'श्रम व रोजगार मंत्रालय • DPI',
+                                LocaleController.instance.isMarathi
+                                    ? 'श्रम व रोजगार मंत्रालय • DPI'
+                                    : (LocaleController.instance.isHindi
+                                        ? 'श्रम एवं रोजगार मंत्रालय • DPI'
+                                        : 'Ministry of Labour & Employment • DPI'),
                                 style: AppTypography.labelSm.copyWith(
                                   color: AppColors.onSurfaceVariant,
                                   fontSize: 10,
@@ -1437,12 +1480,18 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                   : () async {
                       setState(() => _isSubmitting = true);
                       try {
-                        final workerId = bookingFlowState.selectedWorker!.id;
+                        final workerId = bookingFlowState.selectedWorker?.id ?? '';
                         final categoryId = bookingFlowState.selectedCategory?.id ?? 'c2';
                         final date = bookingFlowState.selectedDate ?? DateTime.now().toIso8601String().split('T').first;
                         final time = bookingFlowState.selectedTime ?? '10:00 AM';
                         final isCash = _paymentMode == 'cash';
                         final paymentMethod = isCash ? 'CASH' : 'RAZORPAY';
+
+                        final user = await DI.authRepo.getCurrentUser();
+                        final activeCustId = user?.id ??
+                            LocalStorageService.getString('active_user_id') ??
+                            LocalStorageService.getString('active_customer_id') ??
+                            'c0570001-0000-0000-0000-000000000001';
 
                         // Step 1: Create the booking record with decided area tariff and payment method
                         final newBookingId = await DI.customerRepo.createBooking(
@@ -1454,6 +1503,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                           addressId: _customerAddressId ?? bookingFlowState.addressId,
                           bookingType: bookingFlowState.bookingType,
                           paymentMethod: paymentMethod,
+                          customerId: activeCustId,
                         );
 
                         if (newBookingId == null) {
@@ -1541,8 +1591,16 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                         Flexible(
                           child: Text(
                             _paymentMode == 'cash'
-                                ? 'Confirm Booking (Pay ₹$total Cash to Partner)'
-                                : 'Lock ₹$total in Sovereign Escrow (सुरक्षित एस्क्रॉ)',
+                                ? (LocaleController.instance.isMarathi
+                                    ? 'बुकिंग पुष्टी करा (₹$total रोख द्या)'
+                                    : (LocaleController.instance.isHindi
+                                        ? 'बुकिंग की पुष्टि करें (₹$total नकद दें)'
+                                        : 'Confirm Booking (Pay ₹$total Cash to Partner)'))
+                                : (LocaleController.instance.isMarathi
+                                    ? '₹$total सॉव्हेरीन एस्क्रो मध्ये सुरक्षित करा'
+                                    : (LocaleController.instance.isHindi
+                                        ? '₹$total सॉवरेन एस्क्रो में सुरक्षित करें'
+                                        : 'Lock ₹$total in Sovereign Escrow')),
                             style: AppTypography.labelMd.copyWith(
                               color: AppColors.onPrimary,
                               fontWeight: FontWeight.bold,

@@ -72,10 +72,10 @@ class AppEmptyView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(
           horizontal: AppSpacing.spacingXl,
-          vertical: AppSpacing.spacing2xl,
+          vertical: AppSpacing.spacingMd,
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -83,8 +83,8 @@ class AppEmptyView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Container(
-              width: 80,
-              height: 80,
+              width: 72,
+              height: 72,
               decoration: BoxDecoration(
                 color: AppColors.surfaceContainerLow,
                 shape: BoxShape.circle,
@@ -92,46 +92,46 @@ class AppEmptyView extends StatelessWidget {
               ),
               child: Icon(
                 icon,
-                size: 38,
+                size: 34,
                 color: AppColors.outline,
               ),
             ),
-            const SizedBox(height: AppSpacing.spacingLg),
+            const SizedBox(height: AppSpacing.spacingMd),
             Text(
               title.tr(),
               textAlign: TextAlign.center,
-              style: AppTypography.titleLg.copyWith(
+              style: AppTypography.titleMd.copyWith(
                 color: AppColors.primary,
                 fontWeight: FontWeight.w700,
               ),
             ),
             if (subtitle != null) ...[
-              const SizedBox(height: AppSpacing.spacingSm),
+              const SizedBox(height: AppSpacing.spacingXs),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 420),
                 child: Text(
                   subtitle!.tr(),
                   textAlign: TextAlign.center,
-                  style: AppTypography.bodyMd.copyWith(
+                  style: AppTypography.bodySm.copyWith(
                     color: AppColors.onSurfaceVariant,
-                    height: 1.45,
+                    height: 1.4,
                   ),
                 ),
               ),
             ],
             if (actionLabel != null && onActionPressed != null) ...[
-              const SizedBox(height: AppSpacing.spacingXl),
+              const SizedBox(height: AppSpacing.spacingLg),
               ElevatedButton(
                 onPressed: onActionPressed,
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.deepTeal,
                   foregroundColor: Colors.white,
                   shape: const RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
-                  padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                 ),
                 child: Text(
                   actionLabel!.tr(),
-                  style: AppTypography.labelLg.copyWith(color: Colors.white),
+                  style: AppTypography.labelMd.copyWith(color: Colors.white),
                 ),
               ),
             ],

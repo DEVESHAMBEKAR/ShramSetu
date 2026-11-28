@@ -92,17 +92,15 @@ class BookingStatusBadge extends StatelessWidget {
               color: fgColor,
             ),
             const SizedBox(width: 5.0),
-            Flexible(
-              child: Text(
-                labelText,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTypography.labelSm.copyWith(
-                  color: fgColor,
-                  fontWeight: FontWeight.w700,
-                  fontSize: isCompact ? 11.0 : 12.0,
-                  height: 1.1,
-                ),
+            Text(
+              labelText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.labelSm.copyWith(
+                color: fgColor,
+                fontWeight: FontWeight.w700,
+                fontSize: isCompact ? 11.0 : 12.0,
+                height: 1.1,
               ),
             ),
           ],

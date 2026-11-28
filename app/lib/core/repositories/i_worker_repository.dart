@@ -56,6 +56,9 @@ abstract class IWorkerRepository {
     required String email,
   });
 
+  /// Update worker trade / primary skill
+  Future<void> updateWorkerTrade(String workerId, String trade);
+
   /// Resubmit worker application after changes requested (transitions CHANGES_REQUIRED -> UNDER_REVIEW)
   Future<void> resubmitForVerification(String workerId);
 

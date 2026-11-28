@@ -111,6 +111,8 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
           profile ??= await DI.userRepo.getCustomerProfileByPhone(phone);
 
           final effectiveUserId = profile?.id ?? userId;
+          LocalStorageService.setString('active_session_phone', phone);
+          LocalStorageService.setString('active_user_id', effectiveUserId);
 
           // 2. If profile does not exist yet, initialize initial record.
           // If profile exists, ensure user profile record is maintained without wiping out their name.
@@ -204,6 +206,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
         final googleName = (user.userMetadata?['full_name'] ?? user.userMetadata?['name'] ?? '').toString().trim();
         final effectiveName = profile?.fullName ?? (googleName.isNotEmpty ? googleName : 'Customer ${userId.length >= 4 ? userId.substring(0, 4) : userId}');
         final email = user.email ?? profile?.email;
+        final effectivePhone = profile?.phone ?? user.phone ?? '';
 
         try {
           await DI.userRepo.upsertUserProfile(
@@ -225,6 +228,10 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
           debugPrint('[CustomerLogin] Google upsertUserProfile note: $e');
         }
 
+        if (effectivePhone.isNotEmpty) {
+          LocalStorageService.setString('active_session_phone', effectivePhone);
+        }
+        LocalStorageService.setString('active_user_id', effectiveUserId);
         final isProfileComplete = await DI.userRepo.isProfileComplete(effectiveUserId);
         if (!mounted) return;
 
@@ -340,6 +347,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
         final profile = await DI.userRepo.getCustomerProfile(userId);
         final effectiveUserId = profile?.id ?? userId;
         final effectiveName = profile?.fullName ?? 'Rajesh Deshmukh';
+        final effectivePhone = profile?.phone ?? '+91 98220 12345';
         try {
           await DI.userRepo.upsertUserProfile(
             userId: effectiveUserId,
@@ -348,6 +356,10 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
             fullName: effectiveName,
           );
         } catch (_) {}
+        if (effectivePhone.isNotEmpty) {
+          LocalStorageService.setString('active_session_phone', effectivePhone);
+        }
+        LocalStorageService.setString('active_user_id', effectiveUserId);
         final isProfileComplete = await DI.userRepo.isProfileComplete(effectiveUserId);
         if (!mounted) return;
         if (isProfileComplete) {

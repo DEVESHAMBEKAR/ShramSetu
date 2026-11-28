@@ -16,6 +16,7 @@ class WorkerJobRequestsScreen extends StatefulWidget {
 class _WorkerJobRequestsScreenState extends State<WorkerJobRequestsScreen> {
   late Future<List<JobRequest>> _jobsFuture;
   StreamSubscription<List<JobRequest>>? _jobsSub;
+  Timer? _pollingTimer;
 
   @override
   void initState() {
@@ -27,10 +28,14 @@ class _WorkerJobRequestsScreenState extends State<WorkerJobRequestsScreen> {
       },
       onError: (_) {},
     );
+    _pollingTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (mounted) _refresh();
+    });
   }
 
   @override
   void dispose() {
+    _pollingTimer?.cancel();
     _jobsSub?.cancel();
     super.dispose();
   }

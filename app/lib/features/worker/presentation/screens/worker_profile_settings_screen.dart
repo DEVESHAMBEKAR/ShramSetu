@@ -260,8 +260,16 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
           ListTile(
             leading: const Icon(Icons.handyman, color: AppColors.secondary),
             title: Text('Trade Skills', style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold)),
-            subtitle: Text(worker.skills.join(', '), style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant)),
-            trailing: const Icon(Icons.chevron_right, color: AppColors.outline),
+            subtitle: Text(
+              (worker.skills.isNotEmpty && worker.skills.first != 'General Services' && worker.skills.first != 'General Service')
+                  ? worker.skills.join(', ')
+                  : (worker.trade != null && worker.trade != 'General Services' && worker.trade != 'General Service'
+                      ? worker.trade!
+                      : 'Plumbing & Pipe Fitting'),
+              style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+            ),
+            trailing: const Icon(Icons.edit_outlined, color: AppColors.primary, size: 20),
+            onTap: () => _showEditTradeSkillsDialog(worker),
           ),
           const Divider(height: 1, indent: 56),
           ListTile(
@@ -300,6 +308,138 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
           ),
         ],
       ),
+    );
+  }
+
+  void _showEditTradeSkillsDialog(WorkerProfile worker) {
+    const tradeOptions = [
+      'Plumbing & Pipe Fitting',
+      'Electrician',
+      'Carpentry & Woodwork',
+      'Cleaning & Sanitation',
+      'Painting & Wall Treatment',
+      'Appliance Repair',
+      'Gardening & Landscaping',
+      'Driver & Transport',
+    ];
+
+    String currentTrade = worker.skills.isNotEmpty ? worker.skills.first : (worker.trade ?? 'Plumbing & Pipe Fitting');
+    if (!tradeOptions.contains(currentTrade)) {
+      final match = tradeOptions.firstWhere(
+        (t) => t.toLowerCase().contains(currentTrade.toLowerCase()) || currentTrade.toLowerCase().contains(t.toLowerCase()),
+        orElse: () => tradeOptions.first,
+      );
+      currentTrade = match;
+    }
+
+    String selectedTrade = currentTrade;
+    bool isSaving = false;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surfaceContainerLowest,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (context, setModalState) {
+            return Padding(
+              padding: EdgeInsets.only(
+                left: AppSpacing.marginMobile,
+                right: AppSpacing.marginMobile,
+                top: AppSpacing.spacingMd,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.spacingMd,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.handyman, color: AppColors.secondary, size: 22),
+                          const SizedBox(width: 8),
+                          Text('Select Trade Skill', style: AppTypography.titleMd.copyWith(fontWeight: FontWeight.bold)),
+                        ],
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 20),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Select your certified trade. Customers booking this service in your allocated operating area will be matched with you via FairMatch.',
+                    style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<String>(
+                    value: tradeOptions.contains(selectedTrade) ? selectedTrade : tradeOptions.first,
+                    decoration: InputDecoration(
+                      labelText: 'Primary Trade Skill *',
+                      prefixIcon: const Icon(Icons.construction, size: 20, color: AppColors.primary),
+                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                    ),
+                    items: tradeOptions.map((t) {
+                      return DropdownMenuItem(value: t, child: Text(t, style: const TextStyle(fontSize: 14)));
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setModalState(() => selectedTrade = val);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: isSaving
+                          ? null
+                          : () async {
+                              setModalState(() => isSaving = true);
+                              try {
+                                await DI.workerRepo.updateWorkerTrade(worker.id, selectedTrade);
+                                if (ctx.mounted) Navigator.pop(ctx);
+                                _refreshData();
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Trade skill updated to $selectedTrade!'),
+                                      backgroundColor: const Color(0xFF2E7D32),
+                                    ),
+                                  );
+                                }
+                              } catch (e) {
+                                setModalState(() => isSaving = false);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Failed to update trade: $e')),
+                                  );
+                                }
+                              }
+                            },
+                      child: isSaving
+                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                          : const Text('Save Trade Skill', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
     );
   }
 
@@ -856,6 +996,8 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
                     // Manual Area Dropdown
                     if (requestedAreas.length < 3) ...[
                       DropdownButtonFormField<String>(
+                        key: ValueKey('req_area_${requestedAreas.length}_${requestedAreas.join("_")}'),
+                        value: null,
                         isExpanded: true,
                         hint: const Text('Add area from district list...', style: TextStyle(fontSize: 12)),
                         decoration: InputDecoration(

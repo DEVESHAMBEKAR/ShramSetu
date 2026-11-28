@@ -12,6 +12,7 @@ import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
 import '../../../../core/services/india_geography_service.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
+import '../../../../core/services/local_storage_service.dart';
 
 class CustomerMainLayout extends StatefulWidget {
   const CustomerMainLayout({super.key});
@@ -55,6 +56,8 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
       _currentUserId = userId;
 
       if (userId != null) {
+        LocalStorageService.setString('active_customer_id', userId);
+        LocalStorageService.setString('active_user_id', userId);
         var profile = await DI.userRepo.getCustomerProfile(userId);
         if (profile == null) {
           final phone = user?.phone ?? FirebasePhoneAuthService.instance.activePhoneNumber;

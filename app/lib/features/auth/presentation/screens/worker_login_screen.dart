@@ -83,6 +83,8 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
         if (isValid) {
           final user = await DI.authRepo.getCurrentUser();
           final userId = user?.id ?? 'worker_$cleanPhone';
+          LocalStorageService.setString('active_session_phone', cleanPhone);
+          LocalStorageService.setString('active_user_id', userId);
 
           // Authoritative cross-role protection:
           // Check if this account is registered as another role (Customer or Administrator).
@@ -142,7 +144,7 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
     final hasCompletedRegistration = (profile.name.isNotEmpty &&
         !profile.name.startsWith('Artisan (') &&
         !profile.name.startsWith('User ') &&
-        docs.isNotEmpty) ||
+        (docs.isNotEmpty || profile.trade != null || profile.verificationStatus != VerificationStatus.notSubmitted)) ||
         (phone.isNotEmpty && LocalStorageService.getBool('worker_registered_$phone') == true) ||
         (profile.id.isNotEmpty && LocalStorageService.getBool('worker_registered_${profile.id}') == true);
 

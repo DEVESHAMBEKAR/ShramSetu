@@ -10,6 +10,7 @@ import 'worker_under_verification_screen.dart';
 import '../../data/models/worker_models.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
+import '../../../../core/services/local_storage_service.dart';
 
 class WorkerMainLayout extends StatefulWidget {
   const WorkerMainLayout({super.key});
@@ -40,6 +41,11 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
       final user = await DI.authRepo.getCurrentUser();
       final userId = user?.id ?? 'mock-worker-id';
       final profile = await DI.workerRepo.getWorkerProfile(userId);
+      LocalStorageService.setString('active_worker_id', profile.id);
+      LocalStorageService.setString('worker_user_id', profile.id);
+      if (profile.phone.isNotEmpty) {
+        LocalStorageService.setString('active_session_phone', profile.phone);
+      }
       if (mounted) {
         setState(() {
           _profile = profile;

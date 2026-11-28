@@ -8,6 +8,7 @@ import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/config/app_config.dart';
 import 'worker_profile_screen.dart';
 import '../../../../core/localization/locale_controller.dart';
+import '../../../../core/localization/app_strings.dart';
 import '../../../../shared/widgets/shramsetu_brand_mark.dart';
 import '../../../../shared/widgets/state_views.dart';
 
@@ -44,6 +45,8 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
 
   List<String> _discoveryAreas = [
     'All Areas',
+    'Vadgaon Budruk',
+    'Sinhagad Road',
     'Kothrud',
     'Baner & Balewadi',
     'Hinjewadi',
@@ -219,7 +222,22 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                       }
 
                       final allWorkers = snapshot.data ?? [];
-                      List<Worker> filtered = allWorkers.where((w) {
+                      final seenIds = <String>{};
+                      final seenNames = <String>{};
+                      final uniqueWorkers = <Worker>[];
+                      for (final w in allWorkers) {
+                        if (!AppConfig.useMockData && (w.id.startsWith('w10') || (w.id.length <= 4 && w.id.toUpperCase().startsWith('W')))) {
+                          continue;
+                        }
+                        final lower = w.name.trim().toLowerCase();
+                        if (seenIds.contains(w.id)) continue;
+                        if (lower.isNotEmpty && !lower.startsWith('user ') && !lower.startsWith('registered ') && seenNames.contains(lower)) continue;
+                        seenIds.add(w.id);
+                        if (lower.isNotEmpty) seenNames.add(lower);
+                        uniqueWorkers.add(w);
+                      }
+
+                      List<Worker> filtered = uniqueWorkers.where((w) {
                         if (_searchQuery.isNotEmpty) {
                           final q = _searchQuery.toLowerCase();
                           final matches = w.name.toLowerCase().contains(q) ||
@@ -241,10 +259,13 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                           final loc = w.locationTag.toLowerCase();
                           final matchesTag = keywords.any((k) => loc.contains(k));
                           final matchesAreas = w.serviceAreas.any((sa) => keywords.any((k) => sa.toLowerCase().contains(k)));
-                          return matchesTag || matchesAreas;
+                          final isNearbyInRadius = w.distanceKm <= 3.5;
+                          return matchesTag || matchesAreas || isNearbyInRadius;
                         }).toList();
 
-                        filtered = wardMatches;
+                        if (wardMatches.isNotEmpty) {
+                          filtered = wardMatches;
+                        }
                       }
 
                       if (filtered.isEmpty) {
@@ -264,6 +285,7 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                                     _searchQuery = '';
                                     _searchController.clear();
                                   });
+                                  _loadWorkers();
                                 }
                               : null,
                         );
@@ -321,7 +343,7 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                   ShramSetuBrandMark(
                     size: 32,
                     showText: true,
-                    subtitle: '$_selectedWard क्लस्टर • DPI',
+                    subtitle: '$_selectedWard ${LocaleController.instance.isMarathi ? 'क्लस्टर' : (LocaleController.instance.isHindi ? 'क्लस्टर' : 'Cluster')} • DPI',
                   ),
                 ],
               ),
@@ -517,6 +539,7 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                       setState(() {
                         _selectedWard = area;
                       });
+                      _loadWorkers();
                     },
                     child: Container(
                       height: 28,
@@ -624,7 +647,11 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'तातडीची सेवा • Emergency Artisan Dispatch',
+                      LocaleController.instance.isMarathi
+                          ? 'तातडीची सेवा'
+                          : (LocaleController.instance.isHindi
+                              ? 'आपातकालीन सेवा'
+                              : 'Emergency Artisan Dispatch'),
                       style: AppTypography.labelSm.copyWith(
                         fontWeight: FontWeight.bold,
                         color: AppColors.error,
@@ -705,7 +732,7 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '${_selectedWard != 'All Areas' ? '$_selectedWard • ' : ''}${_currentCategory.name} कारागीर निर्देशिका',
+                  '${_selectedWard != 'All Areas' ? '$_selectedWard • ' : ''}${_currentCategory.name} ${LocaleController.instance.isMarathi ? 'कारागीर निर्देशिका' : (LocaleController.instance.isHindi ? 'कारीगर निर्देशिका' : 'Artisan Directory')}',
                   style: AppTypography.headlineSm.copyWith(
                     color: Colors.white,
                     fontWeight: FontWeight.bold,
@@ -772,24 +799,16 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
-                        children: [
-                          Text(
-                            'Fair Allocation Active',
-                            style: AppTypography.labelSm.copyWith(
-                              color: AppColors.tertiaryFixed,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            '• जन-समता नियम',
-                            style: AppTypography.labelSm.copyWith(
-                              color: AppColors.civicVerifiedGreen,
-                              fontSize: 10,
-                            ),
-                          ),
-                        ],
+                      Text(
+                        LocaleController.instance.isMarathi
+                            ? 'समान वाटप सक्रिय'
+                            : (LocaleController.instance.isHindi
+                                ? 'समान आवंटन सक्रिय'
+                                : 'Fair Allocation Active'),
+                        style: AppTypography.labelSm.copyWith(
+                          color: AppColors.tertiaryFixed,
+                          fontWeight: FontWeight.bold,
+                        ),
                       ),
                       const SizedBox(height: 1),
                       Text(
@@ -995,7 +1014,13 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                                           ),
                                           const SizedBox(width: 4),
                                           Text(
-                                            worker.availability.isNotEmpty ? worker.availability : 'स्लॉट उपलब्ध',
+                                            worker.availability.isNotEmpty
+                                                ? worker.availability
+                                                : (LocaleController.instance.isMarathi
+                                                    ? 'स्लॉट उपलब्ध'
+                                                    : (LocaleController.instance.isHindi
+                                                        ? 'स्लॉट उपलब्ध'
+                                                        : 'Available Today')),
                                             style: AppTypography.labelSm.copyWith(
                                               color: AppColors.civicVerifiedGreen,
                                               fontWeight: FontWeight.bold,
@@ -1150,7 +1175,11 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'शासकीय तपासणी शुल्क (Diagnostic Tariff)',
+                                LocaleController.instance.isMarathi
+                                    ? 'शासकीय तपासणी शुल्क'
+                                    : (LocaleController.instance.isHindi
+                                        ? 'शासकीय जांच शुल्क'
+                                        : 'Diagnostic Tariff'),
                                 style: AppTypography.labelSm.copyWith(
                                   color: AppColors.onSurfaceVariant,
                                   fontSize: 9.5,
@@ -1167,7 +1196,11 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                                       ),
                                     ),
                                     TextSpan(
-                                      text: '/ प्रथम भेट + अहवाल',
+                                      text: LocaleController.instance.isMarathi
+                                          ? '/ प्रथम भेट + अहवाल'
+                                          : (LocaleController.instance.isHindi
+                                              ? '/ प्रथम मुलाकात + रिपोर्ट'
+                                              : '/ Visit & Report'),
                                       style: AppTypography.labelSm.copyWith(
                                         color: AppColors.onSurfaceVariant,
                                       ),
@@ -1219,7 +1252,9 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                             },
                             icon: const Icon(Icons.badge, size: 14, color: AppColors.primary),
                             label: Text(
-                              'तपशील / Dossier',
+                              LocaleController.instance.isMarathi
+                                  ? 'तपशील'
+                                  : (LocaleController.instance.isHindi ? 'विवरण' : 'Dossier'),
                               style: AppTypography.labelSm.copyWith(
                                 color: AppColors.primary,
                                 fontWeight: FontWeight.bold,
@@ -1249,7 +1284,9 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                             },
                             icon: const Icon(Icons.touch_app, size: 14, color: Colors.white),
                             label: Text(
-                              'तारीफ दर निवडा (Book)',
+                              LocaleController.instance.isMarathi
+                                  ? 'कारीगर निवडा'
+                                  : (LocaleController.instance.isHindi ? 'कारीगर चुनें' : 'Book Artisan'),
                               style: AppTypography.labelSm.copyWith(
                                 color: Colors.white,
                                 fontWeight: FontWeight.bold,

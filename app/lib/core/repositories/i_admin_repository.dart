@@ -33,6 +33,15 @@ abstract class IAdminRepository {
   /// Update worker designated service areas (by admin)
   Future<void> updateWorkerServiceAreas(String workerId, List<String> serviceAreas);
 
+  /// Update worker trade, primary skill, skill level, and experience in database (by admin)
+  Future<void> updateWorkerSkills(
+    String workerId, {
+    required String trade,
+    required String primarySkill,
+    String? skillLevel,
+    int? experienceYears,
+  });
+
   /// Fetch area change tickets raised by workers
   Future<List<Map<String, dynamic>>> getAreaChangeTickets({String? federationId});
 

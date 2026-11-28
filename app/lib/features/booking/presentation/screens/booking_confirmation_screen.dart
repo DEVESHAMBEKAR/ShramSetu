@@ -5,6 +5,7 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../../../shared/widgets/shramsetu_brand_mark.dart';
 import '../../data/models/booking_models.dart';
 import '../../../customer/presentation/screens/customer_live_tracking_screen.dart';
+import '../../../../core/localization/locale_controller.dart';
 
 class BookingConfirmationScreen extends StatelessWidget {
   final String? bookingId;
@@ -171,7 +172,11 @@ class BookingConfirmationScreen extends StatelessWidget {
                                   },
                                   icon: const Icon(Icons.near_me, size: 20, color: AppColors.onPrimary),
                                   label: Text(
-                                    'Track Live Job (थेट मागोवा)',
+                                    LocaleController.instance.isMarathi
+                                        ? 'थेट कामाचा मागोवा घ्या'
+                                        : (LocaleController.instance.isHindi
+                                            ? 'लाइव कार्य ट्रैक करें'
+                                            : 'Track Live Job'),
                                     style: AppTypography.labelLg.copyWith(color: AppColors.onPrimary, fontWeight: FontWeight.bold),
                                   ),
                                 ),

@@ -8,11 +8,9 @@ import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/repositories/i_storage_repository.dart';
 import '../../../../core/models/federation_models.dart';
 import '../../../../core/services/india_geography_service.dart';
-import '../../../../core/services/location_service.dart';
 import '../../../../shared/widgets/map_location_picker_screen.dart';
 import '../../data/models/worker_models.dart';
 import 'worker_under_verification_screen.dart';
-import '../../../../shared/widgets/area_not_serviceable_screen.dart';
 import '../../../../core/utils/phone_number_util.dart';
 import '../../../../core/utils/distance_calculator.dart';
 import '../../../../core/services/local_storage_service.dart';
@@ -1349,8 +1347,10 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
         final cleanPhone = PhoneNumberUtil.cleanIndianPhone(_phoneController.text);
         if (cleanPhone.isNotEmpty) {
           LocalStorageService.setBool('worker_registered_$cleanPhone', true);
+          LocalStorageService.setString('active_session_phone', cleanPhone);
         }
         LocalStorageService.setBool('worker_registered_$userId', true);
+        LocalStorageService.setString('active_user_id', userId);
       } catch (_) {}
 
       if (mounted) {
@@ -1359,33 +1359,14 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
             backgroundColor: AppColors.onTertiaryContainer,
             content: Text(widget.isResubmission
                 ? 'Application updated and resubmitted for Federation Review!'
-                : (hasAreaFederation
-                    ? 'Registration and documents submitted for Federation Verification!'
-                    : 'Registration saved in Founding Artisan Expansion Waitlist!')),
+                : 'Registration and documents submitted for Federation Verification!'),
           ),
         );
 
-        if (hasAreaFederation) {
-          // Replace route directly to Under Verification screen
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(builder: (_) => const WorkerUnderVerificationScreen()),
-          );
-        } else {
-          // Replace route to AreaNotServiceableScreen (Expansion Waitlist)
-          Navigator.of(context).pushReplacement(
-            MaterialPageRoute(
-              builder: (_) => AreaNotServiceableScreen(
-                userRole: 'WORKER',
-                reason: ServiceUnavailableReason.noFederation,
-                district: _districtController.text.trim(),
-                area: _selectedCityOrArea,
-                city: _cityController.text.trim(),
-                state: _selectedState,
-                pincode: _pinCodeController.text.trim().isNotEmpty ? _pinCodeController.text.trim() : null,
-              ),
-            ),
-          );
-        }
+        // Always replace route directly to Under Verification screen (never to Coming Soon screen)
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const WorkerUnderVerificationScreen()),
+        );
       }
     } catch (e) {
       setState(() {

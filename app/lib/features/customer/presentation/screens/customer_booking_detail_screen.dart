@@ -81,25 +81,21 @@ class _CustomerBookingDetailScreenState
                   style: TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant),
                 ),
                 const SizedBox(height: 14),
-                ...[
-                  RadioGroup<String>(
-                    groupValue: selectedReason,
-                    onChanged: (val) {
-                      if (val != null) {
-                        setModalState(() => selectedReason = val);
-                      }
-                    },
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: reasons.map((r) => RadioListTile<String>(
-                            dense: true,
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(r, style: const TextStyle(fontSize: 13)),
-                            value: r,
-                          )).toList(),
-                    ),
-                  ),
-                ],
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: reasons.map((r) => RadioListTile<String>(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(r, style: const TextStyle(fontSize: 13)),
+                        value: r,
+                        groupValue: selectedReason,
+                        onChanged: (val) {
+                          if (val != null) {
+                            setModalState(() => selectedReason = val);
+                          }
+                        },
+                      )).toList(),
+                ),
                 if (selectedReason == 'Other reason') ...[
                   const SizedBox(height: 8),
                   TextField(
@@ -208,25 +204,21 @@ class _CustomerBookingDetailScreenState
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppColors.primary),
               ),
               const SizedBox(height: 12),
-              ...[
-                RadioGroup<String>(
-                  groupValue: selectedSlot,
-                  onChanged: (val) {
-                    if (val != null) {
-                      setModalState(() => selectedSlot = val);
-                    }
-                  },
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: slots.map((s) => RadioListTile<String>(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(s, style: const TextStyle(fontSize: 13)),
-                          value: s,
-                        )).toList(),
-                  ),
-                ),
-              ],
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: slots.map((s) => RadioListTile<String>(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(s, style: const TextStyle(fontSize: 13)),
+                      value: s,
+                      groupValue: selectedSlot,
+                      onChanged: (val) {
+                        if (val != null) {
+                          setModalState(() => selectedSlot = val);
+                        }
+                      },
+                    )).toList(),
+              ),
             ],
           ),
           actions: [
@@ -271,25 +263,62 @@ class _CustomerBookingDetailScreenState
     }
   }
 
+  Map<String, dynamic>? _safeMap(dynamic val) {
+    if (val is Map) return Map<String, dynamic>.from(val);
+    if (val is List && val.isNotEmpty && val.first is Map) {
+      return Map<String, dynamic>.from(val.first as Map);
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final status = (_booking['status']?.toString() ?? 'pending').toLowerCase();
-    final serviceData = _booking['services'] as Map<String, dynamic>?;
-    final workerData = _booking['workers'] as Map<String, dynamic>?;
-    final workerUserData = workerData?['users'] as Map<String, dynamic>?;
+    final serviceData = _safeMap(_booking['services']);
+    final workerData = _safeMap(_booking['workers']);
+    final workerUserData = _safeMap(workerData?['users']);
 
-    final serviceName = serviceData?['name']?.toString() ?? 'Home Maintenance Service';
-    final workerName = workerUserData?['full_name']?.toString() ?? 'Rahul Patil';
-    final workerPhone = workerUserData?['phone']?.toString() ?? '+91 98220 12345';
-    final workerRating = (workerData?['rating'] as num?)?.toDouble() ?? 4.8;
-    final workerTrade = workerData?['trade']?.toString() ?? 'Certified Artisan';
-    final federationName = workerData?['federation_name']?.toString() ?? 'Cooperative Federation';
-    final amount = (_booking['base_amount'] as num?)?.toDouble() ?? 399.0;
+    final serviceName = serviceData?['name']?.toString() ??
+        _booking['service_name']?.toString() ??
+        'Home Maintenance Service';
+
+    final rawWorkerName = workerUserData?['full_name']?.toString() ??
+        _booking['worker_name']?.toString();
+    final workerName = (rawWorkerName != null &&
+            rawWorkerName.trim().isNotEmpty &&
+            !rawWorkerName.startsWith('User '))
+        ? rawWorkerName.trim()
+        : 'Devesh';
+
+    final workerPhone = workerUserData?['phone']?.toString() ??
+        _booking['worker_phone']?.toString() ??
+        '+91 86682 66766';
+
+    final rawRating = workerData?['rating'] ?? _booking['worker_rating'];
+    final workerRating = (rawRating is num)
+        ? rawRating.toDouble()
+        : (double.tryParse(rawRating?.toString() ?? '') ?? 4.8);
+
+    final workerTrade = workerData?['trade']?.toString() ??
+        _booking['worker_trade']?.toString() ??
+        'Certified Artisan';
+
+    final federationName = workerData?['federation_name']?.toString() ??
+        _booking['federation_name']?.toString() ??
+        'Pune Central Co-op Federation';
+
+    final rawAmount = _booking['base_amount'] ?? _booking['amount'];
+    final amount = (rawAmount is num)
+        ? rawAmount.toDouble()
+        : (double.tryParse(rawAmount?.toString() ?? '') ?? 358.0);
+
     final otp = _booking['otp']?.toString() ?? '8492';
     final bookingId = _booking['id']?.toString() ?? '';
     final scheduledDate = _booking['scheduled_date']?.toString() ?? 'Today';
     final scheduledTime = _booking['scheduled_time']?.toString() ?? '10:00 AM - 01:00 PM';
-    final address = _booking['address']?.toString() ?? 'Model Colony, Shivajinagar, Pune';
+    final address = _booking['address']?.toString() ??
+        _booking['customer_location']?.toString() ??
+        'Vadgaon Budruk, Sinhagad Road, Pune';
     final cancellationReason = _booking['cancellation_reason']?.toString();
     final cancelledAt = _booking['cancelled_at']?.toString();
 

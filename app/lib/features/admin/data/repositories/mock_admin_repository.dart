@@ -597,7 +597,28 @@ class MockAdminRepository implements IAdminRepository {
     ];
 
     _complaints = [
-      Complaint(id: 'CMP-01', customerName: 'Amit Patil', workerName: 'Ramesh Deshpande', bookingId: 'SS-8941', subject: 'Extra Pipe Fitting Charge', description: 'Plumber replaced an unlisted brass elbow fitting due to leakage risk. Customer requested guild tariff verification.', date: DateTime.now(), priority: 'High', status: ComplaintStatus.open),
+      Complaint(
+        id: 'CMP-01',
+        customerName: 'Amit Patil',
+        workerName: 'Ramesh Deshpande',
+        bookingId: 'SS-8941',
+        subject: 'Extra Pipe Fitting Charge',
+        description: 'Plumber replaced an unlisted brass elbow fitting due to leakage risk. Customer requested guild tariff verification.',
+        date: DateTime.now().subtract(const Duration(hours: 5)),
+        priority: 'High',
+        status: ComplaintStatus.open,
+      ),
+      Complaint(
+        id: 'CMP-02',
+        customerName: 'Pooja Kulkarni',
+        workerName: 'Sunil Jadhav',
+        bookingId: 'SS-7712',
+        subject: 'Delayed Arrival by 35 Minutes',
+        description: 'Electrician delayed due to heavy traffic on Shivaji Nagar road. Dispute mediated and resolved.',
+        date: DateTime.now().subtract(const Duration(days: 1)),
+        priority: 'Normal',
+        status: ComplaintStatus.resolved,
+      ),
     ];
 
     _welfareRecords = [
@@ -976,6 +997,27 @@ class MockAdminRepository implements IAdminRepository {
       );
     }
     await MockWorkerRepository().updateWorkerServiceAreas(workerId, serviceAreas);
+  }
+
+  @override
+  Future<void> updateWorkerSkills(
+    String workerId, {
+    required String trade,
+    required String primarySkill,
+    String? skillLevel,
+    int? experienceYears,
+  }) async {
+    final index = _workers.indexWhere((w) => w.id == workerId);
+    if (index != -1) {
+      _workers[index] = _workers[index].copyWith(
+        trade: trade.trim(),
+        primarySkill: primarySkill.trim(),
+        skills: [primarySkill.trim()],
+        skillLevel: skillLevel?.trim() ?? _workers[index].skillLevel,
+        experience: experienceYears != null ? '$experienceYears Years' : _workers[index].experience,
+      );
+    }
+    await MockWorkerRepository().updateWorkerTrade(workerId, trade);
   }
 
   @override

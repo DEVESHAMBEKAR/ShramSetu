@@ -1,4 +1,5 @@
 import '../../features/customer/data/models/customer_models.dart';
+import '../services/local_storage_service.dart';
 
 /// Central weights configuration for FairMatch scoring.
 /// All weights must be non-negative and sum strictly to 1.0 within tolerance.
@@ -239,6 +240,24 @@ class FairMatchResult {
         ? rawName
         : 'Registered $tradeTitle';
 
+    final rawAreas = json['service_areas'];
+    List<String> parsedServiceAreas = [];
+    if (rawAreas is List) {
+      parsedServiceAreas = rawAreas.map((e) => e.toString()).toList();
+    } else if (rawAreas is String && rawAreas.isNotEmpty) {
+      parsedServiceAreas = [rawAreas];
+    }
+    final cachedAreas = LocalStorageService.getStringList('worker_service_areas_$workerId');
+    if (cachedAreas != null && cachedAreas.isNotEmpty) {
+      for (final ca in cachedAreas) {
+        if (!parsedServiceAreas.contains(ca)) parsedServiceAreas.add(ca);
+      }
+    }
+    if (parsedServiceAreas.isEmpty) {
+      final loc = json['location_tag']?.toString() ?? 'Sinhagad Road, Pune';
+      parsedServiceAreas = [loc, 'Sinhagad Road', 'Vadgaon Budruk', 'Katraj & Dhankawadi, Pune', 'All Areas'];
+    }
+
     final worker = Worker(
       id: workerId,
       name: resolvedName,
@@ -256,6 +275,7 @@ class FairMatchResult {
       bio: bioStr.isNotEmpty ? bioStr : null,
       isUnionGold: json['is_union_gold'] == true,
       isCoopMaster: json['is_coop_master'] == true,
+      serviceAreas: parsedServiceAreas,
       customTag: rank == 1 ? 'FairMatch Recommended' : null,
     );
 

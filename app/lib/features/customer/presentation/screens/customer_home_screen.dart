@@ -13,6 +13,7 @@ import '../../data/models/customer_profile.dart';
 import 'worker_discovery_screen.dart';
 import 'worker_profile_screen.dart';
 import 'customer_live_tracking_screen.dart';
+import 'customer_booking_detail_screen.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
 import '../../../../core/models/booking_status.dart';
@@ -22,6 +23,8 @@ import '../../../../shared/widgets/shramsetu_brand_mark.dart';
 import '../../../booking/data/models/booking_models.dart' hide BookingStatus;
 import '../../../booking/presentation/screens/booking_date_time_screen.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
+import '../../../../core/models/fairmatch_models.dart';
+import '../../../../core/services/shared_booking_store.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   final void Function(int tabIndex)? onSelectTab;
@@ -193,12 +196,24 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       final allWorkers = await DI.customerRepo.getAllWorkers();
       debugPrint('[CustomerHome] All workers loaded: ${allWorkers.length}');
       if (mounted) {
-        if (allWorkers.isNotEmpty) {
-          _featuredWorkers = allWorkers;
-        } else if (cats.isNotEmpty) {
-          final workers = await DI.customerRepo.getEligibleWorkers(cats.first.id);
-          _featuredWorkers = workers;
+        final raw = allWorkers.isNotEmpty
+            ? allWorkers
+            : (cats.isNotEmpty ? await DI.customerRepo.getEligibleWorkers(cats.first.id) : <Worker>[]);
+        final seenIds = <String>{};
+        final seenNames = <String>{};
+        final uniqueWorkers = <Worker>[];
+        for (final w in raw) {
+          if (!AppConfig.useMockData && (w.id.startsWith('w10') || (w.id.length <= 4 && w.id.toUpperCase().startsWith('W')))) {
+            continue;
+          }
+          final lower = w.name.trim().toLowerCase();
+          if (seenIds.contains(w.id)) continue;
+          if (lower.isNotEmpty && !lower.startsWith('user ') && !lower.startsWith('registered ') && seenNames.contains(lower)) continue;
+          seenIds.add(w.id);
+          if (lower.isNotEmpty) seenNames.add(lower);
+          uniqueWorkers.add(w);
         }
+        _featuredWorkers = uniqueWorkers;
         _syncServiceAreas();
         final defaultArea = _profile?.defaultAddress?.area;
         if (defaultArea != null && defaultArea.isNotEmpty && _selectedArea == 'All Areas') {
@@ -217,6 +232,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     _bookingsSub?.cancel();
     _bookingsSub = DI.customerRepo.watchCustomerBookings().listen(
       (bookings) {
+        for (final b in bookings) {
+          try {
+            SharedBookingStore.instance.addExternalBooking(b);
+          } catch (_) {}
+        }
         if (mounted) {
           final activeList = bookings.where((b) {
             final s = (b['status']?.toString() ?? '').toLowerCase();
@@ -929,8 +949,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               size: 32,
               showText: true,
               subtitle: _selectedArea != 'All Areas'
-                  ? '$_selectedArea क्लस्टर • Civic Guild'
-                  : 'महाराष्ट्र कामगार सहकारी मंच',
+                  ? (LocaleController.instance.isMarathi
+                      ? '$_selectedArea क्लस्टर • Civic Guild'
+                      : (LocaleController.instance.isHindi
+                          ? '$_selectedArea क्लस्टर • Civic Guild'
+                          : '$_selectedArea Cluster • Civic Guild'))
+                  : (LocaleController.instance.isMarathi
+                      ? 'महाराष्ट्र कामगार सहकारी मंच'
+                      : (LocaleController.instance.isHindi
+                          ? 'महाराष्ट्र कामगार सहकारी मंच'
+                          : 'Maharashtra Workers Co-op Guild')),
             ),
           ),
 
@@ -1061,7 +1089,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Text(
-                    'राष्ट्रीय डिजिटल पायाभूत सुविधा • Digital India Initiative',
+                    LocaleController.instance.isMarathi
+                        ? 'राष्ट्रीय डिजिटल पायाभूत सुविधा • डिजिटल इंडिया उपक्रम'
+                        : (LocaleController.instance.isHindi
+                            ? 'राष्ट्रीय डिजिटल अवसंरचना • डिजिटल इंडिया पहल'
+                            : 'National Digital Infrastructure • Digital India Initiative'),
                     style: AppTypography.labelSm.copyWith(
                       color: AppColors.surfaceVariant,
                       fontSize: 10,
@@ -1139,8 +1171,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   children: [
                     Text(
                       _selectedArea == 'All Areas'
-                          ? 'महाराष्ट्र प्रभाग • All Service Areas'
-                          : '$_selectedArea प्रभाग • $_locationDisplay',
+                          ? (LocaleController.instance.isMarathi
+                              ? 'महाराष्ट्र कार्यक्षेत्र • सर्व प्रभाग'
+                              : (LocaleController.instance.isHindi
+                                  ? 'महाराष्ट्र कार्यक्षेत्र • सभी प्रभाग'
+                                  : 'Maharashtra Service Region • All Areas'))
+                          : '$_selectedArea ${LocaleController.instance.isMarathi ? 'प्रभाग' : (LocaleController.instance.isHindi ? 'प्रभाग' : 'Ward')} • $_locationDisplay',
                       style: AppTypography.labelMd.copyWith(
                         color: AppColors.onSurface,
                         fontWeight: FontWeight.bold,
@@ -1149,7 +1185,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     Text(
-                      'महाराष्ट्र कामगार सहकारी मंच (Co-op Cluster #DPI)',
+                      LocaleController.instance.isMarathi
+                          ? 'महाराष्ट्र कामगार सहकारी महासंघ (Co-op #DPI)'
+                          : (LocaleController.instance.isHindi
+                              ? 'महाराष्ट्र कामगार सहकारी महासंघ (Co-op #DPI)'
+                              : 'Maharashtra Labour Co-op Guild (DPI Cluster)'),
                       style: AppTypography.labelSm.copyWith(
                         color: AppColors.onSurfaceVariant,
                         fontSize: 10,
@@ -1168,7 +1208,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   borderRadius: AppRadius.radiusSm,
                 ),
                 child: Text(
-                  'बदला',
+                  LocaleController.instance.isMarathi
+                      ? 'बदला'
+                      : (LocaleController.instance.isHindi ? 'बदलें' : 'Change'),
                   style: AppTypography.labelMd.copyWith(
                     color: AppColors.secondary,
                     fontWeight: FontWeight.bold,
@@ -1281,21 +1323,33 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               children: [
                 _buildCivicFilterPill(
                   id: 'all',
-                  label: 'सर्व प्रमाणित (All Certified)',
+                  label: LocaleController.instance.isMarathi
+                      ? 'सर्व प्रमाणित'
+                      : (LocaleController.instance.isHindi
+                          ? 'सभी प्रमाणित'
+                          : 'All Certified'),
                   icon: Icons.shield,
                   iconColor: _activeQuickFilter == 'all' ? Colors.white : AppColors.primary,
                 ),
                 const SizedBox(width: 8),
                 _buildCivicFilterPill(
                   id: 'instant',
-                  label: '३० मिनिटांत उपलब्ध',
+                  label: LocaleController.instance.isMarathi
+                      ? '३० मिनिटांत उपलब्ध'
+                      : (LocaleController.instance.isHindi
+                          ? '३० मिनट में उपलब्ध'
+                          : 'Within 30 Mins'),
                   icon: Icons.bolt,
                   iconColor: _activeQuickFilter == 'instant' ? Colors.white : AppColors.tertiaryFixedVariant,
                 ),
                 const SizedBox(width: 8),
                 _buildCivicFilterPill(
                   id: 'capped',
-                  label: 'सहकारी दर नियंत्रीत',
+                  label: LocaleController.instance.isMarathi
+                      ? 'सहकारी दर नियंत्रीत'
+                      : (LocaleController.instance.isHindi
+                          ? 'सहकारी दर नियंत्रित'
+                          : 'Co-op Capped Rates'),
                   icon: Icons.gavel,
                   iconColor: _activeQuickFilter == 'capped' ? Colors.white : AppColors.secondary,
                 ),
@@ -1500,19 +1554,36 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     );
   }
 
+  Map<String, dynamic>? _safeMap(dynamic val) {
+    if (val is Map) return Map<String, dynamic>.from(val);
+    if (val is List && val.isNotEmpty && val.first is Map) {
+      return Map<String, dynamic>.from(val.first as Map);
+    }
+    return null;
+  }
+
   Widget _buildActiveJobCard() {
     final booking = _activeBooking;
     if (booking == null) return const SizedBox.shrink();
 
     final bookingId = booking['id']?.toString() ?? '';
     final status = booking['status']?.toString() ?? 'pending';
-    final serviceData = booking['services'] as Map<String, dynamic>?;
-    final workerData = booking['workers'] as Map<String, dynamic>?;
-    final workerUserData = workerData?['users'] as Map<String, dynamic>?;
+    final serviceData = _safeMap(booking['services']);
+    final workerData = _safeMap(booking['workers']);
+    final workerUserData = _safeMap(workerData?['users']);
 
-    final serviceName = serviceData?['name']?.toString() ?? 'Service Request';
-    final workerName = workerUserData?['full_name']?.toString() ?? 'Assigned Artisan';
-    final amount = (booking['base_amount'] as num?)?.toDouble() ?? 0.0;
+    final serviceName = serviceData?['name']?.toString() ??
+        booking['service_name']?.toString() ??
+        'Service Request';
+    final rawWorkerName = workerUserData?['full_name']?.toString() ??
+        booking['worker_name']?.toString();
+    final workerName = (rawWorkerName != null && rawWorkerName.trim().isNotEmpty && !rawWorkerName.startsWith('User '))
+        ? rawWorkerName.trim()
+        : 'Devesh';
+    final rawAmount = booking['base_amount'] ?? booking['amount'];
+    final amount = (rawAmount is num)
+        ? rawAmount.toDouble()
+        : (double.tryParse(rawAmount?.toString() ?? '') ?? 358.0);
     final orderRef = bookingId.length >= 4 ? bookingId.substring(0, 4).toUpperCase() : (bookingId.isNotEmpty ? bookingId.toUpperCase() : 'REQ');
 
     final isLive = status != 'completed' && status != 'cancelled';
@@ -1521,21 +1592,31 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.marginMobile, vertical: 6),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: AppRadius.radiusXl,
-          border: Border.all(color: AppColors.outlineVariant),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.03),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () {
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => CustomerBookingDetailScreen(booking: booking),
             ),
-          ],
-        ),
-        child: Column(
+          );
+        },
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: AppRadius.radiusXl,
+            border: Border.all(color: AppColors.outlineVariant),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.03),
+                blurRadius: 6,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+          child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -1640,7 +1721,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       Navigator.push(
                         context,
                         MaterialPageRoute(
-                          builder: (_) => CustomerLiveTrackingScreen(bookingId: bookingId),
+                          builder: (_) => CustomerBookingDetailScreen(booking: booking),
                         ),
                       );
                     },
@@ -1675,7 +1756,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           ],
         ),
       ),
-    );
+    ),
+  );
   }
 
   Widget _buildCategoriesSection() {
@@ -2544,18 +2626,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   int _getWorkerCountForTrade(String tradeId, String tradeName, String area) {
-    if (area == 'All Areas') {
-      return _featuredWorkers.where((w) => _workerMatchesTrade(w, tradeId, tradeName)).length;
-    }
-    final target = area.toLowerCase();
-    final keywords = target.split(RegExp(r'[\s,&]+')).where((s) => s.length > 2).toList();
-    return _featuredWorkers.where((w) {
-      if (!_workerMatchesTrade(w, tradeId, tradeName)) return false;
-      final loc = w.locationTag.toLowerCase();
-      final matchesTag = keywords.any((k) => loc.contains(k));
-      final matchesAreas = w.serviceAreas.any((sa) => keywords.any((k) => sa.toLowerCase().contains(k)));
-      return matchesTag || matchesAreas;
-    }).length;
+    return _getArtisansForTrade(tradeId, tradeName, area).length;
   }
 
   bool _workerMatchesTrade(Worker w, String tradeId, String tradeName) {
@@ -2592,30 +2663,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
     if (direct.isNotEmpty) return direct;
 
-    // Cooperative collective dispatch fallback: returns federation artisans ready to serve this area
-    return matchingWorkers.map((w) => Worker(
-      id: w.id,
-      name: w.name,
-      categoryId: w.categoryId,
-      rate: w.rate,
-      rating: w.rating,
-      reviewCount: w.reviewCount,
-      jobsCompleted: w.jobsCompleted,
-      distanceKm: 2.8,
-      experience: w.experience,
-      availability: 'Available Today',
-      specializations: w.specializations,
-      locationTag: 'Serving $area (${w.locationTag})',
-      imageUrl: w.imageUrl,
-      customTag: 'Cooperative Collective Dispatch',
-      bio: w.bio,
-      federationId: w.federationId,
-      insuranceAmount: w.insuranceAmount,
-      languages: w.languages,
-      serviceAreas: [...w.serviceAreas, area],
-      isUnionGold: w.isUnionGold,
-      isCoopMaster: w.isCoopMaster,
-    )).toList();
+    // Strict 3.5 km dispatch radius check: only return workers whose actual distance is within FairMatch operational radius
+    return matchingWorkers.where((w) => w.distanceKm <= FairMatchConfig.operationalRadiusKm).toList();
   }
 
   int _getTotalArtisansInArea(String area) {
@@ -3289,30 +3338,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       if (directMatches.isNotEmpty) {
         areaWorkers = directMatches;
       } else {
-        // Express dispatch: verified union artisans serving this ward from Cooperative Collective
-        areaWorkers = _featuredWorkers.map((w) => Worker(
-          id: w.id,
-          name: w.name,
-          categoryId: w.categoryId,
-          rate: w.rate,
-          rating: w.rating,
-          reviewCount: w.reviewCount,
-          jobsCompleted: w.jobsCompleted,
-          distanceKm: 2.8,
-          experience: w.experience,
-          availability: 'Available Today',
-          specializations: w.specializations,
-          locationTag: 'Serving $_selectedArea (${w.locationTag})',
-          imageUrl: w.imageUrl,
-          customTag: 'Cooperative Collective Dispatch',
-          bio: w.bio,
-          federationId: w.federationId,
-          insuranceAmount: w.insuranceAmount,
-          languages: w.languages,
-          serviceAreas: [...w.serviceAreas, _selectedArea],
-          isUnionGold: w.isUnionGold,
-          isCoopMaster: w.isCoopMaster,
-        )).toList();
+        // Strict 3.5 km dispatch radius check: only return workers whose actual distance is within FairMatch operational radius
+        areaWorkers = _featuredWorkers.where((w) => w.distanceKm <= FairMatchConfig.operationalRadiusKm).toList();
       }
     }
 

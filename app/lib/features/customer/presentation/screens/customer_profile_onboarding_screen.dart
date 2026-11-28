@@ -15,6 +15,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/utils/phone_number_util.dart';
 import '../../data/models/customer_profile.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
+import '../../../../core/services/local_storage_service.dart';
 
 class CustomerProfileOnboardingScreen extends StatefulWidget {
   const CustomerProfileOnboardingScreen({super.key});
@@ -149,15 +150,33 @@ class _CustomerProfileOnboardingScreenState
 
   Future<void> _loadExistingProfile() async {
     try {
-      final user = await DI.authRepo.getCurrentUser().timeout(const Duration(seconds: 3));
+      final sessionPhone = LocalStorageService.getString('active_session_phone');
+      final sessionUserId = LocalStorageService.getString('active_user_id');
 
-      // 1. Immediately pre-fill phone number from active user
-      final rawPhone = user?.phone ?? FirebasePhoneAuthService.instance.activePhoneNumber ?? '';
+      // 1. Immediately pre-fill phone number from session or active user
+      final user = await DI.authRepo.getCurrentUser();
+      final rawPhone = (sessionPhone != null && sessionPhone.isNotEmpty)
+          ? sessionPhone
+          : (user?.phone ?? FirebasePhoneAuthService.instance.activePhoneNumber ?? '');
       final cleanedPhone = PhoneNumberUtil.cleanIndianPhone(rawPhone);
       if (mounted && cleanedPhone.isNotEmpty && _phoneController.text.isEmpty) {
         setState(() {
           _phoneController.text = cleanedPhone;
         });
+      }
+
+      // Fast-path: Check if user has already completed onboarding
+      if (cleanedPhone.isNotEmpty && LocalStorageService.getBool('customer_is_complete_$cleanedPhone') == true) {
+        if (mounted) {
+          Navigator.of(context).pushReplacementNamed('/customer/home');
+          return;
+        }
+      }
+      if (sessionUserId != null && sessionUserId.isNotEmpty && LocalStorageService.getBool('customer_is_complete_$sessionUserId') == true) {
+        if (mounted) {
+          Navigator.of(context).pushReplacementNamed('/customer/home');
+          return;
+        }
       }
 
       // 2. Pre-fill name or email from active auth user metadata if available
@@ -169,23 +188,32 @@ class _CustomerProfileOnboardingScreenState
       }
 
       // 3. Resolve profile from user repository (first by ID, then by phone)
-      final userId = user?.id ?? (AppConfig.useMockData ? 'mock_customer_01' : null);
+      final effectiveUserId = sessionUserId ?? user?.id ?? (AppConfig.useMockData ? 'mock_customer_01' : null);
       CustomerProfile? profile;
-      if (userId != null) {
-        profile = await DI.userRepo.getCustomerProfile(userId).timeout(const Duration(seconds: 3));
+      if (effectiveUserId != null) {
+        profile = await DI.userRepo.getCustomerProfile(effectiveUserId);
       }
       if (profile == null && cleanedPhone.isNotEmpty) {
-        profile = await DI.userRepo.getCustomerProfileByPhone(cleanedPhone).timeout(const Duration(seconds: 3));
+        profile = await DI.userRepo.getCustomerProfileByPhone(cleanedPhone);
       }
 
       final resolvedProfile = profile;
       if (resolvedProfile != null && resolvedProfile.isComplete && mounted) {
+        if (cleanedPhone.isNotEmpty) LocalStorageService.setBool('customer_is_complete_$cleanedPhone', true);
+        if (effectiveUserId != null) LocalStorageService.setBool('customer_is_complete_$effectiveUserId', true);
         Navigator.of(context).pushReplacementNamed('/customer/home');
         return;
       }
-      if (resolvedProfile != null && mounted) {
+
+      // Also check if address exists for this user even if profile.defaultAddress was null
+      CustomerAddress? defaultAddr = resolvedProfile?.defaultAddress;
+      if (defaultAddr == null && effectiveUserId != null) {
+        defaultAddr = await DI.userRepo.getDefaultAddress(effectiveUserId);
+      }
+
+      if (mounted && (resolvedProfile != null || defaultAddr != null)) {
         setState(() {
-          if (resolvedProfile.fullName.isNotEmpty && _nameController.text.isEmpty) {
+          if (resolvedProfile != null && resolvedProfile.fullName.isNotEmpty && _nameController.text.isEmpty) {
             final cleanName = resolvedProfile.fullName.trim();
             final isPhone = RegExp(r'^\+?\d{10,13}$').hasMatch(cleanName);
             if (!cleanName.toLowerCase().startsWith('user ') &&
@@ -196,14 +224,16 @@ class _CustomerProfileOnboardingScreenState
               _nameController.text = cleanName;
             }
           }
-          final pPhone = PhoneNumberUtil.cleanIndianPhone(resolvedProfile.phone);
-          if (pPhone.isNotEmpty) {
-            _phoneController.text = pPhone;
+          if (resolvedProfile != null) {
+            final pPhone = PhoneNumberUtil.cleanIndianPhone(resolvedProfile.phone);
+            if (pPhone.isNotEmpty && _phoneController.text.isEmpty) {
+              _phoneController.text = pPhone;
+            }
+            if (_emailController.text.isEmpty && resolvedProfile.email != null && resolvedProfile.email!.isNotEmpty) {
+              _emailController.text = resolvedProfile.email!;
+            }
           }
-          if (_emailController.text.isEmpty && resolvedProfile.email != null && resolvedProfile.email!.isNotEmpty) {
-            _emailController.text = resolvedProfile.email!;
-          }
-          final addr = resolvedProfile.defaultAddress;
+          final addr = defaultAddr ?? resolvedProfile?.defaultAddress;
           if (addr != null) {
             if (_addressLineController.text.isEmpty && addr.addressLine.isNotEmpty) {
               _addressLineController.text = addr.addressLine;
@@ -480,6 +510,14 @@ class _CustomerProfileOnboardingScreenState
       }
 
       if (!mounted) return;
+
+      final cleanPhone = PhoneNumberUtil.cleanIndianPhone(_phoneController.text.trim());
+      if (cleanPhone.isNotEmpty) {
+        LocalStorageService.setBool('customer_is_complete_$cleanPhone', true);
+        LocalStorageService.setString('active_session_phone', cleanPhone);
+      }
+      LocalStorageService.setBool('customer_is_complete_$userId', true);
+      LocalStorageService.setString('active_user_id', userId);
 
       // Profile and address successfully saved — navigate customer directly to their dashboard
       Navigator.of(context).pushReplacementNamed('/customer/home');

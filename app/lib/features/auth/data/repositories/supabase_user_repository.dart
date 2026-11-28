@@ -107,6 +107,8 @@ class SupabaseUserRepository implements IUserRepository {
   }
 
   String? _getActiveUserPhone() {
+    final sessionPhone = LocalStorageService.getString('active_session_phone');
+    if (sessionPhone != null && sessionPhone.isNotEmpty) return sessionPhone;
     final sbPhone = _client.auth.currentUser?.phone;
     if (sbPhone != null && sbPhone.isNotEmpty) return sbPhone;
     if (FirebasePhoneAuthService.instance.isAvailable) {
