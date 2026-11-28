@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/localization/locale_controller.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_typography.dart';
 import '../../core/theme/app_radius.dart';
@@ -64,68 +65,71 @@ class ShramSetuBrandMark extends StatelessWidget {
 
         // Text Hierarchy
         if (!compact)
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+          ListenableBuilder(
+            listenable: LocaleController.instance,
+            builder: (context, _) {
+              final isMr = LocaleController.instance.isMarathi;
+              final isHi = LocaleController.instance.isHindi;
+              final brandName = isMr ? 'श्रमसेतू' : (isHi ? 'श्रमसेतु' : 'ShramSetu');
+
+              return Column(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'श्रमसेतू',
-                    style: AppTypography.headlineSm.copyWith(
-                      color: AppColors.primaryContainer,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 16,
-                      height: 1.1,
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    'ShramSetu',
-                    style: AppTypography.titleMd.copyWith(
-                      color: AppColors.primary,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 14,
-                      height: 1.1,
-                    ),
-                  ),
-                  const SizedBox(width: 5),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                    decoration: BoxDecoration(
-                      color: AppColors.secondaryContainer.withValues(alpha: 0.15),
-                      borderRadius: AppRadius.radiusSm,
-                      border: Border.all(color: AppColors.secondaryContainer.withValues(alpha: 0.4), width: 0.8),
-                    ),
-                    child: Text(
-                      'DPI',
-                      style: AppTypography.labelSm.copyWith(
-                        color: AppColors.secondary,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 8.5,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        brandName,
+                        style: AppTypography.headlineSm.copyWith(
+                          color: AppColors.primaryContainer,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 16,
+                          height: 1.1,
+                          letterSpacing: -0.3,
+                        ),
                       ),
+                      const SizedBox(width: 5),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                        decoration: BoxDecoration(
+                          color: AppColors.secondaryContainer.withValues(alpha: 0.15),
+                          borderRadius: AppRadius.radiusSm,
+                          border: Border.all(color: AppColors.secondaryContainer.withValues(alpha: 0.4), width: 0.8),
+                        ),
+                        child: Text(
+                          'DPI',
+                          style: AppTypography.labelSm.copyWith(
+                            color: AppColors.secondary,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 8.5,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (showSubtitle) ...[
+                    const SizedBox(height: 1),
+                    Text(
+                      clusterName != null && clusterName!.isNotEmpty
+                          ? clusterName!
+                          : (isMr
+                              ? 'राष्ट्रीय कामगार सहकारी महासंघ'
+                              : (isHi
+                                  ? 'राष्ट्रीय श्रमिक सहकारी महासंघ'
+                                  : 'National Trade Cooperative Infrastructure')),
+                      style: AppTypography.bodySm.copyWith(
+                        color: AppColors.onSurfaceVariant,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
+                  ],
                 ],
-              ),
-              if (showSubtitle) ...[
-                const SizedBox(height: 1),
-                Text(
-                  clusterName != null && clusterName!.isNotEmpty
-                      ? clusterName!
-                      : 'National Trade Cooperative Infrastructure',
-                  style: AppTypography.bodySm.copyWith(
-                    color: AppColors.onSurfaceVariant,
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w500,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ],
+              );
+            },
           ),
       ],
     );

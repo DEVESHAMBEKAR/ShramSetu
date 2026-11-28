@@ -23,11 +23,11 @@ class AppStrings {
       'Profile': 'Profile',
       'Emergency': 'Emergency',
       'Language': 'Language',
-      'Select Language': 'Select Language / भाषा निवडा',
+      'Select Language': 'Select Language',
       'Choose your preferred interface language': 'Choose your preferred interface language',
       'Language switched to English': 'Language switched to English',
-      'Language set to Marathi': 'भाषा मराठी निवडली आहे (Language set to Marathi)',
-      'Language set to Hindi': 'भाषा हिंदी चुनी गई (Language set to Hindi)',
+      'Language set to Marathi': 'Language set to Marathi',
+      'Language set to Hindi': 'Language set to Hindi',
       'Sign Out': 'Sign Out',
 
       // Booking Statuses (Accessible Badges)
@@ -222,11 +222,11 @@ class AppStrings {
       'Profile': 'प्रोफाईल',
       'Emergency': 'आपत्कालीन',
       'Language': 'भाषा',
-      'Select Language': 'भाषा निवडा / Select Language',
+      'Select Language': 'भाषा निवडा',
       'Choose your preferred interface language': 'आपली पसंतीची भाषा निवडा',
       'Language switched to English': 'इंग्रजी भाषा निवडली आहे',
-      'Language set to Marathi': 'भाषा मराठी निवडली आहे (Language set to Marathi)',
-      'Language set to Hindi': 'भाषा हिंदी चुनी गई (Language set to Hindi)',
+      'Language set to Marathi': 'मराठी भाषा निवडली आहे',
+      'Language set to Hindi': 'हिंदी भाषा निवडली आहे',
       'Sign Out': 'बाहेर पडा',
 
       // Booking Statuses (Accessible Badges)
@@ -421,11 +421,11 @@ class AppStrings {
       'Profile': 'प्रोफाइल',
       'Emergency': 'आपातकालीन',
       'Language': 'भाषा',
-      'Select Language': 'भाषा चुनें / Select Language',
+      'Select Language': 'भाषा चुनें',
       'Choose your preferred interface language': 'अपनी पसंदीदा भाषा चुनें',
       'Language switched to English': 'अंग्रेजी भाषा चुनी गई',
-      'Language set to Marathi': 'भाषा मराठी निवडली आहे (Language set to Marathi)',
-      'Language set to Hindi': 'भाषा हिंदी चुनी गई (Language set to Hindi)',
+      'Language set to Marathi': 'मराठी भाषा चुनी गई',
+      'Language set to Hindi': 'हिंदी भाषा चुनी गई',
       'Sign Out': 'लॉग आउट',
 
       // Booking Statuses (Accessible Badges)

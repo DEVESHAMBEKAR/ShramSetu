@@ -321,7 +321,41 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
       itemCount: currentList.length,
       separatorBuilder: (context, index) => const SizedBox(height: 14),
       itemBuilder: (context, index) {
-        return _buildOrderCard(currentList[index], isPast: _selectedTab == 1);
+        try {
+          return _buildOrderCard(currentList[index], isPast: _selectedTab == 1);
+        } catch (e) {
+          final item = currentList[index];
+          final bId = item['id']?.toString() ?? 'ID';
+          return Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: AppRadius.radiusXl,
+              border: Border.all(color: AppColors.outlineVariant),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Booking #$bId', style: AppTypography.labelMd.copyWith(fontWeight: FontWeight.bold)),
+                    Text(item['service_name']?.toString() ?? 'Service Request', style: AppTypography.bodySm),
+                  ],
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.civicNavy,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(60, 36),
+                  ),
+                  onPressed: () => _openBookingDetail(item),
+                  child: const Text('View'),
+                ),
+              ],
+            ),
+          );
+        }
       },
     );
   }
@@ -391,20 +425,27 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    BookingStatusBadge(status: bookingStatus, isCompact: true),
-                    const SizedBox(width: 8),
-                    Text(
-                      isLive ? 'Active Live Order' : 'Order History',
-                      style: AppTypography.labelSm.copyWith(
-                        color: AppColors.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      BookingStatusBadge(status: bookingStatus, isCompact: true),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          isLive ? 'Active Live Order'.tr() : 'Order History'.tr(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.labelSm.copyWith(
+                            color: AppColors.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
@@ -438,7 +479,7 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                         borderRadius: AppRadius.radiusLg,
                         border: Border.all(color: AppColors.outlineVariant),
                       ),
-                      child: const Icon(Icons.person, size: 24, color: AppColors.deepTeal),
+                      child: const Icon(Icons.person, size: 24, color: AppColors.civicNavy),
                     ),
                     Positioned(
                       bottom: 0,
@@ -447,7 +488,7 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(vertical: 1),
                         decoration: const BoxDecoration(
-                          color: AppColors.deepTeal,
+                          color: AppColors.civicNavy,
                           borderRadius: BorderRadius.vertical(bottom: Radius.circular(8)),
                         ),
                         child: Text(
@@ -467,7 +508,7 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                     children: [
                       Text(
                         serviceName,
-                        style: AppTypography.labelLg.copyWith(color: AppColors.deepTeal, fontWeight: FontWeight.bold),
+                        style: AppTypography.labelLg.copyWith(color: AppColors.civicNavy, fontWeight: FontWeight.bold),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -488,7 +529,7 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.call_outlined, color: AppColors.deepTeal),
+                  icon: const Icon(Icons.call_outlined, color: AppColors.civicNavy),
                   tooltip: 'Helpline: 1800-266-9090',
                   onPressed: () {
                     Clipboard.setData(const ClipboardData(text: '1800-266-9090'));
@@ -522,11 +563,11 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
-                            'Doorstep Release OTP',
+                            'Doorstep Release OTP'.tr(),
                             style: AppTypography.labelSm.copyWith(color: AppColors.onTertiaryContainer, fontWeight: FontWeight.bold),
                           ),
                           Text(
-                            'Share after service completion',
+                            'Share after service completion'.tr(),
                             style: AppTypography.bodySm.copyWith(color: AppColors.onTertiaryContainer, fontSize: 9),
                           ),
                         ],
@@ -564,7 +605,7 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text('Total Amount', style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 10)),
+                    Text('Total Amount'.tr(), style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 10)),
                     Text(
                       '₹${amount.toStringAsFixed(0)}',
                       style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
@@ -582,17 +623,17 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                         minimumSize: const Size(0, 36),
                       ),
                       onPressed: () => _openBookingDetail(booking),
-                      icon: const Icon(Icons.receipt_long, size: 15, color: AppColors.deepTeal),
+                      icon: const Icon(Icons.receipt_long, size: 15, color: AppColors.civicNavy),
                       label: Text(
-                        'Details',
-                        style: AppTypography.labelSm.copyWith(color: AppColors.deepTeal, fontWeight: FontWeight.bold),
+                        'Details'.tr(),
+                        style: AppTypography.labelSm.copyWith(color: AppColors.civicNavy, fontWeight: FontWeight.bold),
                       ),
                     ),
                     const SizedBox(width: 8),
                     if (isLive)
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.deepTeal,
+                          backgroundColor: AppColors.civicNavy,
                           foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -600,8 +641,8 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                           elevation: 0,
                         ),
                         onPressed: () => _openLiveTracking(bookingId),
-                        icon: const Icon(Icons.navigation, size: 15, color: AppColors.warmAmber),
-                        label: Text('Track Partner', style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
+                        icon: const Icon(Icons.navigation, size: 15, color: AppColors.terracottaSaffron),
+                        label: Text('Track Partner'.tr(), style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
                       )
                     else if (status.toLowerCase() == 'completed')
                       ElevatedButton.icon(
@@ -622,7 +663,7 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                           );
                         },
                         icon: const Icon(Icons.star_rounded, size: 16, color: AppColors.starRating),
-                        label: Text('Rate', style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
+                        label: Text('Rate'.tr(), style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
                       ),
                   ],
                 ),

@@ -732,7 +732,7 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  '${_selectedWard != 'All Areas' ? '$_selectedWard • ' : ''}${_currentCategory.name} ${LocaleController.instance.isMarathi ? 'कारागीर निर्देशिका' : (LocaleController.instance.isHindi ? 'कारीगर निर्देशिका' : 'Artisan Directory')}',
+                  '${_selectedWard != 'All Areas' ? '$_selectedWard • ' : ''}${_currentCategory.localizedName(LocaleController.instance.isMarathi, LocaleController.instance.isHindi)} ${LocaleController.instance.isMarathi ? 'कारागीर निर्देशिका' : (LocaleController.instance.isHindi ? 'कारीगर निर्देशिका' : 'Artisan Directory')}',
                   style: AppTypography.headlineSm.copyWith(
                     color: Colors.white,
                     fontWeight: FontWeight.bold,
@@ -812,7 +812,11 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                       ),
                       const SizedBox(height: 1),
                       Text(
-                        'Artisans capped at max 4 jobs/day to guarantee equal civic distribution and strict punctual service.',
+                        LocaleController.instance.isMarathi
+                            ? 'प्रत्येक कारागिराला दिवसाला कमाल ४ कामे, जेणेकरून समान संधी व वक्तशीर सेवा हमी.'
+                            : (LocaleController.instance.isHindi
+                                ? 'प्रत्येक कारीगर को दिन में अधिकतम ४ काम, जिससे समान अवसर व समयबद्ध सेवा गारंटी।'
+                                : 'Artisans capped at max 4 jobs/day to guarantee equal civic distribution and strict punctual service.'),
                         style: AppTypography.bodySm.copyWith(
                           color: AppColors.surfaceContainerHighest,
                           fontSize: 10,

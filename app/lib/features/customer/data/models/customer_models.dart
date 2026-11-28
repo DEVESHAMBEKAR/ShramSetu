@@ -8,6 +8,20 @@ class ServiceCategory {
     required this.name,
     required this.iconData,
   });
+
+  String localizedName(bool isMarathi, bool isHindi) {
+    if (!isMarathi && !isHindi) return name;
+    final lower = name.toLowerCase();
+    if (lower.contains('plumb')) return isMarathi ? 'प्लंबिंग' : 'प्लंबिंग';
+    if (lower.contains('electr')) return isMarathi ? 'विद्युत' : 'इलेक्ट्रिकल';
+    if (lower.contains('carpen')) return isMarathi ? 'सुतारकाम' : 'बढ़ईकाम';
+    if (lower.contains('clean')) return isMarathi ? 'स्वच्छता' : 'सफाई';
+    if (lower.contains('paint')) return isMarathi ? 'रंगकाम' : 'पेंटिंग';
+    if (lower.contains('appliance')) return isMarathi ? 'घरगुती उपकरणे' : 'उपकरण';
+    if (lower.contains('garden')) return isMarathi ? 'बागकाम' : 'बागवानी';
+    if (lower.contains('mason')) return isMarathi ? 'गवंडीकाम' : 'राजमिस्त्री';
+    return name;
+  }
 }
 
 class Worker {

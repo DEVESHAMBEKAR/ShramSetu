@@ -613,17 +613,17 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
       case BookingStatus.accepted:
         badgeText = 'Worker Assigned';
         badgeIcon = Icons.assignment_turned_in;
-        badgeBg = AppColors.primaryFixed;
-        badgeColor = AppColors.onPrimaryFixed;
+        badgeBg = AppColors.secondaryFixed;
+        badgeColor = AppColors.secondary;
         etaText = 'Scheduled';
         headline = '$workerName has accepted your booking';
         break;
       case BookingStatus.onTheWay:
-        badgeText = 'Worker On The Way';
+        badgeText = 'LIVE EN ROUTE';
         badgeIcon = Icons.two_wheeler;
-        badgeBg = AppColors.tertiaryFixed;
-        badgeColor = AppColors.onTertiaryFixed;
-        etaText = '12 mins away';
+        badgeBg = AppColors.secondaryFixed;
+        badgeColor = AppColors.secondary;
+        etaText = '07 MINS ETA';
         headline = '$workerName is en route from $workerLoc';
         break;
       case BookingStatus.arrived:
@@ -1149,11 +1149,14 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
               ],
             ),
             const SizedBox(height: AppSpacing.spacingSm),
+            // Step 1: Start Job PIN (Terracotta Saffron)
             Container(
+              margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.spacingMd, vertical: AppSpacing.spacingSm),
               decoration: BoxDecoration(
                 color: AppColors.surfaceContainerLowest,
                 borderRadius: AppRadius.radiusLg,
+                border: Border.all(color: AppColors.terracottaSaffron, width: 1.5),
                 boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 2)],
               ),
               child: Row(
@@ -1162,20 +1165,33 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('COMPLETION OTP', style: AppTypography.labelSm.copyWith(color: AppColors.onSurfaceVariant, letterSpacing: 1.1)),
-                      const SizedBox(height: 4),
                       Row(
-                        children: otp.split('').map((digit) {
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: AppColors.terracottaSaffronContainer,
+                              borderRadius: AppRadius.radiusSm,
+                            ),
+                            child: const Text('STEP 1: START PIN', style: TextStyle(color: AppColors.terracottaSaffron, fontSize: 9, fontWeight: FontWeight.bold)),
+                          ),
+                          const SizedBox(width: 6),
+                          Text('Share upon arrival', style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 10)),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: (_bookingData?['start_otp']?.toString() ?? '3914').split('').map((digit) {
                           return Container(
                             margin: const EdgeInsets.only(right: 8),
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                             decoration: BoxDecoration(
-                              color: AppColors.surfaceContainerLow,
+                              color: AppColors.terracottaSaffronContainer,
                               borderRadius: AppRadius.radiusSm,
                             ),
                             child: Text(
                               digit,
-                              style: AppTypography.currencyDisplay.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
+                              style: AppTypography.currencyDisplay.copyWith(color: AppColors.terracottaSaffron, fontWeight: FontWeight.bold),
                             ),
                           );
                         }).toList(),
@@ -1183,8 +1199,65 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
                     ],
                   ),
                   IconButton(
-                    icon: Icon(_copiedOtp ? Icons.check : Icons.content_copy, color: _copiedOtp ? AppColors.tertiaryContainer : AppColors.primary),
-                    tooltip: 'Copy Code',
+                    icon: const Icon(Icons.content_copy, color: AppColors.terracottaSaffron),
+                    tooltip: 'Copy Start PIN',
+                    onPressed: () => _copyOtp(_bookingData?['start_otp']?.toString() ?? '3914'),
+                  ),
+                ],
+              ),
+            ),
+
+            // Step 2: Completion & Escrow Release PIN (Forest Trust Green)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.spacingMd, vertical: AppSpacing.spacingSm),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceContainerLowest,
+                borderRadius: AppRadius.radiusLg,
+                border: Border.all(color: AppColors.forestGreen, width: 1.5),
+                boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 2)],
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: AppColors.forestGreenContainer,
+                              borderRadius: AppRadius.radiusSm,
+                            ),
+                            child: const Text('STEP 2: COMPLETION PIN', style: TextStyle(color: AppColors.forestGreen, fontSize: 9, fontWeight: FontWeight.bold)),
+                          ),
+                          const SizedBox(width: 6),
+                          Text('Share ONLY after full satisfaction', style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 10)),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: otp.split('').map((digit) {
+                          return Container(
+                            margin: const EdgeInsets.only(right: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: AppColors.forestGreenContainer,
+                              borderRadius: AppRadius.radiusSm,
+                            ),
+                            child: Text(
+                              digit,
+                              style: AppTypography.currencyDisplay.copyWith(color: AppColors.forestGreen, fontWeight: FontWeight.bold),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                  IconButton(
+                    icon: Icon(_copiedOtp ? Icons.check : Icons.content_copy, color: _copiedOtp ? AppColors.forestGreen : AppColors.primary),
+                    tooltip: 'Copy Completion PIN',
                     onPressed: () => _copyOtp(otp),
                   ),
                 ],
