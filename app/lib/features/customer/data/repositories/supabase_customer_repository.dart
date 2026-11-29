@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/repositories/i_customer_repository.dart';
 import '../../../../core/services/booking_realtime_service.dart';
+import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/config/app_config.dart';
@@ -1486,8 +1487,9 @@ class SupabaseCustomerRepository implements ICustomerRepository {
               distance_km,
               otp,
               notes,
-              payment_method,
               created_at,
+              updated_at,
+              completed_at,
               services (
                 id,
                 name,
@@ -1499,8 +1501,6 @@ class SupabaseCustomerRepository implements ICustomerRepository {
                 rating,
                 completed_jobs,
                 location_tag,
-                latitude,
-                longitude,
                 experience_years,
                 is_union_gold,
                 is_coop_master,
@@ -1539,6 +1539,7 @@ class SupabaseCustomerRepository implements ICustomerRepository {
               otp,
               notes,
               created_at,
+              updated_at,
               services (id, name, description, category),
               workers (
                 id, rating, completed_jobs, location_tag, experience_years,
@@ -1560,7 +1561,8 @@ class SupabaseCustomerRepository implements ICustomerRepository {
         }
         final localBooking = SharedBookingStore.instance.getBookingById(bookingId);
         if (localBooking != null) {
-          if (localBooking['status'] != null) {
+          // Never overwrite authoritative DB status in live mode with a stale local 'pending' record
+          if ((AppConfig.useMockData || resCopy['status'] == null) && localBooking['status'] != null) {
             resCopy['status'] = localBooking['status'];
           }
           if (resCopy['payment_method'] == null && localBooking['payment_method'] != null) {
@@ -1569,6 +1571,16 @@ class SupabaseCustomerRepository implements ICustomerRepository {
           if (resCopy['payment_status'] == null && localBooking['payment_status'] != null) {
             resCopy['payment_status'] = localBooking['payment_status'];
           }
+        }
+        final resolvedStatus = BookingStatus.fromDbString(resCopy['status']?.toString());
+        final updatedAt = DateTime.tryParse(resCopy['updated_at']?.toString() ?? '');
+        if (updatedAt != null &&
+            LiveLocationTrackingService.instance.getStatusTimestamp(bookingId, resolvedStatus) == null) {
+          LiveLocationTrackingService.instance.recordStatusTimestamp(
+            bookingId,
+            resolvedStatus,
+            at: updatedAt,
+          );
         }
         return resCopy;
       }

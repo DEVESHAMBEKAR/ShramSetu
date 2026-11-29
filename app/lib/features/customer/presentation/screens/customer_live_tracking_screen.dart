@@ -33,7 +33,9 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
   String? _errorMessage;
   StreamSubscription<Map<String, dynamic>?>? _bookingSub;
   StreamSubscription<LiveWorkerPosition>? _liveWorkerLocSub;
+  StreamSubscription<Map<String, dynamic>>? _liveStatusSub;
   String? _subscribedWorkerId;
+  String? _subscribedStatusKey;
   LiveWorkerPosition? _liveWorkerPosition;
   double? _tripOriginLat;
   double? _tripOriginLng;
@@ -130,6 +132,48 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
       );
     }
 
+    final statusSubKey = '${widget.bookingId}_$workerId';
+    if (_subscribedStatusKey != statusSubKey) {
+      _subscribedStatusKey = statusSubKey;
+      _liveStatusSub?.cancel();
+      _liveStatusSub = LiveLocationTrackingService.instance
+          .watchBookingStatusUpdates(bookingId: widget.bookingId, workerId: workerId)
+          .listen((statusPayload) async {
+        if (!mounted) return;
+        final newStatusStr = statusPayload['status']?.toString();
+        if (newStatusStr != null && newStatusStr.isNotEmpty) {
+          final parsed = _parseStatus(newStatusStr);
+          if (parsed == BookingStatus.onTheWay &&
+              _tripOriginLat == null &&
+              _liveWorkerPosition != null) {
+            _tripOriginLat = _liveWorkerPosition!.originLatitude ?? _liveWorkerPosition!.latitude;
+            _tripOriginLng = _liveWorkerPosition!.originLongitude ?? _liveWorkerPosition!.longitude;
+          }
+          SharedBookingStore.instance.addExternalBooking({
+            'id': widget.bookingId,
+            'status': newStatusStr,
+            if (statusPayload['updated_at'] != null) 'updated_at': statusPayload['updated_at'],
+          }, notify: false);
+          setState(() {
+            _bookingData = {
+              ...?_bookingData,
+              'status': newStatusStr,
+              if (statusPayload['updated_at'] != null) 'updated_at': statusPayload['updated_at'],
+            };
+          });
+          try {
+            final fresh = await DI.customerRepo.getBookingDetails(widget.bookingId);
+            if (fresh != null && mounted) {
+              final freshParsed = _parseStatus(fresh['status']?.toString());
+              if (freshParsed.index >= parsed.index) {
+                _applyBookingUpdate(fresh);
+              }
+            }
+          } catch (_) {}
+        }
+      });
+    }
+
     _liveWorkerLocSub = LiveLocationTrackingService.instance.watchWorkerLocation(workerId).listen(
       (pos) {
         if (!mounted) return;
@@ -152,15 +196,18 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
     super.initState();
     _checkoutService = RazorpayCheckoutService();
     _subscribeToBookingUpdates();
-    _liveGpsPollTimer = Timer.periodic(const Duration(seconds: 20), (_) async {
+    _liveGpsPollTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
       if (!mounted) return;
-      final s = _bookingData?['status']?.toString().toLowerCase() ?? '';
-      if (s == 'completed' || s == 'cancelled' || s == 'rejected') return;
+      final parsed = _parseStatus(_bookingData?['status']?.toString());
+      if (parsed == BookingStatus.completed ||
+          parsed == BookingStatus.cancelled ||
+          parsed == BookingStatus.rejected) {
+        return;
+      }
       try {
         final fresh = await DI.customerRepo.getBookingDetails(widget.bookingId);
         if (fresh != null && mounted) {
-          _ensureLiveLocationSubscription(fresh);
-          setState(() => _bookingData = fresh);
+          _applyBookingUpdate(fresh);
         }
       } catch (_) {}
     });
@@ -170,9 +217,32 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
   void dispose() {
     _bookingSub?.cancel();
     _liveWorkerLocSub?.cancel();
+    _liveStatusSub?.cancel();
     _liveGpsPollTimer?.cancel();
     _checkoutService.dispose();
     super.dispose();
+  }
+
+  void _applyBookingUpdate(Map<String, dynamic>? data) {
+    final prevStatus = _bookingData?['status']?.toString();
+    final newStatus = data?['status']?.toString();
+    if (newStatus != null && newStatus != prevStatus) {
+      final parsed = _parseStatus(newStatus);
+      final updatedAt = DateTime.tryParse(data?['updated_at']?.toString() ?? '');
+      LiveLocationTrackingService.instance.recordStatusTimestamp(
+        widget.bookingId,
+        parsed,
+        at: updatedAt ?? DateTime.now(),
+      );
+    }
+    _ensureLiveLocationSubscription(data);
+    setState(() {
+      _bookingData = data;
+      _isLoading = false;
+    });
+    if (prevStatus != 'completed' && newStatus == 'completed') {
+      _triggerEscrowRelease();
+    }
   }
 
   void _subscribeToBookingUpdates() {
@@ -185,17 +255,7 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
     _bookingSub = DI.customerRepo.watchBookingDetails(widget.bookingId).listen(
       (data) {
         if (mounted) {
-          final prevStatus = _bookingData?['status'] as String?;
-          final newStatus = data?['status'] as String?;
-          _ensureLiveLocationSubscription(data);
-          setState(() {
-            _bookingData = data;
-            _isLoading = false;
-          });
-          // Trigger escrow release when booking transitions to completed
-          if (prevStatus != 'completed' && newStatus == 'completed') {
-            _triggerEscrowRelease();
-          }
+          _applyBookingUpdate(data);
         }
       },
       onError: (e) {

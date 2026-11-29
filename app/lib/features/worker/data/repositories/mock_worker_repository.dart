@@ -118,7 +118,11 @@ class MockWorkerRepository implements IWorkerRepository {
 
   @override
   Future<void> updateBookingStatus(String bookingId, BookingStatus newStatus) async {
-    LiveLocationTrackingService.instance.recordStatusTimestamp(bookingId, newStatus);
+    await LiveLocationTrackingService.instance.publishBookingStatus(
+      bookingId: bookingId,
+      status: newStatus,
+      workerId: currentWorker.id,
+    );
     await SharedBookingStore.instance.updateBookingStatus(bookingId, newStatus);
   }
 

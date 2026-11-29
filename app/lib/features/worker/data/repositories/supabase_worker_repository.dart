@@ -1179,7 +1179,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           .from('bookings')
           .update(updatePayload)
           .eq('id', bookingId)
-          .select('customer_id, services!service_id(name)')
+          .select('customer_id, worker_id, services!service_id(name)')
           .maybeSingle();
     } catch (_) {
       try {
@@ -1187,13 +1187,23 @@ class SupabaseWorkerRepository implements IWorkerRepository {
             .from('bookings')
             .update(updatePayload)
             .eq('id', bookingId)
-            .select('customer_id, service_id')
+            .select('customer_id, worker_id, service_id')
             .maybeSingle();
       } catch (err) {
         // Fallback update without select
         await _supabase.from('bookings').update(updatePayload).eq('id', bookingId);
       }
     }
+
+    // Broadcast real-time status transition to Customer screen immediately
+    final broadcastWorkerId = updated?['worker_id']?.toString() ??
+        LocalStorageService.getString('active_worker_id') ??
+        LocalStorageService.getString('worker_user_id');
+    await LiveLocationTrackingService.instance.publishBookingStatus(
+      bookingId: bookingId,
+      status: newStatus,
+      workerId: broadcastWorkerId,
+    );
 
     // Always synchronize in-memory store
     try {

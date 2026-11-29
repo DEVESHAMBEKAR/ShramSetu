@@ -92,6 +92,8 @@ class LiveLocationTrackingService {
   final Map<String, Map<String, DateTime>> _stepTimestamps = {};
   final StreamController<LiveWorkerPosition> _localUpdates =
       StreamController<LiveWorkerPosition>.broadcast();
+  final StreamController<Map<String, dynamic>> _localStatusUpdates =
+      StreamController<Map<String, dynamic>>.broadcast();
 
   String? _activeWorkerId;
   String? _activeBookingId;
@@ -186,6 +188,128 @@ class LiveLocationTrackingService {
     final minute = local.minute.toString().padLeft(2, '0');
     final period = local.hour >= 12 ? 'PM' : 'AM';
     return '$hour12:$minute $period';
+  }
+
+  /// Broadcasts an immediate booking status change over Supabase Realtime Broadcast so
+  /// connected Customer UIs update milestones sub-second without waiting for WAL/polling.
+  Future<void> publishBookingStatus({
+    required String bookingId,
+    required BookingStatus status,
+    String? workerId,
+    DateTime? timestamp,
+  }) async {
+    final ts = timestamp ?? DateTime.now();
+    recordStatusTimestamp(bookingId, status, at: ts);
+
+    final payload = <String, dynamic>{
+      'booking_id': bookingId,
+      if (workerId != null && workerId.isNotEmpty) 'worker_id': workerId,
+      'status': status.toDbString(),
+      'updated_at': ts.toUtc().toIso8601String(),
+    };
+
+    if (!_localStatusUpdates.isClosed) {
+      _localStatusUpdates.add(payload);
+    }
+
+    if (_publisherChannel != null && _publisherSubscribed) {
+      try {
+        await _publisherChannel!.sendBroadcastMessage(
+          event: 'booking_status',
+          payload: payload,
+        );
+      } catch (_) {}
+    }
+
+    final client = _safeSupabase();
+    if (client != null && bookingId.trim().isNotEmpty) {
+      try {
+        final ch = client.channel('booking_status_$bookingId');
+        ch.subscribe((subStatus, [error]) async {
+          if (subStatus == RealtimeSubscribeStatus.subscribed) {
+            try {
+              await ch.sendBroadcastMessage(event: 'booking_status', payload: payload);
+            } catch (_) {}
+            Future.delayed(const Duration(seconds: 2), () {
+              client.removeChannel(ch).catchError((_) => '');
+            });
+          }
+        });
+      } catch (_) {}
+    }
+  }
+
+  /// Subscribes to instant status broadcasts for [bookingId] (and optional [workerId]).
+  Stream<Map<String, dynamic>> watchBookingStatusUpdates({
+    required String bookingId,
+    String? workerId,
+  }) {
+    late StreamController<Map<String, dynamic>> controller;
+    RealtimeChannel? bookingCh;
+    RealtimeChannel? workerCh;
+    StreamSubscription<Map<String, dynamic>>? localSub;
+
+    void emitStatus(Map<String, dynamic> raw) {
+      if (controller.isClosed) return;
+      final payload = raw['payload'] is Map
+          ? Map<String, dynamic>.from(raw['payload'] as Map)
+          : raw;
+      if (payload['booking_id']?.toString() != bookingId) return;
+      final statusStr = payload['status']?.toString();
+      if (statusStr == null || statusStr.isEmpty) return;
+      final parsedAt = DateTime.tryParse(payload['updated_at']?.toString() ?? '');
+      recordStatusTimestamp(
+        bookingId,
+        BookingStatus.fromDbString(statusStr),
+        at: parsedAt ?? DateTime.now(),
+      );
+      controller.add(payload);
+    }
+
+    controller = StreamController<Map<String, dynamic>>.broadcast(
+      onListen: () {
+        localSub = _localStatusUpdates.stream
+            .where((p) => p['booking_id']?.toString() == bookingId)
+            .listen(emitStatus);
+
+        final client = _safeSupabase();
+        if (client != null && bookingId.trim().isNotEmpty) {
+          try {
+            bookingCh = client.channel('booking_status_$bookingId');
+            bookingCh!
+                .onBroadcast(event: 'booking_status', callback: emitStatus)
+                .subscribe();
+          } catch (_) {}
+
+          if (workerId != null && workerId.trim().isNotEmpty) {
+            try {
+              workerCh = client.channel('live_tracking_worker_$workerId');
+              workerCh!
+                  .onBroadcast(event: 'booking_status', callback: emitStatus)
+                  .subscribe();
+            } catch (_) {}
+          }
+        }
+      },
+      onCancel: () async {
+        await localSub?.cancel();
+        if (bookingCh != null) {
+          try {
+            await _safeSupabase()?.removeChannel(bookingCh!);
+          } catch (_) {}
+        }
+        if (workerCh != null) {
+          try {
+            await _safeSupabase()?.removeChannel(workerCh!);
+          } catch (_) {}
+        }
+        if (!controller.isClosed) {
+          await controller.close();
+        }
+      },
+    );
+
+    return controller.stream;
   }
 
   /// Captures the worker's GPS when accepting an order request WITHOUT starting continuous travel streaming.

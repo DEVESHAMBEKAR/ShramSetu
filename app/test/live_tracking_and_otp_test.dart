@@ -776,5 +776,58 @@ void main() {
       expect(find.text('2:22 PM'), findsOneWidget);
       expect(find.textContaining('Sinhagad Road, Dhayari'), findsWidgets);
     });
+
+    testWidgets('CustomerLiveTrackingScreen Service Milestones update immediately when worker broadcasts start travel', (tester) async {
+      const bookingId = 'booking_realtime_milestone_push';
+      const workerId = 'worker_sahil_push';
+      SharedBookingStore.instance.addExternalBooking({
+        'id': bookingId,
+        'worker_id': workerId,
+        'worker_name': 'sahil',
+        'status': 'pending',
+        'base_amount': 358,
+        'labor_allowance': 35,
+        'workers': {
+          'id': workerId,
+          'users': {'full_name': 'sahil', 'phone': '9876500001'},
+        },
+        'addresses': {
+          'address_line': 'Narhe Gaon Road',
+          'area': 'Sinhagad Road',
+          'city': 'Pune',
+          'latitude': 18.4682,
+          'longitude': 73.8368,
+        },
+      }, notify: false);
+
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: CustomerLiveTrackingScreen(bookingId: bookingId),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.textContaining('Waiting for sahil to start journey'), findsOneWidget);
+
+      // Worker starts travel and pushes status broadcast -> customer milestone flips immediately
+      await LiveLocationTrackingService.instance.publishBookingStatus(
+        bookingId: bookingId,
+        status: BookingStatus.onTheWay,
+        workerId: workerId,
+        timestamp: DateTime(2026, 11, 29, 22, 5),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.textContaining('Waiting for sahil to start journey'), findsNothing);
+      expect(find.textContaining('Live GPS from'), findsOneWidget);
+      expect(find.text('10:05 PM'), findsOneWidget);
+    });
   });
 }
