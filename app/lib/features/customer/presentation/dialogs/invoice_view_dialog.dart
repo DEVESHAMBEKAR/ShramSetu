@@ -1,12 +1,19 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'invoice_file_saver_stub.dart'
+    if (dart.library.io) 'invoice_file_saver_io.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/models/invoice_models.dart';
 
-class InvoiceViewDialog extends StatelessWidget {
+class InvoiceViewDialog extends StatefulWidget {
   final InvoiceModel invoice;
 
   const InvoiceViewDialog({super.key, required this.invoice});
@@ -18,6 +25,392 @@ class InvoiceViewDialog extends StatelessWidget {
       backgroundColor: Colors.transparent,
       builder: (_) => InvoiceViewDialog(invoice: invoice),
     );
+  }
+
+  @override
+  State<InvoiceViewDialog> createState() => _InvoiceViewDialogState();
+}
+
+class _InvoiceViewDialogState extends State<InvoiceViewDialog> {
+  bool _isGeneratingPdf = false;
+  bool _isSharing = false;
+
+  String _buildInvoiceText() {
+    final inv = widget.invoice;
+    final dateStr =
+        '${inv.issueDate.day}/${inv.issueDate.month}/${inv.issueDate.year} ${inv.issueDate.hour.toString().padLeft(2, '0')}:${inv.issueDate.minute.toString().padLeft(2, '0')}';
+    return '''
+══════════════════════════════
+       ShramSetu Tax Receipt
+══════════════════════════════
+Invoice No : ${inv.invoiceNumber}
+Date & Time: $dateStr
+Status     : ${inv.paymentStatus.toUpperCase()}
+
+BILLED TO (Customer)
+  ${inv.customerName}
+  ${inv.customerPhone ?? ''}
+  ${inv.serviceAddress}
+
+SERVICE PROVIDER (Artisan)
+  ${inv.artisanName}
+  ${inv.tradeName} • Union Verified
+
+SERVICE CHARGES
+  ${inv.tradeName} Labor      ₹${inv.baseAmount.toStringAsFixed(2)}
+  Co-op Welfare Cess (3%)    ₹${inv.welfareCessAmount.toStringAsFixed(2)}
+  GST (18%)                  ₹${inv.gstAmount.toStringAsFixed(2)}
+──────────────────────────────
+  TOTAL PAID                 ₹${inv.totalAmount.toStringAsFixed(2)}
+══════════════════════════════
+Payment Mode : ${inv.paymentMode.toUpperCase()}
+${inv.razorpayPaymentId != null && inv.razorpayPaymentId!.isNotEmpty ? 'Transaction  : ${inv.razorpayPaymentId}' : ''}
+Escrow Status: ${inv.escrowStatus}
+
+Computer-generated cooperative receipt
+ShramSetu Federation Gateway • 0% Platform Commission
+''';
+  }
+
+  Future<pw.Document> _buildPdf() async {
+    final inv = widget.invoice;
+
+    pw.Font? regularFont;
+    pw.Font? boldFont;
+    bool supportsUnicode = false;
+    try {
+      regularFont = await PdfGoogleFonts.notoSansRegular().timeout(const Duration(seconds: 4));
+      boldFont = await PdfGoogleFonts.notoSansBold().timeout(const Duration(seconds: 4));
+      supportsUnicode = true;
+    } catch (_) {
+      supportsUnicode = false;
+    }
+
+    final currency = supportsUnicode ? '₹' : 'Rs. ';
+    final bullet = supportsUnicode ? '•' : '-';
+    final pdf = pw.Document(
+      theme: supportsUnicode && regularFont != null && boldFont != null
+          ? pw.ThemeData.withFont(base: regularFont, bold: boldFont)
+          : null,
+    );
+
+    final dateStr =
+        '${inv.issueDate.day}/${inv.issueDate.month}/${inv.issueDate.year}  '
+        '${inv.issueDate.hour.toString().padLeft(2, '0')}:${inv.issueDate.minute.toString().padLeft(2, '0')}';
+
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(32),
+        build: (pw.Context ctx) {
+          return pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              // Header
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        'ShramSetu',
+                        style: pw.TextStyle(
+                          fontSize: 22,
+                          fontWeight: pw.FontWeight.bold,
+                          color: PdfColor.fromHex('0B2545'),
+                        ),
+                      ),
+                      pw.Text(
+                        inv.federationName ?? 'Labour Cooperative Federation',
+                        style: const pw.TextStyle(fontSize: 10),
+                      ),
+                      pw.Text(
+                        'Reg: ${inv.federationRegNumber ?? 'MH-COOP-VERIFIED'}',
+                        style: pw.TextStyle(fontSize: 9, color: PdfColors.grey600),
+                      ),
+                    ],
+                  ),
+                  pw.Container(
+                    padding: const pw.EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: pw.BoxDecoration(
+                      color: inv.isPaid ? PdfColor.fromHex('D1FAE5') : PdfColor.fromHex('FEE2E2'),
+                      borderRadius: pw.BorderRadius.circular(6),
+                    ),
+                    child: pw.Text(
+                      inv.paymentStatus.toUpperCase(),
+                      style: pw.TextStyle(
+                        fontSize: 11,
+                        fontWeight: pw.FontWeight.bold,
+                        color: inv.isPaid ? PdfColor.fromHex('059669') : PdfColor.fromHex('DC2626'),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              pw.Divider(height: 20, color: PdfColors.grey400),
+
+              // Invoice meta
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                    pw.Text('INVOICE NO', style: pw.TextStyle(fontSize: 9, color: PdfColors.grey600)),
+                    pw.Text(inv.invoiceNumber, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+                  ]),
+                  pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.end, children: [
+                    pw.Text('DATE & TIME', style: pw.TextStyle(fontSize: 9, color: PdfColors.grey600)),
+                    pw.Text(dateStr, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+                  ]),
+                ],
+              ),
+              pw.SizedBox(height: 16),
+
+              // Parties
+              pw.Container(
+                padding: const pw.EdgeInsets.all(12),
+                decoration: pw.BoxDecoration(
+                  color: PdfColor.fromHex('F7F9FC'),
+                  borderRadius: pw.BorderRadius.circular(8),
+                  border: pw.Border.all(color: PdfColor.fromHex('E2E8F0')),
+                ),
+                child: pw.Row(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Expanded(
+                      child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                        pw.Text(
+                          'BILLED TO (CUSTOMER)',
+                          style: pw.TextStyle(fontSize: 9, color: PdfColors.grey600, fontWeight: pw.FontWeight.bold),
+                        ),
+                        pw.SizedBox(height: 4),
+                        pw.Text(inv.customerName, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+                        if (inv.customerPhone != null && inv.customerPhone!.isNotEmpty)
+                          pw.Text(inv.customerPhone!, style: const pw.TextStyle(fontSize: 10)),
+                        pw.Text(inv.serviceAddress, style: const pw.TextStyle(fontSize: 10), maxLines: 2),
+                      ]),
+                    ),
+                    pw.SizedBox(width: 10),
+                    pw.Expanded(
+                      child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+                        pw.Text(
+                          'SERVICE PROVIDER (ARTISAN)',
+                          style: pw.TextStyle(fontSize: 9, color: PdfColors.grey600, fontWeight: pw.FontWeight.bold),
+                        ),
+                        pw.SizedBox(height: 4),
+                        pw.Text(inv.artisanName, style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold)),
+                        pw.Text(inv.tradeName, style: const pw.TextStyle(fontSize: 10)),
+                        pw.Text(
+                          'Union Member Verified',
+                          style: pw.TextStyle(fontSize: 9, color: PdfColor.fromHex('059669'), fontWeight: pw.FontWeight.bold),
+                        ),
+                      ]),
+                    ),
+                  ],
+                ),
+              ),
+              pw.SizedBox(height: 16),
+
+              // Line items
+              pw.Text(
+                'SERVICE CHARGES BREAKDOWN',
+                style: pw.TextStyle(fontSize: 10, letterSpacing: 0.5, color: PdfColors.grey600),
+              ),
+              pw.SizedBox(height: 8),
+              _pdfLineItem('${inv.tradeName} Professional Labor', '$currency${inv.baseAmount.toStringAsFixed(2)}'),
+              _pdfLineItem(
+                'Co-op Worker Welfare Cess (3%)',
+                '$currency${inv.welfareCessAmount.toStringAsFixed(2)}',
+                subtitle: 'Contribution to partner emergency reserve & health fund',
+              ),
+              _pdfLineItem('GST (18%)', '$currency${inv.gstAmount.toStringAsFixed(2)}'),
+              pw.Divider(color: PdfColors.grey400),
+              pw.Row(
+                mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+                children: [
+                  pw.Text(
+                    'TOTAL AMOUNT PAID',
+                    style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('0B2545')),
+                  ),
+                  pw.Text(
+                    '$currency${inv.totalAmount.toStringAsFixed(2)}',
+                    style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('0B2545')),
+                  ),
+                ],
+              ),
+              pw.SizedBox(height: 14),
+
+              // Payment details
+              pw.Container(
+                padding: const pw.EdgeInsets.all(10),
+                decoration: pw.BoxDecoration(
+                  border: pw.Border.all(color: PdfColor.fromHex('E2E8F0')),
+                  borderRadius: pw.BorderRadius.circular(6),
+                ),
+                child: pw.Column(
+                  children: [
+                    pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+                      pw.Text('Payment Mode:', style: const pw.TextStyle(fontSize: 11)),
+                      pw.Text(inv.paymentMode.toUpperCase(), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+                    ]),
+                    if (inv.razorpayPaymentId != null && inv.razorpayPaymentId!.isNotEmpty) ...[
+                      pw.SizedBox(height: 4),
+                      pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+                        pw.Text('Transaction Ref:', style: const pw.TextStyle(fontSize: 11)),
+                        pw.Text(inv.razorpayPaymentId!, style: const pw.TextStyle(fontSize: 10)),
+                      ]),
+                    ],
+                    pw.SizedBox(height: 4),
+                    pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+                      pw.Text('Escrow Protection:', style: const pw.TextStyle(fontSize: 11)),
+                      pw.Text(
+                        inv.escrowStatus,
+                        style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: PdfColor.fromHex('059669')),
+                      ),
+                    ]),
+                  ],
+                ),
+              ),
+              pw.Spacer(),
+              pw.Center(
+                child: pw.Text(
+                  'Computer-generated cooperative digital tax receipt $bullet ShramSetu Federation Gateway $bullet 0% Platform Commission',
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(fontSize: 8, color: PdfColors.grey500),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    return pdf;
+  }
+
+  pw.Widget _pdfLineItem(String title, String amount, {String? subtitle}) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 3),
+      child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+          pw.Expanded(child: pw.Text(title, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold))),
+          pw.Text(amount, style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+        ]),
+        if (subtitle != null)
+          pw.Text(subtitle, style: pw.TextStyle(fontSize: 9, color: PdfColors.grey600)),
+      ]),
+    );
+  }
+
+  Future<void> _shareReceipt(BuildContext context) async {
+    setState(() => _isSharing = true);
+    final summary = _buildInvoiceText();
+    try {
+      final pdf = await _buildPdf();
+      final bytes = await pdf.save();
+      final safeInvoiceNo = widget.invoice.invoiceNumber.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      final fileName = 'ShramSetu_Invoice_$safeInvoiceNo.pdf';
+
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile.fromData(bytes, mimeType: 'application/pdf', name: fileName)],
+          text: summary,
+          subject: 'ShramSetu Invoice ${widget.invoice.invoiceNumber}',
+        ),
+      );
+    } catch (_) {
+      try {
+        await SharePlus.instance.share(
+          ShareParams(
+            text: summary,
+            subject: 'ShramSetu Invoice ${widget.invoice.invoiceNumber}',
+          ),
+        );
+      } catch (_) {
+        await Clipboard.setData(ClipboardData(text: summary));
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Invoice summary copied to clipboard!')),
+          );
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _isSharing = false);
+    }
+  }
+
+  Future<void> _downloadPdf(BuildContext context) async {
+    setState(() => _isGeneratingPdf = true);
+    try {
+      final pdf = await _buildPdf();
+      final bytes = await pdf.save();
+      final safeInvoiceNo = widget.invoice.invoiceNumber.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      final fileName = 'ShramSetu_Invoice_$safeInvoiceNo.pdf';
+
+      if (kIsWeb) {
+        await Printing.sharePdf(
+          bytes: bytes,
+          filename: fileName,
+          subject: 'ShramSetu Invoice ${widget.invoice.invoiceNumber}',
+        );
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Downloaded $fileName'),
+              backgroundColor: AppColors.primary,
+            ),
+          );
+        }
+        return;
+      }
+
+      final savedPath = await saveInvoicePdfToDevice(bytes, fileName);
+
+      bool openedNativePreview = false;
+      try {
+        openedNativePreview = await Printing.layoutPdf(
+          onLayout: (_) async => bytes,
+          name: fileName,
+        );
+      } catch (_) {
+        openedNativePreview = false;
+      }
+
+      if (!openedNativePreview && context.mounted) {
+        if (savedPath != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Invoice PDF saved: $fileName'),
+              backgroundColor: AppColors.primary,
+            ),
+          );
+        } else {
+          await SharePlus.instance.share(
+            ShareParams(
+              files: [XFile.fromData(bytes, mimeType: 'application/pdf', name: fileName)],
+              subject: 'ShramSetu Invoice ${widget.invoice.invoiceNumber}',
+            ),
+          );
+        }
+      } else if (savedPath != null && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('PDF ready: $fileName'),
+            backgroundColor: AppColors.primary,
+          ),
+        );
+      }
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not generate PDF: $e'),
+            backgroundColor: AppColors.error,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isGeneratingPdf = false);
+    }
   }
 
   @override
@@ -94,38 +487,39 @@ class InvoiceViewDialog extends StatelessWidget {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        icon: const Icon(Icons.share_outlined, size: 18),
-                        label: const Text('Share Receipt'),
+                        icon: _isSharing
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.share_outlined, size: 18),
+                        label: Text(_isSharing ? 'Sharing…' : 'Share Receipt'),
                         style: OutlinedButton.styleFrom(
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusMd),
                         ),
-                        onPressed: () {
-                          Clipboard.setData(ClipboardData(
-                            text: 'ShramSetu Receipt #${invoice.invoiceNumber}\n'
-                                'Service: ${invoice.tradeName}\n'
-                                'Artisan: ${invoice.artisanName}\n'
-                                'Total Paid: ₹${invoice.totalAmount.toStringAsFixed(2)}\n'
-                                'Status: ${invoice.paymentStatus.toUpperCase()}',
-                          ));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Invoice summary copied to clipboard!')),
-                          );
-                        },
+                        onPressed: _isSharing ? null : () => _shareReceipt(context),
                       ),
                     ),
                     const SizedBox(width: 12),
                     Expanded(
                       child: ElevatedButton.icon(
-                        icon: const Icon(Icons.download_done, size: 18),
-                        label: const Text('Done'),
+                        icon: _isGeneratingPdf
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                        label: Text(_isGeneratingPdf ? 'Generating…' : 'Download PDF'),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.primary,
                           foregroundColor: Colors.white,
                           padding: const EdgeInsets.symmetric(vertical: 12),
                           shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusMd),
                         ),
-                        onPressed: () => Navigator.pop(context),
+                        onPressed: _isGeneratingPdf ? null : () => _downloadPdf(context),
                       ),
                     ),
                   ],
@@ -139,6 +533,7 @@ class InvoiceViewDialog extends StatelessWidget {
   }
 
   Widget _buildInvoicePaper(BuildContext context) {
+    final invoice = widget.invoice;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(

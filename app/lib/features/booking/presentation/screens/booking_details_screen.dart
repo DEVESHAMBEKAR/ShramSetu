@@ -1,8 +1,7 @@
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/config/app_config.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
-import 'package:razorpay_flutter/razorpay_flutter.dart';
+import '../../../../core/services/razorpay_checkout_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -10,6 +9,7 @@ import '../../../../core/theme/app_radius.dart';
 import '../../data/models/booking_models.dart';
 import '../../../customer/data/models/customer_models.dart';
 import '../../../../shared/widgets/shramsetu_brand_mark.dart';
+import '../../../../shared/widgets/address_map_picker_tile.dart';
 import '../../../../core/services/india_geography_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import 'booking_confirmation_screen.dart';
@@ -25,14 +25,14 @@ class BookingDetailsScreen extends StatefulWidget {
 class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
   String _paymentMode = 'upi';
   bool _isSubmitting = false;
-  String? _pendingBookingId;
-  Razorpay? _razorpay;
+  late final RazorpayCheckoutService _checkoutService;
   String? _customerAddressText;
   String? _customerAddressId;
 
   @override
   void initState() {
     super.initState();
+    _checkoutService = RazorpayCheckoutService();
     _loadCustomerAddress();
     if (bookingFlowState.selectedWorker == null) {
       final categoryId = bookingFlowState.selectedCategory?.id ?? 'c2';
@@ -47,12 +47,6 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
           });
         }
       });
-    }
-    if (!kIsWeb) {
-      _razorpay = Razorpay();
-      _razorpay!.on(Razorpay.EVENT_PAYMENT_SUCCESS, _handlePaymentSuccess);
-      _razorpay!.on(Razorpay.EVENT_PAYMENT_ERROR, _handlePaymentError);
-      _razorpay!.on(Razorpay.EVENT_EXTERNAL_WALLET, _handleExternalWallet);
     }
   }
 
@@ -196,6 +190,8 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
     String selectedArea = availableAreas.isNotEmpty ? availableAreas.first : 'Kothrud';
     bool isResolvingPincode = false;
     String? pincodeFeedback;
+    double? pickedLat = bookingFlowState.latitude;
+    double? pickedLng = bookingFlowState.longitude;
 
     showDialog(
       context: context,
@@ -246,6 +242,41 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    AddressMapPickerTile(
+                      latitude: pickedLat,
+                      longitude: pickedLng,
+                      onLocationPicked: (res) async {
+                        final geo = res.address;
+                        setDlgState(() {
+                          pickedLat = res.latitude;
+                          pickedLng = res.longitude;
+                          if (geo != null && geo.addressLine.isNotEmpty) {
+                            lineCtrl.text = geo.addressLine;
+                          }
+                          if (geo != null && geo.postalCode.isNotEmpty) {
+                            zipCtrl.text = geo.postalCode;
+                          }
+                          isResolvingPincode = true;
+                        });
+                        final resolved = await ResolvedGeoFormFields.resolveWithPincode(
+                          geo: geo,
+                          fallbackState: selectedState,
+                          fallbackDistrict: selectedDistrict,
+                          fallbackArea: selectedArea,
+                        );
+                        if (!dlgCtx.mounted) return;
+                        setDlgState(() {
+                          isResolvingPincode = false;
+                          selectedState = resolved.state;
+                          availableDistricts = resolved.districts;
+                          selectedDistrict = resolved.district;
+                          availableAreas = resolved.areas;
+                          selectedArea = resolved.area;
+                          pincodeFeedback = resolved.feedback;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: lineCtrl,
                       decoration: const InputDecoration(
@@ -286,6 +317,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                         Expanded(
                           flex: 3,
                           child: DropdownButtonFormField<String>(
+                            key: ValueKey('bk_state_$selectedState'),
                             initialValue: IndiaGeographyService.states.contains(selectedState)
                                 ? selectedState
                                 : IndiaGeographyService.states.first,
@@ -405,12 +437,16 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                       city: selectedDistrict,
                       state: selectedState,
                       postalCode: zipCtrl.text.trim(),
+                      latitude: pickedLat,
+                      longitude: pickedLng,
                     );
                     setState(() {
                       _customerAddressId = created.id;
                       _customerAddressText = created.displayString;
                       bookingFlowState.addressId = created.id;
                       bookingFlowState.address = created.displayString;
+                      bookingFlowState.latitude = created.latitude ?? pickedLat;
+                      bookingFlowState.longitude = created.longitude ?? pickedLng;
                     });
                     if (mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Service address saved and selected.')));
@@ -430,74 +466,8 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
 
   @override
   void dispose() {
-    _razorpay?.clear();
+    _checkoutService.dispose();
     super.dispose();
-  }
-
-  Future<void> _handlePaymentSuccess(PaymentSuccessResponse response) async {
-    if (_pendingBookingId == null) return;
-    if (!mounted) return;
-
-    setState(() => _isSubmitting = true);
-    try {
-      // CRITICAL: Verify payment server-side — never trust client callback alone
-      final verified = await DI.paymentRepo.verifyPayment(
-        bookingId: _pendingBookingId!,
-        razorpayOrderId: response.orderId ?? '',
-        razorpayPaymentId: response.paymentId ?? '',
-        razorpaySignature: response.signature ?? '',
-      );
-
-      if (!mounted) return;
-
-      if (verified) {
-        final bookingId = _pendingBookingId!;
-        _pendingBookingId = null;
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(
-            builder: (_) => BookingConfirmationScreen(bookingId: bookingId),
-          ),
-          (route) => false,
-        );
-      } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Payment verification failed. Please contact support.'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Verification error: $e')),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _isSubmitting = false);
-    }
-  }
-
-  void _handlePaymentError(PaymentFailureResponse response) {
-    _pendingBookingId = null;
-    if (!mounted) return;
-    final msg = response.message ?? 'Payment cancelled or failed';
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Payment failed: $msg'),
-        backgroundColor: Colors.red,
-      ),
-    );
-    setState(() => _isSubmitting = false);
-  }
-
-  void _handleExternalWallet(ExternalWalletResponse response) {
-    // External wallets (Paytm etc.) redirect externally — treat as pending
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Redirecting to ${response.walletName}...')),
-      );
-    }
   }
 
   @override
@@ -545,7 +515,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                     child: Row(
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.arrow_back, color: AppColors.primaryContainer),
+                          icon: const Icon(Icons.arrow_back, color: AppColors.primary),
                           onPressed: () => Navigator.pop(context),
                         ),
                         const ShramSetuBrandMark(compact: true, showText: false, height: 28),
@@ -558,7 +528,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                               Text(
                                 'Escrow Milestone Detail',
                                 style: AppTypography.titleMd.copyWith(
-                                  color: AppColors.primaryContainer,
+                                  color: AppColors.primary,
                                   fontWeight: FontWeight.bold,
                                   fontSize: 15,
                                 ),
@@ -665,7 +635,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
             decoration: BoxDecoration(
-              color: AppColors.primaryContainer,
+              color: AppColors.primary,
               borderRadius: BorderRadius.circular(4),
             ),
             child: Builder(
@@ -678,7 +648,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                 return Text(
                   '$areaText Board',
                   style: AppTypography.labelSm.copyWith(
-                    color: AppColors.tertiaryFixedDim,
+                    color: AppColors.forestGreenLight,
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
                   ),
@@ -711,7 +681,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Saffron top accent stripe
-          Container(height: 5, color: AppColors.secondaryContainer),
+          Container(height: 5, color: AppColors.secondary),
           Padding(
             padding: const EdgeInsets.all(AppSpacing.spacingMd),
             child: Column(
@@ -727,7 +697,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                           backgroundColor: AppColors.surfaceContainerLow,
                           backgroundImage: (photoUrl != null && photoUrl.isNotEmpty) ? NetworkImage(photoUrl) : null,
                           child: (photoUrl == null || photoUrl.isEmpty)
-                              ? const Icon(Icons.person, size: 28, color: AppColors.primaryContainer)
+                              ? const Icon(Icons.person, size: 28, color: AppColors.primary)
                               : null,
                         ),
                         Positioned(
@@ -753,7 +723,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                             worker.name,
                             style: AppTypography.titleMd.copyWith(
                               fontWeight: FontWeight.bold,
-                              color: AppColors.primaryContainer,
+                              color: AppColors.primary,
                               fontSize: 16,
                             ),
                           ),
@@ -815,7 +785,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                                     Text(
                                       'DigiLocker UID',
                                       style: AppTypography.labelSm.copyWith(
-                                        color: AppColors.primaryContainer,
+                                        color: AppColors.primary,
                                         fontSize: 10,
                                         fontWeight: FontWeight.bold,
                                       ),
@@ -873,7 +843,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                           Text('Selected Trade Scope:', style: AppTypography.labelSm.copyWith(color: AppColors.onSurfaceVariant)),
                           Text(
                             bookingFlowState.selectedCategory?.name ?? 'Emergency Repair & Service',
-                            style: AppTypography.labelSm.copyWith(color: AppColors.primaryContainer, fontWeight: FontWeight.bold),
+                            style: AppTypography.labelSm.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
                           ),
                         ],
                       ),
@@ -897,7 +867,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                       const Divider(height: 16),
                       Row(
                         children: [
-                          const Icon(Icons.location_on_outlined, size: 16, color: AppColors.primaryContainer),
+                          const Icon(Icons.location_on_outlined, size: 16, color: AppColors.primary),
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
@@ -955,12 +925,12 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.gavel, size: 18, color: AppColors.primaryContainer),
+                  const Icon(Icons.gavel, size: 18, color: AppColors.primary),
                   const SizedBox(width: 6),
                   Text(
                     'Official Cooperative Tariff',
                     style: AppTypography.titleMd.copyWith(
-                      color: AppColors.primaryContainer,
+                      color: AppColors.primary,
                       fontWeight: FontWeight.bold,
                       fontSize: 15,
                     ),
@@ -1036,7 +1006,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                 Text(
                   '₹$total.00',
                   style: AppTypography.titleLg.copyWith(
-                    color: AppColors.secondaryContainer,
+                    color: AppColors.secondary,
                     fontWeight: FontWeight.bold,
                     fontSize: 22,
                   ),
@@ -1104,7 +1074,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
   Widget _buildDigitalIndiaSovereignEscrowCallout(int total, String workerFirstName) {
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.primaryContainer,
+        color: AppColors.primary,
         borderRadius: BorderRadius.circular(12),
         boxShadow: [
           BoxShadow(
@@ -1244,7 +1214,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
               Text(
                 'Select Sovereign Gateway',
                 style: AppTypography.titleMd.copyWith(
-                  color: AppColors.primaryContainer,
+                  color: AppColors.primary,
                   fontWeight: FontWeight.bold,
                   fontSize: 15,
                 ),
@@ -1261,7 +1231,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                       width: 6,
                       height: 6,
                       decoration: const BoxDecoration(
-                        color: AppColors.secondaryContainer,
+                        color: AppColors.forestGreen,
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -1324,7 +1294,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
           color: isSelected ? AppColors.surfaceContainerLow : AppColors.surfaceContainerLowest,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(
-            color: isSelected ? AppColors.primaryContainer : AppColors.surfaceContainerHigh,
+            color: isSelected ? AppColors.primary : AppColors.surfaceContainerHigh,
             width: isSelected ? 1.5 : 1,
           ),
         ),
@@ -1354,7 +1324,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                           title,
                           style: AppTypography.labelMd.copyWith(
                             fontWeight: FontWeight.bold,
-                            color: AppColors.primaryContainer,
+                            color: AppColors.primary,
                             fontSize: 12,
                           ),
                           overflow: TextOverflow.ellipsis,
@@ -1392,7 +1362,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
             ),
             Icon(
               icon,
-              color: isSelected ? AppColors.primaryContainer : AppColors.onSurfaceVariant,
+              color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
               size: 20,
             ),
           ],
@@ -1415,10 +1385,10 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
             width: 38,
             height: 38,
             decoration: const BoxDecoration(
-              color: AppColors.primaryContainer,
+              color: AppColors.primary,
               shape: BoxShape.circle,
             ),
-            child: const Icon(Icons.shield, color: AppColors.tertiaryFixed, size: 20),
+            child: const Icon(Icons.shield, color: AppColors.forestGreenLight, size: 20),
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -1429,7 +1399,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                   'National Shramik Seva Guarantee',
                   style: AppTypography.labelMd.copyWith(
                     fontWeight: FontWeight.bold,
-                    color: AppColors.primaryContainer,
+                    color: AppColors.primary,
                     fontSize: 12,
                   ),
                 ),
@@ -1510,49 +1480,51 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                           throw Exception('Failed to generate booking ID.');
                         }
 
-                        _pendingBookingId = newBookingId;
-
                         if (isCash) {
                           // Cash on Service: No Razorpay checkout needed; route directly to confirmation
                           if (!mounted) return;
-                          final bookingId = _pendingBookingId!;
-                          _pendingBookingId = null;
                           Navigator.of(context).pushAndRemoveUntil(
                             MaterialPageRoute(
-                              builder: (_) => BookingConfirmationScreen(bookingId: bookingId),
-                            ),
-                            (route) => false,
-                          );
-                        } else if (kIsWeb) {
-                          // Web: Razorpay SDK not supported — proceed directly to confirmation
-                          if (!mounted) return;
-                          final bookingId = _pendingBookingId!;
-                          _pendingBookingId = null;
-                          Navigator.of(context).pushAndRemoveUntil(
-                            MaterialPageRoute(
-                              builder: (_) => BookingConfirmationScreen(bookingId: bookingId),
+                              builder: (_) => BookingConfirmationScreen(bookingId: newBookingId),
                             ),
                             (route) => false,
                           );
                         } else {
-                          // Mobile: Step 2 — Create Razorpay order via Edge Function
-                          final orderResult = await DI.paymentRepo.createPaymentOrder(newBookingId);
-
-                          // Step 3: Open Razorpay checkout
-                          final options = <String, dynamic>{
-                            'key': orderResult.keyId,
-                            'amount': orderResult.amountPaise,
-                            'currency': orderResult.currency,
-                            'order_id': orderResult.orderId,
-                            'name': 'ShramSetu',
-                            'description': 'Cooperative Escrow Payment',
-                            'prefill': {'contact': '', 'email': ''},
-                            'theme': {'color': '#001026'},
-                          };
-                          _razorpay!.open(options);
+                          // Online Escrow via Razorpay (supports both Mobile & Web)
+                          await _checkoutService.startCheckout(
+                            bookingId: newBookingId,
+                            description: 'ShramSetu Cooperative Escrow Payment',
+                            prefillContact: user?.phone,
+                            prefillEmail: user?.email,
+                            onVerified: (verifiedBookingId) {
+                              if (!mounted) return;
+                              setState(() => _isSubmitting = false);
+                              Navigator.of(context).pushAndRemoveUntil(
+                                MaterialPageRoute(
+                                  builder: (_) => BookingConfirmationScreen(bookingId: verifiedBookingId),
+                                ),
+                                (route) => false,
+                              );
+                            },
+                            onError: (msg) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Payment failed: $msg'),
+                                  backgroundColor: Colors.red,
+                                ),
+                              );
+                              setState(() => _isSubmitting = false);
+                            },
+                            onExternalWallet: (wallet) {
+                              if (!mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('Redirecting to $wallet...')),
+                              );
+                            },
+                          );
                         }
                       } catch (e) {
-                        _pendingBookingId = null;
                         if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(content: Text('Failed to initiate booking: $e')),

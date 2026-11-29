@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:app/core/config/dependency_injection.dart';
 import 'package:app/core/services/notification_service.dart';
 import 'package:flutter/material.dart';
@@ -23,7 +24,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppConfig.initialize();
   DI.setup();
-  await NotificationService.instance.initialize();
+  unawaited(NotificationService.instance.initialize());
   runApp(const ShramSetuApp());
 }
 

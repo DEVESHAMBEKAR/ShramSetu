@@ -29,6 +29,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   String _federationName = 'Cooperative Federation';
   String _federationRegion = 'District Jurisdiction';
   String _clusterId = '#CD-01';
+  bool _initialStreamHandled = false;
 
   @override
   void initState() {
@@ -37,6 +38,10 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     _refreshData();
     _bookingsSub = DI.adminRepo.watchBookings().listen(
       (_) {
+        if (!_initialStreamHandled) {
+          _initialStreamHandled = true;
+          return;
+        }
         if (mounted) _refreshData();
       },
       onError: (_) {},

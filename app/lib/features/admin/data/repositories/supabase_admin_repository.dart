@@ -68,29 +68,45 @@ class SupabaseAdminRepository implements IAdminRepository {
       pendingQuery = pendingQuery.inFilter('federation_ref_id', federationFilter);
     }
 
-    final totalWorkersRes = await workersQuery.count(CountOption.exact);
-    final verifiedWorkersRes = await verifiedQuery.count(CountOption.exact);
-    final pendingRes = await pendingQuery.count(CountOption.exact);
-    
-    int activeBookingsCount = 0;
-    if (isGlobal) {
-      try {
-        final activeRes = await _client.from('bookings').select('id').inFilter('status', ['pending', 'accepted', 'inProgress']).count(CountOption.exact);
-        activeBookingsCount = activeRes.count;
-      } catch (_) {}
-    } else if (federationFilter.isNotEmpty) {
-      try {
-        final activeRes = await _client
-            .from('bookings')
-            .select('id, workers!inner(federation_ref_id)')
-            .inFilter('status', ['pending', 'accepted', 'inProgress'])
-            .inFilter('workers.federation_ref_id', federationFilter)
-            .count(CountOption.exact);
-        activeBookingsCount = activeRes.count;
-      } catch (_) {
-        activeBookingsCount = 0;
+    Future<int> fetchActiveBookingsCount() async {
+      if (isGlobal) {
+        try {
+          final activeRes = await _client
+              .from('bookings')
+              .select('id')
+              .inFilter('status', ['pending', 'accepted', 'inProgress'])
+              .count(CountOption.exact);
+          return activeRes.count;
+        } catch (_) {
+          return 0;
+        }
+      } else if (federationFilter.isNotEmpty) {
+        try {
+          final activeRes = await _client
+              .from('bookings')
+              .select('id, workers!inner(federation_ref_id)')
+              .inFilter('status', ['pending', 'accepted', 'inProgress'])
+              .inFilter('workers.federation_ref_id', federationFilter)
+              .count(CountOption.exact);
+          return activeRes.count;
+        } catch (_) {
+          return 0;
+        }
       }
+      return 0;
     }
+
+    final counts = await Future.wait<dynamic>([
+      workersQuery.count(CountOption.exact),
+      verifiedQuery.count(CountOption.exact),
+      pendingQuery.count(CountOption.exact),
+      fetchActiveBookingsCount(),
+    ]);
+
+    final totalWorkersRes = counts[0];
+    final verifiedWorkersRes = counts[1];
+    final pendingRes = counts[2];
+    final int activeBookingsCount = counts[3] as int;
 
     return AdminDashboardStats(
       totalWorkers: totalWorkersRes.count,
@@ -142,8 +158,32 @@ class SupabaseAdminRepository implements IAdminRepository {
       }
 
       final response = await query.order('created_at', ascending: false).limit(200);
+      final rawWorkers = (response as List);
 
-      var list = (response as List).map((json) {
+      // Batch fetch saved street addresses & postal codes for all workers
+      final Map<String, Map<String, dynamic>> workerAddressMap = {};
+      try {
+        final wIds = rawWorkers
+            .map((r) => r['id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toSet()
+            .toList();
+        if (wIds.isNotEmpty) {
+          final addrRows = await _client
+              .from('addresses')
+              .select('user_id, address_line, postal_code, is_default')
+              .inFilter('user_id', wIds);
+          for (final a in (addrRows as List)) {
+            final uid = a['user_id']?.toString() ?? '';
+            if (uid.isEmpty) continue;
+            if (!workerAddressMap.containsKey(uid) || a['is_default'] == true) {
+              workerAddressMap[uid] = Map<String, dynamic>.from(a as Map);
+            }
+          }
+        }
+      } catch (_) {}
+
+      var list = rawWorkers.map((json) {
         final uData = json['users'] ?? {};
         final status = VerificationStatus.fromDb(json['worker_status']);
         final workerId = json['id']?.toString() ?? '';
@@ -230,6 +270,24 @@ class SupabaseAdminRepository implements IAdminRepository {
           parsedAreas = [rawLoc];
         }
 
+        final workerAddr = workerAddressMap[workerId];
+        final rawAddress = (workerAddr?['address_line'] as String?)?.trim();
+        final cachedAddress = LocalStorageService.getString('worker_address_$workerId')?.trim();
+        final resolvedAddress = (rawAddress != null && rawAddress.isNotEmpty)
+            ? rawAddress
+            : (cachedAddress != null && cachedAddress.isNotEmpty ? cachedAddress : null);
+
+        final rawPin = (json['pincode'] as String?)?.trim();
+        final addrPin = (workerAddr?['postal_code'] as String?)?.trim();
+        final resolvedPin = (rawPin != null && rawPin.isNotEmpty)
+            ? rawPin
+            : (addrPin != null && addrPin.isNotEmpty && addrPin != '000000' ? addrPin : null);
+
+        final rawDob = json['dob']?.toString().trim();
+        final resolvedDob = (rawDob != null && rawDob.isNotEmpty) ? rawDob.split('T').first : null;
+        final rawGender = (json['gender'] as String?)?.trim();
+        final resolvedGender = (rawGender != null && rawGender.isNotEmpty) ? rawGender : null;
+
         return WorkerProfile(
           id: json['id'],
           name: uData['full_name'] ?? 'Unknown',
@@ -247,12 +305,13 @@ class SupabaseAdminRepository implements IAdminRepository {
           guildName: effectiveFedName,
           serviceLocation: json['location_tag'] ?? json['city'] ?? dist,
           serviceAreas: parsedAreas,
-          dob: json['dob']?.toString(),
-          gender: json['gender'] as String?,
+          dob: resolvedDob,
+          gender: resolvedGender,
+          address: resolvedAddress,
           district: dist,
           state: st,
           city: effectiveCity,
-          pinCode: json['pincode'] as String?,
+          pinCode: resolvedPin,
           trade: resolvedTrade,
           primarySkill: pSkill,
           skillLevel: json['skill_level'] as String? ?? 'Intermediate',
@@ -560,40 +619,71 @@ class SupabaseAdminRepository implements IAdminRepository {
     }
 
     try {
-      final response = await _client.from('bookings').select('''
-        id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, distance_km, notes, customer_id, worker_id, created_at,
-        services(name),
-        workers(id, federation_ref_id, users(full_name)),
-        users!customer_id(full_name, phone)
-      ''').order('created_at', ascending: false).limit(100);
+      dynamic response;
+      try {
+        response = await _client.from('bookings').select('''
+          id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, distance_km, notes, otp, payment_method, customer_id, worker_id, created_at,
+          services(name),
+          workers(id, federation_ref_id, location_tag, latitude, longitude, users(full_name, phone)),
+          addresses(address_line, area, city, latitude, longitude),
+          users!customer_id(full_name, phone)
+        ''').order('created_at', ascending: false).limit(100);
+      } catch (_) {
+        response = await _client.from('bookings').select('''
+          id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, distance_km, notes, otp, customer_id, worker_id, created_at,
+          services(name),
+          workers(id, federation_ref_id, location_tag, users(full_name, phone)),
+          addresses(address_line, area, city, latitude, longitude),
+          users!customer_id(full_name, phone)
+        ''').order('created_at', ascending: false).limit(100);
+      }
 
       var list = (response as List).map((b) {
-        final cData = b['users'] ?? {};
-        final wData = b['workers'] ?? {};
+        final cData = b['users'] is Map ? Map<String, dynamic>.from(b['users'] as Map) : <String, dynamic>{};
+        final wData = b['workers'] is Map ? Map<String, dynamic>.from(b['workers'] as Map) : <String, dynamic>{};
+        final aData = b['addresses'] is Map ? Map<String, dynamic>.from(b['addresses'] as Map) : <String, dynamic>{};
         final fedId = wData['federation_ref_id']?.toString() ?? wData['federation_id']?.toString();
         final rawAmount = b['base_amount'] ?? b['amount'] ?? 0;
-        final wUsers = wData['users'] is Map ? (wData['users'] as Map)['full_name'] as String? : null;
-        final workerName = wUsers ?? 'Assigned Artisan';
+        final wUsers = wData['users'] is Map ? Map<String, dynamic>.from(wData['users'] as Map) : <String, dynamic>{};
+        final workerName = wUsers['full_name']?.toString() ?? 'Assigned Artisan';
+        final workerPhone = wUsers['phone']?.toString();
         final workerId = b['worker_id']?.toString();
+
+        final addrParts = [
+          aData['address_line']?.toString() ?? '',
+          aData['area']?.toString() ?? '',
+          aData['city']?.toString() ?? '',
+        ].where((s) => s.trim().isNotEmpty).toList();
+        final resolvedLocation = addrParts.isNotEmpty
+            ? addrParts.join(', ')
+            : (wData['location_tag']?.toString() ?? 'Local Service Ward');
 
         return (
           job: JobRequest(
-            id: b['id'],
-            customerId: b['customer_id'] ?? '',
-            customerName: cData['full_name'] ?? 'Customer',
-            customerLocation: 'Local',
-            customerPhone: cData['phone'] ?? '',
-            serviceName: b['services'] != null ? b['services']['name'] : 'Service',
-            date: b['scheduled_date'] ?? '',
-            time: b['scheduled_time'] ?? '',
+            id: b['id'].toString(),
+            customerId: (b['customer_id'] ?? '').toString(),
+            customerName: cData['full_name']?.toString() ?? 'Customer',
+            customerLocation: resolvedLocation,
+            customerPhone: cData['phone']?.toString() ?? '',
+            serviceName: (b['services'] is Map ? b['services']['name']?.toString() : null) ?? 'Service',
+            date: b['scheduled_date']?.toString() ?? '',
+            time: b['scheduled_time']?.toString() ?? '',
             baseAmount: (rawAmount as num).toDouble(),
             laborAllowance: (b['labor_allowance'] as num?)?.toDouble() ?? 0.0,
-            status: BookingStatus.fromDbString(b['status']),
+            status: BookingStatus.fromDbString(b['status']?.toString()),
             distanceKm: b['distance_km'] != null ? '${b['distance_km']} km' : '0.0 km',
-            createdAt: b['created_at'] ?? '',
+            createdAt: b['created_at']?.toString() ?? '',
             workerId: workerId,
             workerName: workerName,
+            workerPhone: workerPhone,
+            workerLocationTag: wData['location_tag']?.toString(),
+            workerLat: (wData['latitude'] as num?)?.toDouble(),
+            workerLng: (wData['longitude'] as num?)?.toDouble(),
+            customerLat: (aData['latitude'] as num?)?.toDouble(),
+            customerLng: (aData['longitude'] as num?)?.toDouble(),
             federationRefId: fedId,
+            paymentMethod: b['payment_method']?.toString() ?? 'RAZORPAY',
+            otp: b['otp']?.toString(),
           ),
           federationId: fedId,
         );
@@ -633,27 +723,35 @@ class SupabaseAdminRepository implements IAdminRepository {
   Stream<List<JobRequest>> watchBookings() {
     late StreamController<List<JobRequest>> controller;
     StreamSubscription? sub;
+    bool isFetching = false;
+    bool needsRefetch = false;
+
+    Future<void> emitBookings() async {
+      if (isFetching) {
+        needsRefetch = true;
+        return;
+      }
+      isFetching = true;
+      try {
+        do {
+          needsRefetch = false;
+          final data = await getBookings();
+          if (!controller.isClosed) controller.add(data);
+        } while (needsRefetch && !controller.isClosed);
+      } catch (e) {
+        if (!controller.isClosed) controller.addError(e);
+      } finally {
+        isFetching = false;
+      }
+    }
 
     controller = StreamController<List<JobRequest>>.broadcast(
       onListen: () async {
-        // Emit initial data
-        try {
-          final initial = await getBookings();
-          if (!controller.isClosed) controller.add(initial);
-        } catch (e) {
-          if (!controller.isClosed) controller.addError(e);
-        }
+        await emitBookings();
 
-        // Listen for all booking changes
+        // Listen for all booking changes (coalesced)
         sub = _realtimeService.streamBookingChanges().listen(
-          (event) async {
-            try {
-              final updated = await getBookings();
-              if (!controller.isClosed) controller.add(updated);
-            } catch (e) {
-              if (!controller.isClosed) controller.addError(e);
-            }
-          },
+          (_) => emitBookings(),
           onError: (err) {
             if (!controller.isClosed) controller.addError(err);
           },

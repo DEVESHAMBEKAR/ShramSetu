@@ -652,13 +652,15 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
           ),
           const SizedBox(height: 12),
           // 2x2 Grid
-          GridView.count(
-            crossAxisCount: 2,
+          GridView(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
-            childAspectRatio: 2.1,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              mainAxisSpacing: 8,
+              crossAxisSpacing: 8,
+              mainAxisExtent: 92.0 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35),
+            ),
             children: [
               _buildMetricCard('Completed Jobs'.tr(), '$jobsCount', 'Jobs'.tr(), null),
               _buildMetricCard(

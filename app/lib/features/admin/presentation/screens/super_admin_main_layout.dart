@@ -7,6 +7,7 @@ import 'super_admin_dashboard_screen.dart';
 import 'super_admin_federations_screen.dart';
 import 'super_admin_audit_log_screen.dart';
 import 'admin_workers_screen.dart';
+import 'admin_bookings_screen.dart';
 import 'admin_customers_screen.dart';
 import 'admin_profile_screen.dart';
 
@@ -52,6 +53,7 @@ class _SuperAdminMainLayoutState extends State<SuperAdminMainLayout> {
     const SuperAdminDashboardScreen(),
     const SuperAdminFederationsScreen(),
     const AdminWorkersScreen(isSuperAdmin: true),
+    const AdminBookingsScreen(isSuperAdmin: true),
     const AdminCustomersScreen(isSuperAdmin: true),
     const SuperAdminAuditLogScreen(),
     const AdminProfileScreen(),
@@ -90,9 +92,10 @@ class _SuperAdminMainLayoutState extends State<SuperAdminMainLayout> {
                 _buildNavItem(0, Icons.dashboard_outlined, Icons.dashboard, 'Overview'),
                 _buildNavItem(1, Icons.corporate_fare_outlined, Icons.corporate_fare, 'Federations'),
                 _buildNavItem(2, Icons.groups_outlined, Icons.groups, 'Workers'),
-                _buildNavItem(3, Icons.people_outline, Icons.people, 'Customers'),
-                _buildNavItem(4, Icons.history_outlined, Icons.history, 'Audit'),
-                _buildNavItem(5, Icons.settings_outlined, Icons.settings, 'Settings'),
+                _buildNavItem(3, Icons.location_searching_outlined, Icons.location_searching, 'Trace'),
+                _buildNavItem(4, Icons.people_outline, Icons.people, 'Customers'),
+                _buildNavItem(5, Icons.history_outlined, Icons.history, 'Audit'),
+                _buildNavItem(6, Icons.settings_outlined, Icons.settings, 'Settings'),
               ],
             ),
           ),
@@ -186,9 +189,10 @@ class _SuperAdminMainLayoutState extends State<SuperAdminMainLayout> {
           _buildSidebarItem(0, Icons.dashboard, 'Dashboard'),
           _buildSidebarItem(1, Icons.corporate_fare, 'Federations'),
           _buildSidebarItem(2, Icons.groups, 'All Workers'),
-          _buildSidebarItem(3, Icons.people, 'Customers'),
-          _buildSidebarItem(4, Icons.history, 'Audit Logs'),
-          _buildSidebarItem(5, Icons.settings, 'Settings'),
+          _buildSidebarItem(3, Icons.location_searching, 'Live Deliveries Trace'),
+          _buildSidebarItem(4, Icons.people, 'Customers'),
+          _buildSidebarItem(5, Icons.history, 'Audit Logs'),
+          _buildSidebarItem(6, Icons.settings, 'Settings'),
           const Spacer(),
           // Admin info
           Container(
@@ -249,12 +253,16 @@ class _SuperAdminMainLayoutState extends State<SuperAdminMainLayout> {
           children: [
             Icon(icon, size: 18, color: isActive ? AppColors.secondary : Colors.white38),
             const SizedBox(width: 12),
-            Text(
-              label,
-              style: AppTypography.bodyMd.copyWith(
-                color: isActive ? Colors.white : Colors.white54,
-                fontWeight: isActive ? FontWeight.w600 : FontWeight.w400,
-                fontSize: 13,
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.bodyMd.copyWith(
+                  color: isActive ? Colors.white : Colors.white54,
+                  fontWeight: isActive ? FontWeight.w600 : FontWeight.w400,
+                  fontSize: 13,
+                ),
               ),
             ),
           ],

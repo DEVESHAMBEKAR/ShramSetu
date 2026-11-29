@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/models/review_models.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -111,7 +111,7 @@ class _ReviewRatingModalState extends State<ReviewRatingModal> {
         setState(() => _isSubmitting = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Failed to submit review: '),
+            content: Text('Failed to submit review: $e'),
             backgroundColor: AppColors.error,
           ),
         );
@@ -158,8 +158,10 @@ class _ReviewRatingModalState extends State<ReviewRatingModal> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      ' • ',
+                      '${widget.workerName} • ${widget.serviceName}',
                       style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),

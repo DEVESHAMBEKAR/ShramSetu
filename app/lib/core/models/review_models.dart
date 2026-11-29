@@ -28,21 +28,26 @@ class ReviewModel {
 
   /// Factory deserializer from Supabase query row with optional joined user profile.
   factory ReviewModel.fromJson(Map<String, dynamic> json) {
-    final user = json['users'] as Map<String, dynamic>? ?? json['customer'] as Map<String, dynamic>?;
-    final rawName = user?['full_name'] as String? ?? json['customer_name'] as String?;
+    final rawUser = json['users'] ?? json['customer'];
+    final Map<String, dynamic>? user = rawUser is Map
+        ? Map<String, dynamic>.from(rawUser)
+        : (rawUser is List && rawUser.isNotEmpty && rawUser.first is Map
+            ? Map<String, dynamic>.from(rawUser.first as Map)
+            : null);
+    final rawName = user?['full_name']?.toString() ?? json['customer_name']?.toString();
     final masked = maskCustomerName(rawName);
 
     return ReviewModel(
-      id: json['id'] as String,
-      bookingId: json['booking_id'] as String,
-      customerId: json['customer_id'] as String,
+      id: json['id']?.toString() ?? '',
+      bookingId: json['booking_id']?.toString() ?? '',
+      customerId: json['customer_id']?.toString() ?? '',
       customerName: masked,
-      customerAvatarUrl: user?['avatar_url'] as String? ?? json['customer_avatar_url'] as String?,
-      workerId: json['worker_id'] as String,
-      rating: (json['rating'] as num).toInt(),
-      comment: json['comment'] as String?,
-      createdAt: DateTime.parse(json['created_at'] as String),
-      updatedAt: json['updated_at'] != null ? DateTime.parse(json['updated_at'] as String) : null,
+      customerAvatarUrl: user?['avatar_url']?.toString() ?? json['customer_avatar_url']?.toString(),
+      workerId: json['worker_id']?.toString() ?? '',
+      rating: (json['rating'] as num?)?.toInt() ?? 5,
+      comment: json['comment']?.toString(),
+      createdAt: DateTime.tryParse(json['created_at']?.toString() ?? '') ?? DateTime.now(),
+      updatedAt: json['updated_at'] != null ? DateTime.tryParse(json['updated_at'].toString()) : null,
     );
   }
 

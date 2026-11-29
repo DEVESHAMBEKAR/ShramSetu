@@ -1,0 +1,216 @@
+<!DOCTYPE html><html lang="en"><svg class="inline-defs-container" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden"></svg><head>
+<meta charset="utf-8">
+<meta content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" name="viewport">
+<meta content="mobile_blank" name="shell-type">
+<title>ShramSetu • Sovereign DPI Launch Experience</title>
+<link href="https://fonts.googleapis.com" rel="preconnect">
+<link crossorigin="" href="https://fonts.gstatic.com" rel="preconnect">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700;800&amp;display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+<script id="tailwind-config">
+  tailwind.config = {
+    darkMode: "class",
+    theme: {
+      extend: {
+        colors: {
+          "primary": "#001026",
+          "primary-container": "#0b2545",
+          "secondary": "#a83900",
+          "secondary-container": "#fc6018",
+          "tertiary": "#001405",
+          "surface": "#071322",
+          "background": "#071322",
+          "on-surface": "#f8fafc",
+          "on-surface-variant": "#94a3b8",
+          "outline": "#4a5d78",
+          "outline-variant": "#23354d"
+        },
+        fontFamily: {
+          "headline-lg": ["Plus Jakarta Sans", "sans-serif"],
+          "headline-md": ["Plus Jakarta Sans", "sans-serif"],
+          "headline-sm": ["Plus Jakarta Sans", "sans-serif"],
+          "body-lg": ["Inter", "sans-serif"],
+          "body-md": ["Inter", "sans-serif"],
+          "body-sm": ["Inter", "sans-serif"],
+          "label-lg": ["Inter", "sans-serif"],
+          "label-md": ["Inter", "sans-serif"],
+          "label-sm": ["Inter", "sans-serif"]
+        }
+      }
+    }
+  };
+</script>
+<style>
+  @layer base {
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      background-color: #071322;
+    }
+    .pb-safe { padding-bottom: max(env(safe-area-inset-bottom, 0px), 24px); }
+    .pt-safe { padding-top: max(env(safe-area-inset-top, 0px), 20px); }
+  }
+  ::-webkit-scrollbar { display: none; }
+
+  /* Ambient glow and breathing keyframes */
+  @keyframes aurora-pulse {
+    0%, 100% {
+      opacity: 0.45;
+      transform: translate(-50%, -10%) scale(1);
+    }
+    50% {
+      opacity: 0.8;
+      transform: translate(-50%, -6%) scale(1.1);
+    }
+  }
+
+  @keyframes logo-float {
+    0%, 100% {
+      transform: translateY(0px);
+    }
+    50% {
+      transform: translateY(-5px);
+    }
+  }
+
+  @keyframes pulse-ring {
+    0% {
+      transform: scale(0.92);
+      opacity: 0.65;
+    }
+    50% {
+      opacity: 0.3;
+    }
+    100% {
+      transform: scale(1.3);
+      opacity: 0;
+    }
+  }
+
+  @keyframes progress-fluid {
+    0% {
+      width: 18%;
+      margin-left: 0%;
+    }
+    50% {
+      width: 60%;
+      margin-left: 25%;
+    }
+    100% {
+      width: 25%;
+      margin-left: 75%;
+    }
+  }
+
+  @keyframes sheen {
+    0% {
+      transform: translateX(-150%) skewX(-20deg);
+    }
+    40%, 100% {
+      transform: translateX(250%) skewX(-20deg);
+    }
+  }
+
+  .animate-aurora {
+    animation: aurora-pulse 7s ease-in-out infinite;
+  }
+  .animate-logo {
+    animation: logo-float 4.5s ease-in-out infinite;
+  }
+  .animate-ring-1 {
+    animation: pulse-ring 3.4s cubic-bezier(0.2, 0.8, 0.4, 1) infinite;
+  }
+  .animate-ring-2 {
+    animation: pulse-ring 3.4s cubic-bezier(0.2, 0.8, 0.4, 1) infinite 1.5s;
+  }
+  .animate-fluid-bar {
+    animation: progress-fluid 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  }
+  .animate-sheen {
+    animation: sheen 4s ease-in-out infinite;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-aurora,
+    .animate-logo,
+    .animate-ring-1,
+    .animate-ring-2,
+    .animate-fluid-bar,
+    .animate-sheen {
+      animation: none !important;
+    }
+  }
+
+  /* Glass backdrop */
+  .glass-subtle {
+    background: rgba(14, 30, 53, 0.55);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+  }
+</style>
+</head>
+<body class="bg-[#071322] font-body-md text-on-surface antialiased overflow-hidden select-none flex justify-center items-center">
+<main class="flex flex-col relative w-full max-w-[420px] h-screen min-h-[100dvh] mx-auto bg-[#071322] pt-safe pb-safe justify-between items-center overflow-hidden px-6 select-none">
+<!-- 1. AMBIENT BACKGROUND & SILKY AURORA -->
+<div class="absolute inset-0 pointer-events-none z-0">
+<!-- Primary Warm Terracotta Saffron & Golden Amber Aura -->
+<div class="absolute top-[28%] left-1/2 w-80 h-80 rounded-full bg-gradient-to-tr from-[#E25822]/30 via-[#F59E0B]/20 to-transparent blur-[70px] animate-aurora pointer-events-none"></div>
+<!-- Deep Civic Navy Glow -->
+<div class="absolute -bottom-16 left-1/2 -translate-x-1/2 w-96 h-80 rounded-full bg-[#0b2545]/85 blur-[80px] pointer-events-none"></div>
+<!-- Subtle Emerald Sovereign Trust Accent -->
+<div class="absolute top-1/2 -left-20 w-48 h-48 rounded-full bg-emerald-500/10 blur-[50px] pointer-events-none"></div>
+<!-- Minimal Geometric Constellation Grid Lines -->
+<svg class="w-full h-full opacity-20" fill="none" height="100%" width="100%" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<pattern height="40" id="dot-grid" patternUnits="userSpaceOnUse" width="40">
+<circle cx="20" cy="20" fill="#94a3b8" fill-opacity="0.3" r="0.8"></circle>
+</pattern>
+</defs>
+<rect fill="url(#dot-grid)" height="100%" width="100%"></rect>
+</svg>
+</div>
+<!-- 2. MINIMAL TOP PILL / SECURITY INDICATOR -->
+<header class="w-full z-10 flex items-center justify-between pt-3 px-1">
+<div class="inline-flex items-center space-x-2 px-3 py-1 rounded-full glass-subtle text-[11px] font-medium text-slate-300">
+<span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+<span class="tracking-wide">National DPI</span>
+</div>
+<div class="w-7 h-7 rounded-full glass-subtle flex items-center justify-center text-slate-400">
+<span class="material-symbols-outlined text-[15px] text-amber-400/90">verified_user</span>
+</div>
+</header>
+<!-- 3. HERO IDENTITY: EMBLEM, TYPOGRAPHY & TAGLINE -->
+<section class="flex flex-col items-center justify-center text-center my-auto z-10 w-full animate-logo">
+<!-- Creative Logo Vessel with Layered Ambient Radiance -->
+<div class="relative flex items-center justify-center w-44 h-44 mb-6"><div class="absolute inset-1 rounded-3xl border border-amber-500/25 animate-ring-1 pointer-events-none"></div><div class="absolute inset-0 rounded-3xl border border-[#fc6018]/15 animate-ring-2 pointer-events-none"></div><div class="absolute inset-2 rounded-2xl bg-gradient-to-tr from-[#E25822]/20 via-[#F59E0B]/15 to-transparent blur-xl pointer-events-none"></div><div class="w-36 h-36 rounded-2xl bg-white p-3.5 flex items-center justify-center shadow-2xl shadow-black/50 border border-white/20 relative overflow-hidden"><div class="absolute inset-0 -top-full -bottom-full w-1/2 bg-gradient-to-r from-transparent via-white/50 to-transparent pointer-events-none animate-sheen z-20"></div><img alt="ShramSetu Emblem" class="w-full h-full object-contain relative z-10 drop-shadow-sm select-none" src="https://lh3.googleusercontent.com/aida-public/AB6AXuBIabkbaK2ynHXM8qASwYTpCT_6uvS99fXywxdkgXuk54uNrP0VQ955AqzdN8T-qI18B-UZv_qnWN7xl5zfp50d-ShcTUrF-qIwJ2_DCK_uveIekZLzsibwZM-A7ocf2q4XeSifWgkeq0ou2sNF_4Q_1NDzS3_FUVshYKxgFJxH1GJhvuUwjmAt-MCMb4RMULvB7WihY9AFm_LZn6bdnC2c8m52f6J60wZKpvCLGW7p9wJYVaih3CIAPQ"></div></div>
+<!-- Purposeful Bilingual Typography Lockup -->
+<div class="space-y-2 mb-1 px-2 w-full"><div class="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5"><h1 class="font-headline-lg text-2xl sm:text-3xl font-extrabold tracking-tight text-white drop-shadow-sm whitespace-nowrap">Shram<span class="text-[#fc6018]">Setu</span></h1><span class="font-headline-md text-lg sm:text-xl font-bold text-amber-400/90 tracking-wide whitespace-nowrap">श्रमसेतु</span></div><p class="font-body-md text-xs sm:text-[13px] text-slate-300 font-medium tracking-wide leading-relaxed">National Cooperative Infrastructure • राष्ट्रीय सहकारी अवसंरचना</p></div>
+<!-- Minimal Silky Fluid Loading Indicator -->
+<div class="w-full max-w-[210px] mt-7 flex flex-col items-center space-y-2.5">
+<div class="w-full h-1 bg-white/10 rounded-full overflow-hidden relative">
+<div class="h-full bg-gradient-to-r from-amber-500 via-[#fc6018] to-amber-400 rounded-full animate-fluid-bar"></div>
+</div>
+<p class="font-label-sm text-[10.5px] text-slate-400 font-medium tracking-wider flex items-center gap-1.5 opacity-90">
+<span class="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+<span>Secured by Digital India</span>
+</p>
+</div>
+</section>
+<!-- 4. DISTINGUISHED MINIMAL GOI ACCREDITATION FOOTER -->
+<footer class="w-full z-10 flex flex-col items-center text-center space-y-1 pb-6">
+<div class="w-8 h-[1px] bg-white/15 mb-2"></div>
+<p class="font-label-sm text-[11px] font-semibold text-slate-200 tracking-wide">
+      Ministry of Labour &amp; Employment
+    </p>
+<p class="font-body-sm text-[10px] text-slate-400 tracking-wider">
+      Government of India • भारत सरकार
+    </p>
+</footer>
+</main>
+
+
+</body></html>

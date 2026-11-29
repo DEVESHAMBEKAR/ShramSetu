@@ -24,7 +24,6 @@ import '../../../booking/data/models/booking_models.dart' hide BookingStatus;
 import '../../../booking/presentation/screens/booking_date_time_screen.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
 import '../../../../core/models/fairmatch_models.dart';
-import '../../../../core/services/shared_booking_store.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   final void Function(int tabIndex)? onSelectTab;
@@ -154,48 +153,54 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     final user = await DI.authRepo.getCurrentUser();
     final userId = user?.id ?? (AppConfig.useMockData ? 'mock_customer_01' : null);
 
-    if (userId != null) {
-      try {
-        var profile = await DI.userRepo.getCustomerProfile(userId);
-        if (profile == null) {
-          final phone = user?.phone ?? FirebasePhoneAuthService.instance.activePhoneNumber;
-          if (phone != null && phone.isNotEmpty) {
-            profile = await DI.userRepo.getCustomerProfileByPhone(phone);
-          }
-        }
-        if (profile == null || profile.fullName.trim().isEmpty || profile.fullName.startsWith('User ')) {
-          final userData = await DI.userRepo.getUserProfile(userId);
-          final dbName = userData?['full_name'] as String?;
-          if (dbName != null && dbName.isNotEmpty && !dbName.startsWith('User ')) {
-            profile = profile != null
-                ? profile.copyWith(fullName: dbName)
-                : CustomerProfile(id: userId, fullName: dbName, phone: (userData?['phone'] as String?) ?? user?.phone ?? '');
-          } else {
-            final metaName = (user?.userMetadata?['full_name'] ?? user?.userMetadata?['name']) as String?;
-            if (metaName != null && metaName.trim().isNotEmpty && !metaName.startsWith('User ')) {
-              profile = profile != null
-                  ? profile.copyWith(fullName: metaName.trim())
-                  : CustomerProfile(id: userId, fullName: metaName.trim(), phone: user?.phone ?? '');
+    final profileFuture = userId != null
+        ? () async {
+            try {
+              var profile = await DI.userRepo.getCustomerProfile(userId);
+              if (profile == null) {
+                final phone = user?.phone ?? FirebasePhoneAuthService.instance.activePhoneNumber;
+                if (phone != null && phone.isNotEmpty) {
+                  profile = await DI.userRepo.getCustomerProfileByPhone(phone);
+                }
+              }
+              if (profile == null || profile.fullName.trim().isEmpty || profile.fullName.startsWith('User ')) {
+                final userData = await DI.userRepo.getUserProfile(userId);
+                final dbName = userData?['full_name'] as String?;
+                if (dbName != null && dbName.isNotEmpty && !dbName.startsWith('User ')) {
+                  profile = profile != null
+                      ? profile.copyWith(fullName: dbName)
+                      : CustomerProfile(id: userId, fullName: dbName, phone: (userData?['phone'] as String?) ?? user?.phone ?? '');
+                } else {
+                  final metaName = (user?.userMetadata?['full_name'] ?? user?.userMetadata?['name']) as String?;
+                  if (metaName != null && metaName.trim().isNotEmpty && !metaName.startsWith('User ')) {
+                    profile = profile != null
+                        ? profile.copyWith(fullName: metaName.trim())
+                        : CustomerProfile(id: userId, fullName: metaName.trim(), phone: user?.phone ?? '');
+                  }
+                }
+              }
+              return profile;
+            } catch (e) {
+              debugPrint('[CustomerHome] ERROR loading profile: $e');
+              return null;
             }
-          }
-        }
-        if (mounted) {
-          _profile = profile;
-          debugPrint('[CustomerHome] Profile loaded: ${profile?.fullName ?? "null"}');
-        }
-      } catch (e) {
-        debugPrint('[CustomerHome] ERROR loading profile: $e');
-      }
-    }
+          }()
+        : Future<CustomerProfile?>.value(null);
 
     try {
-      final cats = await DI.customerRepo.getActiveServices();
-      if (mounted) _categories = cats;
-      debugPrint('[CustomerHome] Categories loaded: ${cats.length}');
-      // Load all available registered union artisans across federations
-      final allWorkers = await DI.customerRepo.getAllWorkers();
-      debugPrint('[CustomerHome] All workers loaded: ${allWorkers.length}');
+      final results = await Future.wait<dynamic>([
+        profileFuture,
+        DI.customerRepo.getActiveServices(),
+        DI.customerRepo.getAllWorkers(),
+      ]);
+
+      final profile = results[0] as CustomerProfile?;
+      final cats = results[1] as List<ServiceCategory>;
+      final allWorkers = results[2] as List<Worker>;
+
       if (mounted) {
+        _profile = profile;
+        _categories = cats;
         final raw = allWorkers.isNotEmpty
             ? allWorkers
             : (cats.isNotEmpty ? await DI.customerRepo.getEligibleWorkers(cats.first.id) : <Worker>[]);
@@ -226,17 +231,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         }
       }
     } catch (e) {
-      debugPrint('[CustomerHome] ERROR loading services/workers: $e');
+      debugPrint('[CustomerHome] ERROR loading home data: $e');
     }
 
     _bookingsSub?.cancel();
     _bookingsSub = DI.customerRepo.watchCustomerBookings().listen(
       (bookings) {
-        for (final b in bookings) {
-          try {
-            SharedBookingStore.instance.addExternalBooking(b);
-          } catch (_) {}
-        }
         if (mounted) {
           final activeList = bookings.where((b) {
             final s = (b['status']?.toString() ?? '').toLowerCase();
@@ -996,7 +996,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                 ? 'मराठी'
                                 : (LocaleController.instance.isHindi ? 'हिंदी' : 'English'),
                             style: AppTypography.labelSm.copyWith(
-                              color: AppColors.primaryContainer,
+                              color: AppColors.primary,
                               fontWeight: FontWeight.bold,
                               fontSize: 10,
                               height: 1.1,
@@ -1007,7 +1007,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                 ? 'MR'
                                 : (LocaleController.instance.isHindi ? 'HI' : 'EN'),
                             style: AppTypography.labelSm.copyWith(
-                              color: AppColors.onSurfaceVariant,
+                              color: AppColors.primary.withValues(alpha: 0.7),
                               fontSize: 8,
                               height: 1.0,
                             ),
@@ -1015,7 +1015,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         ],
                       ),
                       const SizedBox(width: 2),
-                      const Icon(Icons.expand_more, size: 14, color: AppColors.onSurfaceVariant),
+                      const Icon(Icons.expand_more, size: 14, color: AppColors.primary),
                     ],
                   ),
                 ),
@@ -1044,7 +1044,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             width: 6,
                             height: 6,
                             decoration: const BoxDecoration(
-                              color: AppColors.secondaryContainer,
+                              color: AppColors.secondary,
                               shape: BoxShape.circle,
                             ),
                           ),
@@ -1083,53 +1083,62 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.marginMobile, vertical: 8),
-      color: AppColors.primaryContainer,
+      color: AppColors.primary,
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              const Icon(Icons.verified, color: AppColors.tertiaryFixed, size: 20),
-              const SizedBox(width: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    LocaleController.instance.isMarathi
-                        ? 'राष्ट्रीय डिजिटल पायाभूत सुविधा • डिजिटल इंडिया उपक्रम'
-                        : (LocaleController.instance.isHindi
-                            ? 'राष्ट्रीय डिजिटल अवसंरचना • डिजिटल इंडिया पहल'
-                            : 'National Digital Infrastructure • Digital India Initiative'),
-                    style: AppTypography.labelSm.copyWith(
-                      color: AppColors.surfaceVariant,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.5,
-                    ),
+          Expanded(
+            child: Row(
+              children: [
+                const Icon(Icons.verified, color: AppColors.forestGreenLight, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        LocaleController.instance.isMarathi
+                            ? 'राष्ट्रीय डिजिटल पायाभूत सुविधा • डिजिटल इंडिया उपक्रम'
+                            : (LocaleController.instance.isHindi
+                                ? 'राष्ट्रीय डिजिटल अवसंरचना • डिजिटल इंडिया पहल'
+                                : 'National Digital Infrastructure • Digital India Initiative'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.labelSm.copyWith(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                      Text(
+                        'Ministry of Labour & Employment Verified Network',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.bodySm.copyWith(
+                          color: Colors.white.withValues(alpha: 0.75),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    'Ministry of Labour & Employment Verified Network',
-                    style: AppTypography.bodySm.copyWith(
-                      color: AppColors.primaryFixed,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.12),
+              color: Colors.white.withValues(alpha: 0.15),
               borderRadius: AppRadius.radiusFull,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.lock, color: AppColors.tertiaryFixed, size: 13),
+                const Icon(Icons.lock, color: AppColors.forestGreenLight, size: 13),
                 const SizedBox(width: 4),
                 Text(
                   'DigiLocker',
@@ -1300,7 +1309,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         color: AppColors.surfaceContainerHigh,
                         borderRadius: AppRadius.radiusMd,
                       ),
-                      child: const Icon(Icons.mic, color: AppColors.primaryContainer, size: 20),
+                      child: const Icon(Icons.mic, color: AppColors.primary, size: 20),
                     ),
                   ),
                 ),
@@ -1319,10 +1328,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       width: 36,
                       height: 36,
                       decoration: BoxDecoration(
-                        color: AppColors.primaryContainer,
+                        color: AppColors.primary,
                         borderRadius: AppRadius.radiusMd,
                       ),
-                      child: const Icon(Icons.tune, color: AppColors.onPrimary, size: 19),
+                      child: const Icon(Icons.tune, color: Colors.white, size: 19),
                     ),
                   ),
                 ),
@@ -1356,7 +1365,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           ? '३० मिनट में उपलब्ध'
                           : 'Within 30 Mins'),
                   icon: Icons.bolt,
-                  iconColor: _activeQuickFilter == 'instant' ? Colors.white : AppColors.tertiaryFixedVariant,
+                  iconColor: _activeQuickFilter == 'instant' ? Colors.white : AppColors.forestGreen,
                 ),
                 const SizedBox(width: 8),
                 _buildCivicFilterPill(
@@ -1395,8 +1404,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
-          color: isSelected ? AppColors.primaryContainer : AppColors.surfaceContainerLowest,
+          color: isSelected ? AppColors.primary : Colors.white,
           borderRadius: AppRadius.radiusFull,
+          border: Border.all(
+            color: isSelected ? AppColors.primary : AppColors.outlineVariant,
+            width: 1,
+          ),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.03),
@@ -1408,12 +1421,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: iconColor),
+            Icon(icon, size: 14, color: isSelected ? Colors.white : iconColor),
             const SizedBox(width: 5),
             Text(
               label,
               style: AppTypography.labelSm.copyWith(
-                color: isSelected ? AppColors.onPrimary : AppColors.onSurface,
+                color: isSelected ? Colors.white : AppColors.onSurface,
                 fontWeight: isSelected ? FontWeight.bold : FontWeight.w600,
                 fontSize: 11,
               ),
@@ -1431,7 +1444,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         padding: const EdgeInsets.all(AppSpacing.spacingMd),
         decoration: BoxDecoration(
           gradient: const LinearGradient(
-            colors: [AppColors.secondaryContainer, AppColors.secondary],
+            colors: [Color(0xFFE25822), Color(0xFFC2410C)],
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
           ),
@@ -1532,13 +1545,17 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 children: [
                   Row(
                     children: [
-                      Text(
-                        LocaleController.instance.isMarathi
-                            ? 'तातडीची मदत (SOS)'
-                            : (LocaleController.instance.isHindi ? 'आपातकालीन सहायता (SOS)' : 'Urgent SOS Dispatch'),
-                        style: AppTypography.labelMd.copyWith(
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
+                      Flexible(
+                        child: Text(
+                          LocaleController.instance.isMarathi
+                              ? 'तातडीची मदत (SOS)'
+                              : (LocaleController.instance.isHindi ? 'आपातकालीन सहायता (SOS)' : 'Urgent SOS Dispatch'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.labelMd.copyWith(
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 6),
@@ -1664,19 +1681,27 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    BookingStatusBadge(status: bookingStatus, isCompact: true),
-                    const SizedBox(width: 8),
-                    Text(
-                      isLive ? 'Active Live Order' : 'Completed Order',
-                      style: AppTypography.labelSm.copyWith(
-                        color: AppColors.onSurfaceVariant,
-                        fontWeight: FontWeight.w600,
+                Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      BookingStatusBadge(status: bookingStatus, isCompact: true),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          isLive ? 'Active Live Order'.tr() : 'Completed Order'.tr(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.labelSm.copyWith(
+                            color: AppColors.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 6),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                   decoration: BoxDecoration(
@@ -1700,7 +1725,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         borderRadius: AppRadius.radiusLg,
                         border: Border.all(color: AppColors.outlineVariant),
                       ),
-                      child: const Icon(Icons.person, size: 24, color: AppColors.deepTeal),
+                      child: const Icon(Icons.person, size: 24, color: AppColors.civicNavy),
                     ),
                     Positioned(
                       bottom: 0,
@@ -1709,7 +1734,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(vertical: 1),
                         decoration: const BoxDecoration(
-                          color: AppColors.deepTeal,
+                          color: AppColors.civicNavy,
                           borderRadius: BorderRadius.vertical(bottom: Radius.circular(8)),
                         ),
                         child: Text(
@@ -1726,7 +1751,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(serviceName, style: AppTypography.labelLg.copyWith(color: AppColors.deepTeal, fontWeight: FontWeight.bold)),
+                      Text(serviceName, style: AppTypography.labelLg.copyWith(color: AppColors.civicNavy, fontWeight: FontWeight.bold)),
                       Text('$workerName • Pune Central Co-op', style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, fontSize: 11)),
                       const SizedBox(height: 2),
                       Container(
@@ -1744,7 +1769,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   ),
                 ),
                 IconButton(
-                  icon: const Icon(Icons.call_outlined, color: AppColors.deepTeal),
+                  icon: const Icon(Icons.call_outlined, color: AppColors.civicNavy),
                   onPressed: () => _showHelplineDialer(),
                 ),
               ],
@@ -1755,7 +1780,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 Expanded(
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                      side: BorderSide(color: AppColors.outlineVariant),
+                      side: const BorderSide(color: AppColors.outlineVariant),
                       shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
                       padding: const EdgeInsets.symmetric(vertical: 8),
                     ),
@@ -1767,15 +1792,15 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         ),
                       );
                     },
-                    icon: const Icon(Icons.receipt_long, size: 15, color: AppColors.deepTeal),
-                    label: Text('Details', style: AppTypography.labelSm.copyWith(color: AppColors.deepTeal, fontWeight: FontWeight.bold)),
+                    icon: const Icon(Icons.receipt_long, size: 15, color: AppColors.civicNavy),
+                    label: Text('Details'.tr(), style: AppTypography.labelSm.copyWith(color: AppColors.civicNavy, fontWeight: FontWeight.bold)),
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.deepTeal,
+                      backgroundColor: AppColors.civicNavy,
                       foregroundColor: Colors.white,
                       shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
                       padding: const EdgeInsets.symmetric(vertical: 8),
@@ -1789,8 +1814,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         ),
                       );
                     },
-                    icon: const Icon(Icons.navigation, size: 15, color: AppColors.warmAmber),
-                    label: Text('Track Partner', style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
+                    icon: const Icon(Icons.navigation, size: 15, color: AppColors.terracottaSaffron),
+                    label: Text('Track Partner'.tr(), style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
                   ),
                 ),
               ],
@@ -1812,11 +1837,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         englishSubtitle: 'Plumbing & Sanitary',
         iconName: 'plumbing',
         iconData: Icons.plumbing,
-        accentColor: AppColors.primaryContainer,
+        accentColor: AppColors.primary,
         startingRate: 199,
         rating: 4.88,
         jobsCount: 128,
         tags: ['नळ व मिक्सर', 'गळती दुरुस्ती', 'पाण्याची टाकी', 'बेसिन व ड्रेन', 'जेट स्प्रे'],
+        englishTags: ['Tap & Mixer', 'Leak Repair', 'Water Tank', 'Basin & Drain', 'Jet Spray'],
         subServices: const [
           _UcSubService(
             title: 'नळ व मिक्सर दुरुस्ती / बदली (Tap & Mixer Repair)',
@@ -1868,6 +1894,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         rating: 4.90,
         jobsCount: 94,
         tags: ['स्विच व सॉकेट', 'फॅन व लाईट', 'MCB व फ्युज', 'इन्व्हर्टर वायरिंग', 'शॉर्ट सर्किट'],
+        englishTags: ['Switch & Socket', 'Fan & Light', 'MCB & Fuse', 'Inverter Wiring', 'Short Circuit'],
         subServices: const [
           _UcSubService(
             title: 'स्विच व सॉकेट दुरुस्ती / बदली (Switch & Socket Repair)',
@@ -1919,6 +1946,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         rating: 4.85,
         jobsCount: 67,
         tags: ['दरवाजा लॉक', 'कपाट बिजागऱ्या', 'ड्रील व हँग', 'फर्निचर दुरुस्ती', 'पडदे रॉड'],
+        englishTags: ['Door Lock', 'Hinges & Fit', 'Drill & Hang', 'Furniture Repair', 'Curtain Rod'],
         subServices: const [
           _UcSubService(
             title: 'दरवाजा लॉक व हँडल बसवणे (Door Lock & Handle Fitting)',
@@ -1963,6 +1991,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         rating: 4.87,
         jobsCount: 85,
         tags: ['गिझर सर्व्हिस', 'वॉशिंग मशीन', 'फ्रिज दुरुस्ती', 'एसी सर्व्हिस', 'वॉटर प्युरिफायर'],
+        englishTags: ['Geyser Service', 'Washing Machine', 'Fridge Repair', 'AC Service', 'Water Purifier'],
         subServices: const [
           _UcSubService(
             title: 'गिझर व वॉटर हीटर सर्व्हिस (Geyser Repair & Descaling)',
@@ -2007,6 +2036,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         rating: 4.92,
         jobsCount: 112,
         tags: ['बाथरूम स्क्रबिंग', 'किचन डीग्रेसिंग', 'संपूर्ण घर स्वच्छता', 'सोफा वॉश'],
+        englishTags: ['Bathroom Clean', 'Kitchen Degrease', 'Full Home Clean', 'Sofa Steam'],
         subServices: const [
           _UcSubService(
             title: 'बाथरूम इंटेंसिव्ह स्क्रबिंग (Bathroom Deep Scrubbing)',
@@ -2051,6 +2081,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         rating: 4.82,
         jobsCount: 45,
         tags: ['वॉल टच-अप', 'वॉटरप्रूफिंग', 'खोली रंगकाम', 'लाकूड पॉलिश'],
+        englishTags: ['Wall Touch-up', 'Waterproofing', 'Room Painting', 'Wood Polish'],
         subServices: const [
           _UcSubService(
             title: 'वॉल पॅच टच-अप व पुट्टी (Wall Patch Putty & Touch-up)',
@@ -2088,6 +2119,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         rating: 4.86,
         jobsCount: 110,
         tags: ['फरशी दुरुस्ती', 'प्लास्टर काम', 'इपॉक्सी ग्राउटिंग', 'भिंत भेगा भरणे'],
+        englishTags: ['Tile Repair', 'Plaster Work', 'Epoxy Grout', 'Crack Filling'],
         subServices: const [
           _UcSubService(
             title: 'तुटलेली फरशी व इपॉक्सी ग्राउट (Tile Repair & Grout)',
@@ -2125,6 +2157,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         rating: 4.89,
         jobsCount: 58,
         tags: ['झाडांची छाटणी', 'गवत कापणे', 'सेंद्रिय खत', 'कुंडी बदलणे'],
+        englishTags: ['Plant Pruning', 'Lawn Mowing', 'Organic Compost', 'Repotting'],
         subServices: const [
           _UcSubService(
             title: 'गॅलरी गार्डन झाडांची छाटणी (Balcony Garden Pruning)',
@@ -2179,36 +2212,43 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    (LocaleController.instance.isMarathi
-                            ? 'प्रमाणित सेवा सूची • सहकारी सेवा कॅटलॉग'
-                            : (LocaleController.instance.isHindi
-                                ? 'प्रमाणित सेवा सूची • सहकारी सेवा कैटलॉग'
-                                : 'VERIFIED SERVICES • URBAN CO-OP CATALOG'))
-                        .toUpperCase(),
-                    style: AppTypography.labelSm.copyWith(
-                      color: AppColors.secondary,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 1.0,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      (LocaleController.instance.isMarathi
+                              ? 'प्रमाणित सेवा सूची • सहकारी सेवा कॅटलॉग'
+                              : (LocaleController.instance.isHindi
+                                  ? 'प्रमाणित सेवा सूची • सहकारी सेवा कैटलॉग'
+                                  : 'VERIFIED SERVICES • URBAN CO-OP CATALOG'))
+                          .toUpperCase(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.labelSm.copyWith(
+                        color: AppColors.secondary,
+                        fontWeight: FontWeight.bold,
+                        letterSpacing: 1.0,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    LocaleController.instance.isMarathi
-                        ? 'अत्यावश्यक व्यवसाय सूची व थेट निवड'
-                        : (LocaleController.instance.isHindi
-                            ? 'आवश्यक ट्रेड सेवाएं एवं सीधी बुकिंग'
-                            : 'Essential Trade Services & Direct Booking'),
-                    style: AppTypography.titleMd.copyWith(
-                      color: AppColors.primary,
-                      fontWeight: FontWeight.w800,
+                    const SizedBox(height: 2),
+                    Text(
+                      LocaleController.instance.isMarathi
+                          ? 'अत्यावश्यक व्यवसाय सूची व थेट निवड'
+                          : (LocaleController.instance.isHindi
+                              ? 'आवश्यक ट्रेड सेवाएं एवं सीधी बुकिंग'
+                              : 'Essential Trade Services & Direct Booking'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.titleMd.copyWith(
+                        color: AppColors.primary,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
@@ -2255,28 +2295,35 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.location_on, color: AppColors.secondary, size: 18),
-                        const SizedBox(width: 6),
-                        Text(
-                          _selectedArea == 'All Areas'
-                              ? (LocaleController.instance.isMarathi
-                                  ? 'सर्व पुणे प्रभाग'
-                                  : (LocaleController.instance.isHindi ? 'सभी पुणे प्रभाग' : 'All Pune Wards'))
-                              : _selectedArea,
-                          style: AppTypography.labelMd.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.primary,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          const Icon(Icons.location_on, color: AppColors.secondary, size: 18),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              _selectedArea == 'All Areas'
+                                  ? (LocaleController.instance.isMarathi
+                                      ? 'सर्व पुणे प्रभाग'
+                                      : (LocaleController.instance.isHindi ? 'सभी पुणे प्रभाग' : 'All Pune Wards'))
+                                  : _selectedArea,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.labelMd.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.primary,
+                              ),
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 4),
-                        InkWell(
-                          onTap: _showLocationPickerSheet,
-                          child: const Icon(Icons.arrow_drop_down, color: AppColors.secondary, size: 20),
-                        ),
-                      ],
+                          const SizedBox(width: 4),
+                          InkWell(
+                            onTap: _showLocationPickerSheet,
+                            child: const Icon(Icons.arrow_drop_down, color: AppColors.secondary, size: 20),
+                          ),
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
@@ -2343,7 +2390,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                   : (LocaleController.instance.isHindi ? 'सभी क्षेत्र' : 'All Areas'))
                               : area),
                           selected: isSelected,
-                          selectedColor: AppColors.primaryContainer,
+                          selectedColor: AppColors.primary,
+                          checkmarkColor: Colors.white,
                           backgroundColor: AppColors.surfaceContainerLow,
                           visualDensity: VisualDensity.compact,
                           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
@@ -2485,7 +2533,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               builder: (context, constraints) {
                 final w = constraints.maxWidth;
                 final crossAxisCount = w >= 960 ? 4 : 2;
-                final aspectRatio = w >= 960 ? 1.45 : 1.05;
+                final textScale = MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35);
+                final cardHeight = w >= 960 ? 185.0 : (w < 360 ? 202.0 * textScale : 190.0 * textScale);
 
                 return GridView.builder(
                   shrinkWrap: true,
@@ -2494,7 +2543,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     crossAxisCount: crossAxisCount,
                     mainAxisSpacing: 10,
                     crossAxisSpacing: 10,
-                    childAspectRatio: aspectRatio,
+                    mainAxisExtent: cardHeight,
                   ),
                   itemCount: filteredSpecs.length,
                   itemBuilder: (context, index) {
@@ -2540,8 +2589,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Container(
-                                    width: 42,
-                                    height: 42,
+                                    width: w < 380 ? 36 : 42,
+                                    height: w < 380 ? 36 : 42,
                                     decoration: BoxDecoration(
                                       color: spec.accentColor.withValues(alpha: 0.12),
                                       borderRadius: AppRadius.radiusLg,
@@ -2549,48 +2598,66 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                     ),
                                     child: Icon(
                                       spec.iconData,
-                                      size: 22,
+                                      size: w < 380 ? 20 : 22,
                                       color: spec.accentColor,
                                     ),
                                   ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: hasDirectWorkers
-                                          ? const Color(0xFFF0FDF4)
-                                          : const Color(0xFFFFFBEB),
-                                      borderRadius: AppRadius.radiusSm,
-                                      border: Border.all(
-                                        color: hasDirectWorkers
-                                            ? const Color(0xFFBBF7D0)
-                                            : const Color(0xFFFDE68A),
+                                  const SizedBox(width: 4),
+                                  Flexible(
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      alignment: Alignment.topRight,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: hasDirectWorkers
+                                              ? const Color(0xFFDCFCE7)
+                                              : const Color(0xFFFEF3C7),
+                                          borderRadius: AppRadius.radiusSm,
+                                          border: Border.all(
+                                            color: hasDirectWorkers
+                                                ? const Color(0xFF86EFAC)
+                                                : const Color(0xFFFCD34D),
+                                          ),
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.end,
+                                          children: [
+                                            Text(
+                                              hasDirectWorkers
+                                                  ? (LocaleController.instance.isMarathi
+                                                      ? '⚡ $workerCount सज्ज'
+                                                      : (LocaleController.instance.isHindi ? '⚡ $workerCount तैयार' : '⚡ $workerCount Ready'))
+                                                  : (LocaleController.instance.isMarathi
+                                                      ? '⚡ महासंघ'
+                                                      : (LocaleController.instance.isHindi ? '⚡ महासंघ' : '⚡ Co-op Guild')),
+                                              style: AppTypography.labelSm.copyWith(
+                                                color: hasDirectWorkers
+                                                    ? const Color(0xFF14532D)
+                                                    : const Color(0xFF78350F),
+                                                fontWeight: FontWeight.bold,
+                                                fontSize: 9,
+                                              ),
+                                            ),
+                                            Text(
+                                              hasDirectWorkers
+                                                  ? (LocaleController.instance.isMarathi
+                                                      ? '~१५ मि. थेट'
+                                                      : (LocaleController.instance.isHindi ? '~१५ मि. सीधा' : '~15m Direct'))
+                                                  : (LocaleController.instance.isMarathi
+                                                      ? '~२५ मि.'
+                                                      : (LocaleController.instance.isHindi ? '~२५ मि.' : '~25m Slot')),
+                                              style: AppTypography.labelSm.copyWith(
+                                                color: hasDirectWorkers
+                                                    ? const Color(0xFF15803D)
+                                                    : const Color(0xFF92400E),
+                                                fontSize: 8,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
                                       ),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.end,
-                                      children: [
-                                        Text(
-                                          hasDirectWorkers
-                                              ? '⚡ $workerCount सज्ज'
-                                              : '⚡ महासंघ डिस्पॅच',
-                                          style: AppTypography.labelSm.copyWith(
-                                            color: hasDirectWorkers
-                                                ? const Color(0xFF15803D)
-                                                : const Color(0xFFB45309),
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 9,
-                                          ),
-                                        ),
-                                        Text(
-                                          hasDirectWorkers ? '~१५ मि. थेट' : '~२५ मि. आगमन',
-                                          style: AppTypography.labelSm.copyWith(
-                                            color: hasDirectWorkers
-                                                ? const Color(0xFF166534)
-                                                : const Color(0xFF92400E),
-                                            fontSize: 8,
-                                          ),
-                                        ),
-                                      ],
                                     ),
                                   ),
                                 ],
@@ -2638,10 +2705,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                   const SizedBox(height: 3),
                                   // Sub-service chip preview
                                   Text(
-                                    spec.tags.take(2).join(' • '),
+                                    spec.localizedTags(LocaleController.instance.isMarathi, LocaleController.instance.isHindi).take(2).join(' • '),
                                     style: AppTypography.bodySm.copyWith(
-                                      color: AppColors.outline,
-                                      fontSize: 9,
+                                      color: AppColors.onSurfaceVariant,
+                                      fontSize: 9.5,
                                     ),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
@@ -2653,38 +2720,45 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                               Row(
                                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        LocaleController.instance.isMarathi
-                                            ? '₹${spec.startingRate.toInt()} पासून'
-                                            : (LocaleController.instance.isHindi
-                                                ? '₹${spec.startingRate.toInt()} से'
-                                                : 'From ₹${spec.startingRate.toInt()}'),
-                                        style: AppTypography.labelMd.copyWith(
-                                          color: AppColors.primary,
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 12,
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          LocaleController.instance.isMarathi
+                                              ? '₹${spec.startingRate.toInt()} पासून'
+                                              : (LocaleController.instance.isHindi
+                                                  ? '₹${spec.startingRate.toInt()} से'
+                                                  : 'From ₹${spec.startingRate.toInt()}'),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: AppTypography.labelMd.copyWith(
+                                            color: AppColors.primary,
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 12,
+                                          ),
                                         ),
-                                      ),
-                                      Text(
-                                        LocaleController.instance.isMarathi
-                                            ? '०% मध्यस्थ कमिशन'
-                                            : (LocaleController.instance.isHindi
-                                                ? '०% बिचौलिया कमीशन'
-                                                : '0% Platform Cut'),
-                                        style: AppTypography.labelSm.copyWith(
-                                          color: AppColors.onSurfaceVariant,
-                                          fontSize: 8,
+                                        Text(
+                                          LocaleController.instance.isMarathi
+                                              ? '०% मध्यस्थ कमिशन'
+                                              : (LocaleController.instance.isHindi
+                                                  ? '०% बिचौलिया कमीशन'
+                                                  : '0% Platform Cut'),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: AppTypography.labelSm.copyWith(
+                                            color: AppColors.onSurfaceVariant,
+                                            fontSize: 8,
+                                          ),
                                         ),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
+                                  const SizedBox(width: 4),
                                   Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
                                     decoration: BoxDecoration(
-                                      color: AppColors.primaryContainer,
+                                      color: AppColors.primary,
                                       borderRadius: AppRadius.radiusSm,
                                     ),
                                     child: Row(
@@ -2734,10 +2808,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: isSelected ? AppColors.primaryContainer : AppColors.surfaceContainerLowest,
+          color: isSelected ? AppColors.primary : Colors.white,
           borderRadius: AppRadius.radiusFull,
           border: Border.all(
-            color: isSelected ? AppColors.primaryContainer : AppColors.outlineVariant,
+            color: isSelected ? AppColors.primary : AppColors.outlineVariant,
           ),
           boxShadow: [
             BoxShadow(
@@ -3193,7 +3267,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                         const SizedBox(height: 8),
                                         ElevatedButton(
                                           style: ElevatedButton.styleFrom(
-                                            backgroundColor: AppColors.primaryContainer,
+                                            backgroundColor: AppColors.primary,
                                             foregroundColor: Colors.white,
                                             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                                             shape: RoundedRectangleBorder(
@@ -3448,7 +3522,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
                             gradient: const LinearGradient(
-                              colors: [AppColors.primary, AppColors.primaryContainer],
+                              colors: [AppColors.primary, Color(0xFF1E3A5F)],
                             ),
                             borderRadius: AppRadius.radiusLg,
                           ),
@@ -3469,14 +3543,22 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      'FairMatch AI ऑटो-डिस्पॅच',
+                                      LocaleController.instance.isMarathi
+                                          ? 'FairMatch AI ऑटो-डिस्पॅच'
+                                          : (LocaleController.instance.isHindi
+                                              ? 'FairMatch AI ऑटो-डिस्पैच'
+                                              : 'FairMatch AI Auto-Dispatch'),
                                       style: AppTypography.labelMd.copyWith(
                                         color: Colors.white,
                                         fontWeight: FontWeight.bold,
                                       ),
                                     ),
                                     Text(
-                                      '३.५ किमी परिघात सर्वाधिक मानांकित कारागीर थेट नियुक्त करा.',
+                                      LocaleController.instance.isMarathi
+                                          ? '३.५ किमी परिघात सर्वाधिक मानांकित कारागीर थेट नियुक्त करा.'
+                                          : (LocaleController.instance.isHindi
+                                              ? '३.५ किमी दायरे में सर्वश्रेष्ठ रेटिंग वाले कारीगर की सीधी नियुक्ति।'
+                                              : 'Auto-assign top-rated verified artisan within a 3.5 km radius.'),
                                       style: AppTypography.bodySm.copyWith(
                                         color: Colors.white.withValues(alpha: 0.8),
                                         fontSize: 10,
@@ -3494,19 +3576,32 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                     borderRadius: AppRadius.radiusMd,
                                   ),
                                 ),
-                                onPressed: () {
-                                  Navigator.pop(modalCtx);
+                                onPressed: () async {
                                   bookingFlowState.selectedCategory = matchedCategory;
                                   if (currentWorkers.isNotEmpty) {
                                     bookingFlowState.selectedWorker = currentWorkers.first;
+                                  } else {
+                                    final fallbackWorkers = await DI.customerRepo.getEligibleWorkers(
+                                      matchedCategory.id,
+                                      serviceArea: 'All Areas',
+                                    );
+                                    bookingFlowState.selectedWorker =
+                                        fallbackWorkers.isNotEmpty ? fallbackWorkers.first : null;
                                   }
+                                  if (!mounted || !modalCtx.mounted) return;
+                                  Navigator.pop(modalCtx);
                                   Navigator.of(context).push(
                                     MaterialPageRoute(
                                       builder: (_) => const BookingDateTimeScreen(),
                                     ),
                                   );
                                 },
-                                child: const Text('थेट बुक करा', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                                child: Text(
+                                  LocaleController.instance.isMarathi
+                                      ? 'थेट बुक करा'
+                                      : (LocaleController.instance.isHindi ? 'सीधे बुक करें' : 'Book Direct'),
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                ),
                               ),
                             ],
                           ),
@@ -3579,40 +3674,53 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: const BoxDecoration(
-                          color: AppColors.onTertiaryContainer,
-                          shape: BoxShape.circle,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: const BoxDecoration(
+                            color: AppColors.onTertiaryContainer,
+                            shape: BoxShape.circle,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        'थेट उपलब्ध कारागीर'.toUpperCase(),
-                        style: AppTypography.labelSm.copyWith(
-                          color: AppColors.onTertiaryContainer,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.8,
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            (LocaleController.instance.isMarathi
+                                ? 'थेट उपलब्ध कारागीर'
+                                : (LocaleController.instance.isHindi ? 'प्रत्यक्ष उपलब्ध कारीगर' : 'DIRECT AVAILABLE ARTISANS')).toUpperCase(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.labelSm.copyWith(
+                              color: AppColors.onTertiaryContainer,
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    'परिसरातील सन्मानित मास्टर',
-                    style: AppTypography.titleMd.copyWith(
-                      color: AppColors.primary,
-                      fontWeight: FontWeight.bold,
+                      ],
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 2),
+                    Text(
+                      LocaleController.instance.isMarathi
+                          ? 'परिसरातील सन्मानित मास्टर'
+                          : (LocaleController.instance.isHindi ? 'क्षेत्र के प्रमाणित कारीगर' : 'Verified Neighbourhood Masters'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.titleMd.copyWith(
+                        color: AppColors.primary,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {
@@ -3623,7 +3731,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 child: Row(
                   children: [
                     Text(
-                      'सर्व पहा',
+                      LocaleController.instance.isMarathi
+                          ? 'सर्व पहा'
+                          : (LocaleController.instance.isHindi ? 'सभी देखें' : 'View All'),
                       style: AppTypography.labelMd.copyWith(
                         color: AppColors.secondary,
                         fontWeight: FontWeight.bold,
@@ -3779,7 +3889,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                   child: Center(
                                     child: Text(
                                       worker.name.isNotEmpty ? worker.name[0] : 'W',
-                                      style: AppTypography.titleMd.copyWith(color: AppColors.primaryContainer, fontWeight: FontWeight.bold),
+                                      style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
                                     ),
                                   ),
                                 ),
@@ -3791,7 +3901,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                 child: Center(
                                   child: Text(
                                     worker.name.isNotEmpty ? worker.name[0] : 'W',
-                                    style: AppTypography.titleMd.copyWith(color: AppColors.primaryContainer, fontWeight: FontWeight.bold),
+                                    style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
                                   ),
                                 ),
                               ),
@@ -3842,7 +3952,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         Text(
                           worker.specializations.isNotEmpty
                               ? worker.specializations.first
-                              : 'ITI प्रमाणित तंत्रज्ञ (Certified Artisan)',
+                              : (LocaleController.instance.isMarathi
+                                  ? 'ITI प्रमाणित तंत्रज्ञ'
+                                  : (LocaleController.instance.isHindi ? 'ITI प्रमाणित तकनीशियन' : 'ITI Certified Artisan')),
                           style: AppTypography.labelSm.copyWith(
                             color: AppColors.onSurfaceVariant,
                             fontWeight: FontWeight.w500,
@@ -3864,18 +3976,26 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             ),
                             const SizedBox(width: 2),
                             Text(
-                              '(${worker.jobsCompleted > 0 ? worker.jobsCompleted : worker.reviewCount} कामे)',
+                              LocaleController.instance.isMarathi
+                                  ? '(${worker.jobsCompleted > 0 ? worker.jobsCompleted : worker.reviewCount} कामे)'
+                                  : (LocaleController.instance.isHindi
+                                      ? '(${worker.jobsCompleted > 0 ? worker.jobsCompleted : worker.reviewCount} काम)'
+                                      : '(${worker.jobsCompleted > 0 ? worker.jobsCompleted : worker.reviewCount} jobs)'),
                               style: AppTypography.labelSm.copyWith(
                                 color: AppColors.onSurfaceVariant,
                                 fontSize: 10,
                               ),
                             ),
                             const SizedBox(width: 6),
-                            Text(
-                              '• ${worker.experience}',
-                              style: AppTypography.labelSm.copyWith(
-                                color: AppColors.onSurfaceVariant,
-                                fontSize: 10,
+                            Flexible(
+                              child: Text(
+                                '• ${worker.experience}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.labelSm.copyWith(
+                                  color: AppColors.onSurfaceVariant,
+                                  fontSize: 10,
+                                ),
                               ),
                             ),
                           ],
@@ -3901,12 +4021,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(Icons.fingerprint, size: 12, color: AppColors.tertiaryFixedVariant),
+                        const Icon(Icons.fingerprint, size: 12, color: AppColors.forestGreen),
                         const SizedBox(width: 3),
                         Text(
                           'Aadhaar KYC',
                           style: AppTypography.labelSm.copyWith(
-                            color: AppColors.primaryContainer,
+                            color: AppColors.primary,
                             fontWeight: FontWeight.w600,
                             fontSize: 10,
                           ),
@@ -3926,7 +4046,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                         const Icon(Icons.shield_outlined, size: 12, color: AppColors.civicVerifiedGreen),
                         const SizedBox(width: 3),
                         Text(
-                          'पोलीस पडताळणी / Police Verified',
+                          LocaleController.instance.isMarathi
+                              ? 'पोलीस पडताळणी'
+                              : (LocaleController.instance.isHindi ? 'पुलिस सत्यापन' : 'Police Verified'),
                           style: AppTypography.labelSm.copyWith(
                             color: AppColors.onSurfaceVariant,
                             fontWeight: FontWeight.w500,
@@ -3944,43 +4066,54 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'शासकीय फी / Govt Rate',
-                        style: AppTypography.labelSm.copyWith(
-                          color: AppColors.onSurfaceVariant,
-                          fontSize: 10,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          LocaleController.instance.isMarathi
+                              ? 'शासकीय फी'
+                              : (LocaleController.instance.isHindi ? 'सरकारी दर' : 'Govt Rate'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.labelSm.copyWith(
+                            color: AppColors.onSurfaceVariant,
+                            fontSize: 10,
+                          ),
                         ),
-                      ),
-                      Text.rich(
-                        TextSpan(
-                          children: [
-                            TextSpan(
-                              text: '₹${worker.rate.toStringAsFixed(0)} ',
-                              style: AppTypography.titleMd.copyWith(
-                                color: AppColors.onSurface,
-                                fontWeight: FontWeight.bold,
+                        Text.rich(
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: '₹${worker.rate.toStringAsFixed(0)} ',
+                                style: AppTypography.titleMd.copyWith(
+                                  color: AppColors.onSurface,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
-                            ),
-                            TextSpan(
-                              text: '/ व्हिजिट',
-                              style: AppTypography.labelSm.copyWith(
-                                color: AppColors.onSurfaceVariant,
-                                fontWeight: FontWeight.normal,
+                              TextSpan(
+                                text: LocaleController.instance.isMarathi
+                                    ? '/ व्हिजिट'
+                                    : (LocaleController.instance.isHindi ? '/ विज़िट' : '/ visit'),
+                                style: AppTypography.labelSm.copyWith(
+                                  color: AppColors.onSurfaceVariant,
+                                  fontWeight: FontWeight.normal,
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   Row(
                     children: [
                       OutlinedButton(
                         style: OutlinedButton.styleFrom(
-                          side: BorderSide(color: AppColors.outlineVariant),
+                          side: const BorderSide(color: AppColors.outlineVariant),
                           shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusMd),
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                           visualDensity: VisualDensity.compact,
@@ -3991,16 +4124,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                               ? 'तपशील'
                               : (LocaleController.instance.isHindi ? 'विवरण' : 'Details'),
                           style: AppTypography.labelSm.copyWith(
-                            color: AppColors.primaryContainer,
-                            fontWeight: FontWeight.w600,
+                            color: AppColors.primary,
+                            fontWeight: FontWeight.bold,
                           ),
                         ),
                       ),
                       const SizedBox(width: 6),
                       ElevatedButton(
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primaryContainer,
-                          foregroundColor: AppColors.onPrimary,
+                          backgroundColor: AppColors.primary,
+                          foregroundColor: Colors.white,
                           shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusMd),
                           elevation: 0,
                           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -4012,7 +4145,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                               ? 'आत्ता बोलवा'
                               : (LocaleController.instance.isHindi ? 'अभी बुक करें' : 'Book Now'),
                           style: AppTypography.labelSm.copyWith(
-                            color: AppColors.onPrimary,
+                            color: Colors.white,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
@@ -4046,7 +4179,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 const Icon(
                   Icons.account_balance,
                   size: 24,
-                  color: AppColors.primaryContainer,
+                  color: AppColors.primary,
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -4102,7 +4235,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     child: const Icon(
                       Icons.verified,
                       size: 18,
-                      color: AppColors.primaryContainer,
+                      color: AppColors.primary,
                     ),
                   ),
                   const SizedBox(width: 10),
@@ -4263,22 +4396,29 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  LocaleController.instance.isMarathi
-                      ? 'तक्रार निवारण हेल्पलाईन: १८००-१२०-४४४४'
-                      : (LocaleController.instance.isHindi
-                          ? 'शिकायत निवारण हेल्पलाइन: १८००-१२०-४४४४'
-                          : 'Grievance Redressal Helpline: 1800-120-4444'),
-                  style: AppTypography.labelSm.copyWith(
-                    color: AppColors.onSurfaceVariant,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 11,
+                Expanded(
+                  child: Text(
+                    LocaleController.instance.isMarathi
+                        ? 'तक्रार निवारण हेल्पलाईन: १८००-१२०-४४४४'
+                        : (LocaleController.instance.isHindi
+                            ? 'शिकायत निवारण हेल्पलाइन: १८००-१२०-४४४४'
+                            : 'Grievance Redressal Helpline: 1800-120-4444'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.labelSm.copyWith(
+                      color: AppColors.onSurfaceVariant,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 11,
+                    ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 GestureDetector(
                   onTap: _showHelplineDialer,
                   child: Text(
-                    'नियम पहा >',
+                    LocaleController.instance.isMarathi
+                        ? 'नियम पहा >'
+                        : (LocaleController.instance.isHindi ? 'नियम देखें >' : 'View Charter >'),
                     style: AppTypography.labelSm.copyWith(
                       color: AppColors.secondary,
                       fontWeight: FontWeight.bold,
@@ -4437,6 +4577,7 @@ class _UcTradeSpec {
   final double rating;
   final int jobsCount;
   final List<String> tags;
+  final List<String> englishTags;
   final List<_UcSubService> subServices;
 
   const _UcTradeSpec({
@@ -4452,8 +4593,16 @@ class _UcTradeSpec {
     required this.rating,
     required this.jobsCount,
     required this.tags,
+    this.englishTags = const [],
     required this.subServices,
   });
+
+  List<String> localizedTags(bool isMarathi, bool isHindi) {
+    if (!isMarathi && !isHindi && englishTags.isNotEmpty) {
+      return englishTags;
+    }
+    return tags;
+  }
 
   String localizedTitle(bool isMarathi, bool isHindi) {
     if (isMarathi || isHindi) return marathiName;

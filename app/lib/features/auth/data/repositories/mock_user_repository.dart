@@ -442,6 +442,8 @@ class MockUserRepository implements IUserRepository {
     required String postalCode,
     String? district,
     String? federationId,
+    double? latitude,
+    double? longitude,
   }) async {
     final effectiveDistrict = (district != null && district.trim().isNotEmpty) ? district.trim() : city.trim();
     final resolvedFed = FederationModel.findFederationForLocation(
@@ -466,6 +468,8 @@ class MockUserRepository implements IUserRepository {
         copy['state'] = state;
         copy['postal_code'] = postalCode;
         copy['federation_id'] = resolvedFed?.id;
+        if (latitude != null) copy['latitude'] = latitude;
+        if (longitude != null) copy['longitude'] = longitude;
         if (copy['is_default'] == true) isDefault = true;
         return copy;
       }

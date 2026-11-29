@@ -1,4 +1,5 @@
 import '../../../../core/repositories/i_worker_repository.dart';
+import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/shared_booking_store.dart';
 import '../models/worker_models.dart';
 import '../../../../core/models/insurance_models.dart';
@@ -40,6 +41,27 @@ class MockWorkerRepository implements IWorkerRepository {
 
   @override
   Future<WorkerProfile> getWorkerProfile(String workerId) async {
+    if (workerId.startsWith('mock_user_')) {
+      final phoneDigits = workerId.replaceFirst('mock_user_', '');
+      return WorkerProfile(
+        id: workerId,
+        name: phoneDigits.isNotEmpty ? 'Artisan ($phoneDigits)' : 'Artisan Partner',
+        profileImage: '',
+        phone: phoneDigits,
+        skills: const [],
+        experience: '0 Years',
+        rating: 0.0,
+        reviewCount: 0,
+        completedJobs: 0,
+        earnings: 0.0,
+        isVerified: false,
+        verificationStatus: VerificationStatus.notSubmitted,
+        isAvailable: true,
+        serviceLocation: '',
+        guildName: 'Pune District Labour Cooperative Federation',
+        guildId: 'Pending Assignment',
+      );
+    }
     final locLower = currentWorker.serviceLocation.toLowerCase();
     if ((locLower.contains('nagpur') || locLower.contains('sitabuldi') || locLower.contains('dharampeth') || locLower.contains('sadar')) &&
         (currentWorker.guildName.toLowerCase().contains('pune') || currentWorker.federationRefId == '11111111-0000-0000-0000-000000000001')) {
@@ -96,6 +118,7 @@ class MockWorkerRepository implements IWorkerRepository {
 
   @override
   Future<void> updateBookingStatus(String bookingId, BookingStatus newStatus) async {
+    LiveLocationTrackingService.instance.recordStatusTimestamp(bookingId, newStatus);
     await SharedBookingStore.instance.updateBookingStatus(bookingId, newStatus);
   }
 

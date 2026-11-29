@@ -10,6 +10,7 @@ import 'worker_under_verification_screen.dart';
 import '../../data/models/worker_models.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
+import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 
 class WorkerMainLayout extends StatefulWidget {
@@ -36,6 +37,34 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
     });
   }
 
+  @override
+  void dispose() {
+    LiveLocationTrackingService.instance.stopWorkerTracking();
+    super.dispose();
+  }
+
+  Future<void> _syncPortalLiveTracking(WorkerProfile profile) async {
+    if (profile.verificationStatus != VerificationStatus.approved) return;
+    try {
+      final jobs = await DI.workerRepo.getWorkerBookings();
+      final activeTrips = jobs.where(
+        (j) =>
+            j.status == BookingStatus.onTheWay ||
+            j.status == BookingStatus.arrived ||
+            j.status == BookingStatus.inProgress,
+      );
+      if (activeTrips.isNotEmpty) {
+        final trip = activeTrips.first;
+        await LiveLocationTrackingService.instance.startWorkerTracking(
+          workerId: (trip.workerId != null && trip.workerId!.isNotEmpty)
+              ? trip.workerId!
+              : profile.id,
+          bookingId: trip.id,
+        );
+      }
+    } catch (_) {}
+  }
+
   Future<void> _loadWorkerInfo() async {
     try {
       final user = await DI.authRepo.getCurrentUser();
@@ -54,6 +83,7 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
           _workerAvatar = profile.profileImage;
           _isLoadingProfile = false;
         });
+        _syncPortalLiveTracking(profile);
       }
     } catch (_) {
       if (mounted) {

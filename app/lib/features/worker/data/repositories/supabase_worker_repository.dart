@@ -3,7 +3,9 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/repositories/i_worker_repository.dart';
 import '../../../../core/services/booking_realtime_service.dart';
+import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/local_storage_service.dart';
+import '../../../../core/config/app_config.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/models/insurance_models.dart';
 import '../models/worker_models.dart';
@@ -20,6 +22,9 @@ import 'mock_worker_repository.dart';
 class SupabaseWorkerRepository implements IWorkerRepository {
   final SupabaseClient _supabase;
   final BookingRealtimeService _realtimeService;
+  Set<String>? _cachedSessionWorkerUuids;
+  String? _cachedSessionKey;
+  DateTime? _cachedSessionAt;
 
   SupabaseWorkerRepository(this._supabase)
       : _realtimeService = BookingRealtimeService(_supabase);
@@ -70,11 +75,14 @@ class SupabaseWorkerRepository implements IWorkerRepository {
         if (phone != null && phone.isNotEmpty) {
           final clean = PhoneNumberUtil.cleanIndianPhone(phone);
           if (clean.isNotEmpty) {
-            userRes = await _supabase
+            final uRows = await _supabase
                 .from('users')
                 .select()
                 .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
-                .maybeSingle();
+                .limit(1);
+            if ((uRows as List).isNotEmpty) {
+              userRes = Map<String, dynamic>.from(uRows.first as Map);
+            }
             if (userRes != null && userRes['id'] != null) {
               final dbId = userRes['id'] as String;
               workerRes ??= await _supabase.from('workers').select().eq('id', dbId).maybeSingle();
@@ -119,7 +127,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       if (resolvedPhone.isNotEmpty) {
         resolvedName = 'Artisan ($resolvedPhone)';
       } else {
-        resolvedName = 'Rahul Patil';
+        resolvedName = 'Artisan Partner';
       }
     }
 
@@ -219,7 +227,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       return v.isEmpty || v == 'general service' || v == 'general services' || v == 'artisan';
     }
 
-    String resolvedSkill = 'Plumbing & Pipe Fitting';
+    String? resolvedSkill;
     if (!isGeneral(cachedTrade)) {
       resolvedSkill = cachedTrade!;
     } else if (!isGeneral(rawSkill)) {
@@ -233,18 +241,22 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     }
 
     // Persist to LocalStorageService and RegisteredWorkerStore
-    LocalStorageService.setString('worker_trade_$effectiveId', resolvedSkill);
+    if (resolvedSkill != null && resolvedSkill.isNotEmpty) {
+      LocalStorageService.setString('worker_trade_$effectiveId', resolvedSkill);
+    }
     RegisteredWorkerStore.registerWorker(
       workerId: effectiveId,
       fullName: resolvedName,
-      trade: resolvedSkill,
+      trade: resolvedSkill ?? '',
       phone: resolvedPhone,
     );
 
-    // Resolve service areas
+    // Resolve service areas (never borrow another worker's areas unless this session is Devesh)
     final cachedServiceAreas = LocalStorageService.getStringList('worker_service_areas_$effectiveId') ??
-        LocalStorageService.getStringList('worker_service_areas_19b8e615-d600-4945-8ecf-173a6e6d079e') ??
-        LocalStorageService.getStringList('worker_service_areas_ambekar-devesh-pune-uid');
+        (isDevesh
+            ? (LocalStorageService.getStringList('worker_service_areas_19b8e615-d600-4945-8ecf-173a6e6d079e') ??
+                LocalStorageService.getStringList('worker_service_areas_ambekar-devesh-pune-uid'))
+            : null);
     List<String> resolvedServiceAreas = [];
     if (cachedServiceAreas != null && cachedServiceAreas.isNotEmpty) {
       resolvedServiceAreas = List<String>.from(cachedServiceAreas);
@@ -285,13 +297,44 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       }).eq('id', effectiveId).then((_) {}, onError: (_) {});
     }
 
+    String? workerAddressLine = LocalStorageService.getString('worker_address_$effectiveId');
+    String? workerAddrPinCode;
+    if (isUuid && (workerAddressLine == null || workerAddressLine.isEmpty || (workerRes?['pincode'] as String?)?.trim().isEmpty != false)) {
+      try {
+        final addrRow = await _supabase
+            .from('addresses')
+            .select('address_line, postal_code')
+            .eq('user_id', effectiveId)
+            .order('is_default', ascending: false)
+            .order('created_at', ascending: false)
+            .limit(1)
+            .maybeSingle();
+        if (addrRow != null) {
+          final aLine = (addrRow['address_line'] as String?)?.trim();
+          if (aLine != null && aLine.isNotEmpty) {
+            workerAddressLine = aLine;
+            LocalStorageService.setString('worker_address_$effectiveId', aLine);
+          }
+          final pCode = (addrRow['postal_code'] as String?)?.trim();
+          if (pCode != null && pCode.isNotEmpty) {
+            workerAddrPinCode = pCode;
+          }
+        }
+      } catch (_) {}
+    }
+
+    final rawDbPin = (workerRes?['pincode'] as String?)?.trim();
+    final effectivePin = (rawDbPin != null && rawDbPin.isNotEmpty) ? rawDbPin : workerAddrPinCode;
+    final rawDbDob = workerRes?['dob']?.toString().trim();
+    final effectiveDob = (rawDbDob != null && rawDbDob.isNotEmpty) ? rawDbDob.split('T').first : null;
+
     return WorkerProfile(
       id: effectiveId,
       name: resolvedName,
       profileImage: avatarUrl,
       phone: resolvedPhone,
       email: resolvedEmail.isNotEmpty ? resolvedEmail : null,
-      skills: [resolvedSkill],
+      skills: (resolvedSkill != null && resolvedSkill.isNotEmpty) ? [resolvedSkill] : const [],
       experience: '${workerRes?['experience_years'] ?? 2} Years',
       rating: (workerRes?['rating'] as num?)?.toDouble() ?? 0.0,
       reviewCount: (workerRes?['review_count'] as num?)?.toInt() ?? 0,
@@ -338,10 +381,13 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       locationUpdatedAt: workerRes?['location_updated_at'] != null
           ? DateTime.tryParse(workerRes!['location_updated_at'].toString())
           : null,
-      dob: workerRes?['dob']?.toString(),
-      gender: workerRes?['gender'] as String?,
+      dob: effectiveDob,
+      gender: (workerRes?['gender'] as String?)?.trim(),
+      address: workerAddressLine,
       district: workerRes?['district'] as String? ?? resolvedFed.district,
-      pinCode: workerRes?['pincode'] as String?,
+      city: workerRes?['city'] as String? ?? resolvedFed.city,
+      state: workerRes?['state'] as String? ?? resolvedFed.state,
+      pinCode: effectivePin,
       trade: resolvedSkill,
       primarySkill: resolvedSkill,
       skillLevel: workerRes?['skill_level'] as String? ?? 'Intermediate',
@@ -466,7 +512,15 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     if (locationTag != null && locationTag.isNotEmpty) {
       updates['location_tag'] = locationTag;
     }
-    await _supabase.from('workers').update(updates).eq('id', workerId);
+    try {
+      await _supabase.from('workers').update(updates).eq('id', workerId);
+    } catch (_) {
+      if (locationTag != null && locationTag.isNotEmpty) {
+        try {
+          await _supabase.from('workers').update({'location_tag': locationTag}).eq('id', workerId);
+        } catch (_) {}
+      }
+    }
   }
 
   @override
@@ -474,24 +528,14 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     await _supabase.from('users').update({'avatar_url': imageUrl}).eq('id', workerId);
   }
 
-  /// Resolves the authenticated worker's ID across Supabase GoTrue, Firebase Phone Auth,
-  /// active local session storage, or registered worker stores.
+  /// Resolves the authenticated worker's primary ID across Supabase GoTrue,
+  /// DI auth, local session storage, or active phone session.
   Future<String?> _resolveCurrentWorkerId([String? explicitId]) async {
     if (explicitId != null && explicitId.trim().isNotEmpty && explicitId != 'mock-worker-id') {
       return explicitId.trim();
     }
 
-    final activePhone = LocalStorageService.getString('active_session_phone') ??
-        FirebasePhoneAuthService.instance.activePhoneNumber;
-    if (activePhone != null && activePhone.contains('8668266766')) {
-      return '19b8e615-d600-4945-8ecf-173a6e6d079e';
-    }
-
-    // 1. Direct Supabase auth session
-    final sbId = _supabase.auth.currentUser?.id;
-    if (sbId != null && sbId.isNotEmpty) return sbId;
-
-    // 2. DI Auth Repository (bridges Firebase phone auth, cached tokens, etc.)
+    // 1. DI Auth Repository (respects Firebase phone auth & prevents stale Supabase session bleed)
     try {
       final user = await DI.authRepo.getCurrentUser();
       if (user?.id != null && user!.id.isNotEmpty && user.id != 'mock-worker-id') {
@@ -499,28 +543,39 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       }
     } catch (_) {}
 
+    // 2. Direct Supabase auth session
+    final sbId = _supabase.auth.currentUser?.id;
+    if (sbId != null && sbId.isNotEmpty) return sbId;
+
     // 3. LocalStorage active worker id
     final storedWorkerId = LocalStorageService.getString('active_worker_id') ??
         LocalStorageService.getString('worker_user_id');
     if (storedWorkerId != null && storedWorkerId.isNotEmpty && storedWorkerId != 'mock-worker-id') {
-      if (storedWorkerId.contains('8668266766') || storedWorkerId.contains('devesh')) {
+      if (storedWorkerId == 'ambekar-devesh-pune-uid' || storedWorkerId.contains('8668266766')) {
         return '19b8e615-d600-4945-8ecf-173a6e6d079e';
       }
       return storedWorkerId;
     }
 
-    // 4. Resolve via active phone session
+    final activePhone = LocalStorageService.getString('active_session_phone') ??
+        FirebasePhoneAuthService.instance.activePhoneNumber;
+    if (activePhone != null && PhoneNumberUtil.cleanIndianPhone(activePhone) == '8668266766') {
+      return '19b8e615-d600-4945-8ecf-173a6e6d079e';
+    }
+
+    // 4. Resolve via active phone session (use limit(1), never maybeSingle on multi-row phone records)
     if (activePhone != null && activePhone.isNotEmpty) {
       try {
         final clean = PhoneNumberUtil.cleanIndianPhone(activePhone);
         if (clean.isNotEmpty) {
-          final row = await _supabase
+          final rows = await _supabase
               .from('users')
               .select('id')
               .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
-              .maybeSingle();
-          if (row != null && row['id'] != null) {
-            final id = row['id'].toString();
+              .limit(1);
+          final list = (rows as List);
+          if (list.isNotEmpty && list.first['id'] != null) {
+            final id = list.first['id'].toString();
             LocalStorageService.setString('active_worker_id', id);
             return id;
           }
@@ -528,8 +583,141 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       } catch (_) {}
     }
 
-    // 5. Default fallback to primary registered Devesh artisan ID
-    return '19b8e615-d600-4945-8ecf-173a6e6d079e';
+    // 5. Never hijack another worker's ID when unauthenticated
+    return null;
+  }
+
+  /// Pure matching helper that gathers every worker/user UUID belonging to the
+  /// signed-in artisan (handles Firebase vs Supabase Auth vs seeded worker rows).
+  @visibleForTesting
+  static Set<String> matchSessionWorkerIds({
+    required List<Map<String, dynamic>> candidateRows,
+    String? authUserId,
+    String? storedWorkerId,
+    String? sessionPhone,
+    String? sessionEmail,
+    String? sessionName,
+  }) {
+    final ids = <String>{};
+    final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
+
+    void addIfUuid(String? raw) {
+      final t = raw?.trim() ?? '';
+      if (uuidRegex.hasMatch(t)) ids.add(t.toLowerCase());
+    }
+
+    addIfUuid(authUserId);
+    addIfUuid(storedWorkerId);
+
+    final cleanMyPhone = PhoneNumberUtil.cleanIndianPhone(sessionPhone ?? '');
+    final myEmail = (sessionEmail ?? '').trim().toLowerCase();
+    final myName = (sessionName ?? '').trim().toLowerCase();
+    final isGenericName = myName.isEmpty ||
+        myName.startsWith('user ') ||
+        myName.startsWith('artisan') ||
+        myName == 'rahul patil' ||
+        myName == 'partner';
+
+    for (final row in candidateRows) {
+      final rowId = row['id']?.toString();
+      final userData = row['users'] is Map ? Map<String, dynamic>.from(row['users'] as Map) : row;
+      final rowPhone = PhoneNumberUtil.cleanIndianPhone(userData['phone']?.toString() ?? '');
+      final rowEmail = (userData['email']?.toString() ?? '').trim().toLowerCase();
+      final rowName = (userData['full_name']?.toString() ?? '').trim().toLowerCase();
+
+      final phoneMatch = cleanMyPhone.isNotEmpty && rowPhone == cleanMyPhone;
+      final emailMatch = myEmail.isNotEmpty && rowEmail == myEmail;
+      final nameMatch = !isGenericName && rowName.isNotEmpty && rowName == myName;
+      final idMatch = (authUserId != null && rowId == authUserId) ||
+          (storedWorkerId != null && rowId == storedWorkerId);
+
+      if (idMatch || phoneMatch || emailMatch || nameMatch) {
+        addIfUuid(rowId);
+      }
+    }
+
+    if (cleanMyPhone == '8668266766' || myName == 'devesh') {
+      ids.add('19b8e615-d600-4945-8ecf-173a6e6d079e');
+    }
+    return ids;
+  }
+
+  Future<List<String>> _resolveDatabaseWorkerUuids([String? explicitId]) async {
+    final primaryId = await _resolveCurrentWorkerId(explicitId);
+    final authUser = _supabase.auth.currentUser;
+    final storedWorkerId = LocalStorageService.getString('active_worker_id') ??
+        LocalStorageService.getString('worker_user_id');
+    final activePhone = LocalStorageService.getString('active_session_phone') ??
+        authUser?.phone ??
+        FirebasePhoneAuthService.instance.activePhoneNumber ??
+        '';
+    final cleanPhone = PhoneNumberUtil.cleanIndianPhone(activePhone);
+    final sessionEmail = authUser?.email?.trim() ?? '';
+    final sessionKey = '${primaryId ?? ''}|${authUser?.id ?? ''}|$cleanPhone|$sessionEmail';
+
+    if (_cachedSessionWorkerUuids != null &&
+        _cachedSessionKey == sessionKey &&
+        _cachedSessionAt != null &&
+        DateTime.now().difference(_cachedSessionAt!) < const Duration(seconds: 60)) {
+      return _cachedSessionWorkerUuids!.toList();
+    }
+
+    String? sessionName = (authUser?.userMetadata?['full_name'] ?? authUser?.userMetadata?['name'])?.toString();
+    final List<Map<String, dynamic>> candidateRows = [];
+
+    try {
+      final workerRows = await _supabase
+          .from('workers')
+          .select('id, users!inner(id, full_name, phone, email)');
+      for (final r in (workerRows as List)) {
+        if (r is Map) {
+          final m = Map<String, dynamic>.from(r);
+          candidateRows.add(m);
+          final idStr = m['id']?.toString();
+          if ((idStr == primaryId || idStr == authUser?.id) && (sessionName == null || sessionName.trim().isEmpty)) {
+            final u = m['users'] is Map ? m['users'] as Map : null;
+            sessionName = u?['full_name']?.toString();
+          }
+        }
+      }
+    } catch (_) {
+      try {
+        if (cleanPhone.isNotEmpty) {
+          final uRows = await _supabase
+              .from('users')
+              .select('id, full_name, phone, email')
+              .ilike('phone', '%$cleanPhone');
+          for (final u in (uRows as List)) {
+            if (u is Map) candidateRows.add(Map<String, dynamic>.from(u));
+          }
+        }
+      } catch (_) {}
+    }
+
+    if ((sessionName == null || sessionName.trim().isEmpty) && cleanPhone == '8668266766') {
+      sessionName = 'Devesh';
+    }
+
+    final resolved = matchSessionWorkerIds(
+      candidateRows: candidateRows,
+      authUserId: authUser?.id ?? primaryId,
+      storedWorkerId: storedWorkerId,
+      sessionPhone: activePhone,
+      sessionEmail: sessionEmail,
+      sessionName: sessionName,
+    );
+    if (explicitId != null && explicitId.isNotEmpty) {
+      resolved.addAll(_extractValidUuids(_resolveWorkerIdAliases(explicitId)));
+    }
+    final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
+    if (resolved.isEmpty && primaryId != null && uuidRegex.hasMatch(primaryId.trim())) {
+      resolved.add(primaryId.trim().toLowerCase());
+    }
+
+    _cachedSessionWorkerUuids = resolved;
+    _cachedSessionKey = sessionKey;
+    _cachedSessionAt = DateTime.now();
+    return resolved.toList();
   }
 
   Set<String> _resolveWorkerIdAliases(String? workerId) {
@@ -541,15 +729,14 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     final activePhone = LocalStorageService.getString('active_session_phone') ??
         FirebasePhoneAuthService.instance.activePhoneNumber ?? '';
 
-    // Check if this worker session is Devesh (by ID, phone, or name)
-    final isDevesh = workerId == null ||
-        workerId.isEmpty ||
-        workerId == '19b8e615-d600-4945-8ecf-173a6e6d079e' ||
-        workerId == 'ambekar-devesh-pune-uid' ||
-        workerId.toLowerCase().contains('devesh') ||
-        workerId.contains('8668266766') ||
-        activePhone.contains('8668266766') ||
-        RegisteredWorkerStore.isApproved('19b8e615-d600-4945-8ecf-173a6e6d079e');
+    final cleanActivePhone = PhoneNumberUtil.cleanIndianPhone(activePhone);
+
+    // Check ONLY if THIS worker session is actually Devesh (never borrow Devesh for other workers)
+    final isDevesh = (workerId != null &&
+            (workerId == '19b8e615-d600-4945-8ecf-173a6e6d079e' ||
+                workerId == 'ambekar-devesh-pune-uid' ||
+                workerId.contains('8668266766'))) ||
+        cleanActivePhone == '8668266766';
 
     if (isDevesh) {
       set.add('19b8e615-d600-4945-8ecf-173a6e6d079e');
@@ -561,27 +748,23 @@ class SupabaseWorkerRepository implements IWorkerRepository {
 
   List<String> _extractValidUuids(Iterable<String> ids) {
     final uuidRegex = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$');
-    final valid = ids
+    return ids
         .where((id) => uuidRegex.hasMatch(id.trim()))
         .map((id) => id.trim().toLowerCase())
         .toSet()
         .toList();
-    if (valid.isEmpty) {
-      valid.add('19b8e615-d600-4945-8ecf-173a6e6d079e');
-    }
-    return valid;
   }
 
   @override
   Future<List<JobRequest>> getJobRequests(String workerId) async {
     final workerAliases = _resolveWorkerIdAliases(workerId);
-    final dbUuids = _extractValidUuids(workerAliases);
+    final dbUuids = await _resolveDatabaseWorkerUuids(workerId);
 
     try {
       final query = _supabase.from('bookings').select('''
-        id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, notes, customer_id, created_at, distance_km, otp, payment_method, worker_id,
+        id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, notes, customer_id, created_at, distance_km, otp, worker_id,
         services (id, name),
-        addresses (address_line, area, city)
+        addresses (address_line, area, city, latitude, longitude)
       ''');
 
       final response = dbUuids.length > 1
@@ -635,6 +818,8 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           paymentMethod: (b['payment_method'] as String?) ?? 'CASH',
           otp: (b['otp'] as String?) ?? '8492',
           workerId: b['worker_id'] as String?,
+          customerLat: (aData?['latitude'] as num?)?.toDouble(),
+          customerLng: (aData?['longitude'] as num?)?.toDouble(),
         );
       }).toList();
       return _mergeWorkerJobs(dbJobs, workerAliases);
@@ -646,9 +831,8 @@ class SupabaseWorkerRepository implements IWorkerRepository {
 
   List<JobRequest> _mergeWorkerJobs(List<JobRequest> dbJobs, Set<String> workerIds) {
     final allStoreJobs = SharedBookingStore.instance.getWorkerBookings();
-    final isWorkerDevesh = workerIds.isEmpty ||
+    final isWorkerDevesh = workerIds.isNotEmpty &&
         workerIds.any((w) =>
-            w.toLowerCase().contains('devesh') ||
             w.contains('8668266766') ||
             w == '19b8e615-d600-4945-8ecf-173a6e6d079e' ||
             w == 'ambekar-devesh-pune-uid');
@@ -670,37 +854,32 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     }).toList();
 
     final Map<String, JobRequest> map = {};
-    for (final j in dbJobs) {
-      map[j.id] = j;
-    }
     for (final sj in matchingStoreJobs) {
-      if (!map.containsKey(sj.id)) {
-        map[sj.id] = sj;
-      } else {
-        if (sj.status != map[sj.id]!.status) {
-          map[sj.id] = map[sj.id]!.copyWith(status: sj.status);
-        }
-      }
+      map[sj.id] = sj;
     }
-    final list = map.values.toList();
-    list.sort((a, b) => b.id.compareTo(a.id));
-    return list;
+    for (final j in dbJobs) {
+      final existing = map[j.id];
+      map[j.id] = (existing != null && !AppConfig.useMockData)
+          ? j
+          : (existing != null ? j.copyWith(status: existing.status) : j);
+    }
+    return map.values.toList();
   }
 
   @override
   Future<List<JobRequest>> getWorkerBookings() async {
     final userId = await _resolveCurrentWorkerId();
     final workerAliases = _resolveWorkerIdAliases(userId);
-    final dbUuids = _extractValidUuids(workerAliases);
+    final dbUuids = await _resolveDatabaseWorkerUuids(userId);
 
     List<JobRequest> dbJobs = [];
 
     // Query 1: Join with services, addresses, and batch-fetch users
     try {
       final query = _supabase.from('bookings').select('''
-        id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, notes, customer_id, created_at, distance_km, otp, payment_method, worker_id,
+        id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, notes, customer_id, created_at, distance_km, otp, worker_id,
         services (id, name),
-        addresses (address_line, area, city)
+        addresses (address_line, area, city, latitude, longitude)
       ''');
 
       final res = dbUuids.length > 1
@@ -758,13 +937,15 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           paymentMethod: (row['payment_method'] as String?) ?? 'CASH',
           otp: (row['otp'] as String?) ?? '8492',
           workerId: row['worker_id'] as String?,
+          customerLat: (addr?['latitude'] as num?)?.toDouble(),
+          customerLng: (addr?['longitude'] as num?)?.toDouble(),
         );
       }).toList();
     } catch (e) {
       debugPrint('[SupabaseWorkerRepo] Query 1 note ($e), trying simplified services query');
       try {
         final query2 = _supabase.from('bookings').select('''
-          id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, notes, customer_id, created_at, distance_km, otp, payment_method, worker_id,
+          id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, notes, customer_id, created_at, distance_km, otp, worker_id,
           services (name)
         ''');
 
@@ -817,11 +998,13 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       } catch (err2) {
         debugPrint('[SupabaseWorkerRepo] Query 2 note ($err2), trying select *');
         try {
-          final query3 = _supabase.from('bookings').select('*');
+          final query3 = _supabase.from('bookings').select(
+                'id, customer_id, worker_id, service_id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, distance_km, created_at, otp',
+              );
           final res = dbUuids.length > 1
-              ? await query3.inFilter('worker_id', dbUuids).order('created_at', ascending: false)
+              ? await query3.inFilter('worker_id', dbUuids).order('created_at', ascending: false).limit(50)
               : (dbUuids.isNotEmpty
-                  ? await query3.eq('worker_id', dbUuids.first).order('created_at', ascending: false)
+                  ? await query3.eq('worker_id', dbUuids.first).order('created_at', ascending: false).limit(50)
                   : <Map<String, dynamic>>[]);
 
           final rows = (res as List).cast<Map<String, dynamic>>();
@@ -867,6 +1050,37 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       }
     }
 
+    if (dbJobs.isNotEmpty) {
+      final jobUuids = _extractValidUuids(dbJobs.map((j) => j.id).toList());
+      if (jobUuids.isNotEmpty) {
+        try {
+          final payRows = await _supabase
+              .from('payments')
+              .select('booking_id, status, payment_method')
+              .inFilter('booking_id', jobUuids);
+          final paidIds = <String>{};
+          for (final p in (payRows as List)) {
+            final s = (p['status']?.toString() ?? '').toUpperCase().trim();
+            if (s == 'PAID' ||
+                s == 'HELD' ||
+                s == 'RELEASED' ||
+                s == 'CAPTURED' ||
+                s == 'SETTLED' ||
+                s == 'COMPLETED' ||
+                s == 'SUCCESS') {
+              final bId = p['booking_id']?.toString() ?? '';
+              if (bId.isNotEmpty) paidIds.add(bId);
+            }
+          }
+          if (paidIds.isNotEmpty) {
+            dbJobs = dbJobs
+                .map((j) => paidIds.contains(j.id) ? j.copyWith(paymentMethod: 'RAZORPAY') : j)
+                .toList();
+          }
+        } catch (_) {}
+      }
+    }
+
     return _mergeWorkerJobs(dbJobs, workerAliases);
   }
 
@@ -875,28 +1089,51 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     late StreamController<List<JobRequest>> controller;
     StreamSubscription? sub;
     StreamSubscription? storeSub;
+    bool isFetching = false;
+    bool needsRefetch = false;
+
+    Future<void> emitJobs() async {
+      if (isFetching) {
+        needsRefetch = true;
+        return;
+      }
+      isFetching = true;
+      try {
+        do {
+          needsRefetch = false;
+          final data = await getWorkerBookings();
+          if (!controller.isClosed) controller.add(data);
+        } while (needsRefetch && !controller.isClosed);
+      } catch (e) {
+        if (!controller.isClosed) controller.addError(e);
+      } finally {
+        isFetching = false;
+      }
+    }
 
     controller = StreamController<List<JobRequest>>.broadcast(
       onListen: () async {
-        final userId = await _resolveCurrentWorkerId();
+        final dbUuids = await _resolveDatabaseWorkerUuids();
+        final uuidSet = dbUuids.map((e) => e.toLowerCase()).toSet();
 
-        // Emit initial data
-        try {
-          final initial = await getWorkerBookings();
-          if (!controller.isClosed) controller.add(initial);
-        } catch (e) {
-          if (!controller.isClosed) controller.addError(e);
-        }
+        await emitJobs();
 
-        // Listen for realtime booking events assigned to this worker
-        if (userId != null && userId.isNotEmpty) {
-          sub = _realtimeService.streamBookingChanges(workerId: userId).listen(
-            (event) async {
-              try {
-                final updated = await getWorkerBookings();
-                if (!controller.isClosed) controller.add(updated);
-              } catch (e) {
-                if (!controller.isClosed) controller.addError(e);
+        // Listen for realtime booking events across all UUIDs matching this worker session
+        if (dbUuids.length == 1) {
+          sub = _realtimeService.streamBookingChanges(workerId: dbUuids.first).listen(
+            (_) => emitJobs(),
+            onError: (err) {
+              if (!controller.isClosed) controller.addError(err);
+            },
+          );
+        } else {
+          sub = _realtimeService.streamBookingChanges().listen(
+            (event) {
+              final wid = (event.newRecord['worker_id'] ?? event.oldRecord['worker_id'])
+                  ?.toString()
+                  .toLowerCase();
+              if (wid == null || uuidSet.contains(wid)) {
+                emitJobs();
               }
             },
             onError: (err) {
@@ -905,13 +1142,10 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           );
         }
 
-        // Also listen to local in-memory store changes for instantaneous synchronization across customer and worker tabs
-        storeSub = SharedBookingStore.instance.onChange.listen((_) async {
-          try {
-            final updated = await getWorkerBookings();
-            if (!controller.isClosed) controller.add(updated);
-          } catch (_) {}
-        });
+        // Only subscribe to local in-memory store changes in mock/demo mode
+        if (AppConfig.useMockData) {
+          storeSub = SharedBookingStore.instance.onChange.listen((_) => emitJobs());
+        }
       },
       onCancel: () async {
         await sub?.cancel();
@@ -931,6 +1165,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
 
   @override
   Future<void> updateBookingStatus(String bookingId, BookingStatus newStatus) async {
+    LiveLocationTrackingService.instance.recordStatusTimestamp(bookingId, newStatus);
     final updatePayload = <String, dynamic>{
       'status': newStatus.toDbString(),
       'updated_at': DateTime.now().toIso8601String(),
@@ -1115,6 +1350,65 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     }
   }
 
+  /// Builds the column payload written to `public.workers` during worker registration.
+  /// Shared between upsert and update paths so demographic/location fields are never dropped.
+  @visibleForTesting
+  static Map<String, dynamic> buildRegistrationWorkerPayload({
+    required String workerId,
+    required String structuredBio,
+    required int experienceYears,
+    required String serviceLocation,
+    required List<String> serviceAreas,
+    required FederationModel targetFederation,
+    required String effectiveTrade,
+    required String effectiveSkill,
+    required String membershipId,
+    String? dob,
+    String? gender,
+    String? city,
+    String? district,
+    String? pinCode,
+    String? skillLevel,
+    String? federationName,
+  }) {
+    final cleanDob = dob?.trim() ?? '';
+    final cleanGender = gender?.trim() ?? '';
+    final cleanPin = pinCode?.trim() ?? '';
+    final cleanDistrict = (district != null && district.trim().isNotEmpty)
+        ? district.trim()
+        : targetFederation.district;
+    final cleanCity = (city != null && city.trim().isNotEmpty)
+        ? city.trim()
+        : targetFederation.city;
+    final cleanFedName = (federationName != null && federationName.trim().isNotEmpty)
+        ? federationName.trim()
+        : targetFederation.name;
+
+    return <String, dynamic>{
+      'id': workerId,
+      'bio': structuredBio,
+      'experience_years': experienceYears,
+      'location_tag': serviceLocation,
+      'city': cleanCity,
+      'district': cleanDistrict,
+      'state': targetFederation.state,
+      if (cleanPin.isNotEmpty) 'pincode': cleanPin,
+      if (cleanDob.isNotEmpty) 'dob': cleanDob,
+      if (cleanGender.isNotEmpty) 'gender': cleanGender,
+      'service_areas': serviceAreas,
+      'federation_ref_id': targetFederation.id,
+      'federation_id': targetFederation.id,
+      'federation_name': cleanFedName,
+      'membership_id': membershipId,
+      'trade': effectiveTrade,
+      'primary_skill': effectiveSkill,
+      'skill_level': skillLevel ?? 'Skilled Artisan',
+      'worker_status': 'ACTIVE',
+      'is_available': true,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+  }
+
   @override
   Future<void> registerWorker({
     required String workerId,
@@ -1139,19 +1433,21 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     String? bio,
     bool declarationAccepted = true,
   }) async {
-    // 1. Update user record with full name, phone, email & role
+    // 1. Ensure user record exists & update full name, phone, email, role & federation
     try {
       final userUpdates = <String, dynamic>{
+        'id': workerId,
         'full_name': fullName,
         'role': 'WORKER',
         'phone': phone,
+        'updated_at': DateTime.now().toIso8601String(),
       };
       if (email != null && email.trim().isNotEmpty) {
         userUpdates['email'] = email.trim();
       }
-      await _supabase.from('users').update(userUpdates).eq('id', workerId);
+      await _supabase.from('users').upsert(userUpdates, onConflict: 'id');
     } catch (e) {
-      debugPrint('[SupabaseWorkerRepo] update users full_name/email error: $e');
+      debugPrint('[SupabaseWorkerRepo] upsert users full_name/email error: $e');
     }
 
     final targetFed = FederationModel.resolveFederation(
@@ -1167,7 +1463,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
         ? membershipId!.trim()
         : 'FED-${targetFed.city.substring(0, targetFed.city.length >= 3 ? 3 : targetFed.city.length).toUpperCase()}-${DateTime.now().year % 100}${workerId.replaceAll(RegExp(r'[^0-9]'), '').padRight(4, '7').substring(0, 4)}';
 
-    // 2. Upsert workers table with pending verification status and 20 required fields
+    // 2. Upsert workers table with pending verification status and all registration fields
     try {
       final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(workerId);
       if (isUuid) {
@@ -1189,41 +1485,79 @@ class SupabaseWorkerRepository implements IWorkerRepository {
         final effectiveTrade = (trade != null && trade.trim().isNotEmpty) ? trade.trim() : skill.trim();
         final effectiveSkill = skill.trim().isNotEmpty ? skill.trim() : effectiveTrade;
 
-        final safePayload = <String, dynamic>{
-          'id': workerId,
-          'bio': structuredBio,
-          'experience_years': experienceYears,
-          'location_tag': serviceLocation,
-          'city': (city != null && city.isNotEmpty) ? city : targetFed.city,
-          'state': 'Maharashtra',
-          'service_areas': areasList,
-          'federation_ref_id': targetFed.id,
-          'federation_id': targetFed.id,
-          'trade': effectiveTrade,
-          'primary_skill': effectiveSkill,
-          'skill_level': skillLevel ?? 'Skilled Artisan',
-          'worker_status': 'ACTIVE',
-          'is_available': true,
-        };
+        LocalStorageService.setString('worker_trade_$workerId', effectiveSkill);
+        LocalStorageService.setStringList('worker_service_areas_$workerId', areasList);
+
+        final safePayload = buildRegistrationWorkerPayload(
+          workerId: workerId,
+          structuredBio: structuredBio,
+          experienceYears: experienceYears,
+          serviceLocation: serviceLocation,
+          serviceAreas: areasList,
+          targetFederation: targetFed,
+          effectiveTrade: effectiveTrade,
+          effectiveSkill: effectiveSkill,
+          membershipId: cleanMemId,
+          dob: dob,
+          gender: gender,
+          city: city,
+          district: district,
+          pinCode: pinCode,
+          skillLevel: skillLevel,
+          federationName: federationName,
+        );
 
         try {
           await _supabase.from('workers').upsert(safePayload);
         } catch (colErr) {
-          debugPrint('[SupabaseWorkerRepo] workers upsert error: $colErr');
+          debugPrint('[SupabaseWorkerRepo] workers upsert note: $colErr');
+          final updatePayload = Map<String, dynamic>.from(safePayload)..remove('id');
           try {
-            await _supabase.from('workers').update({
-              'federation_ref_id': targetFed.id,
-              'federation_id': targetFed.id,
-              'location_tag': serviceLocation,
-              'city': (city != null && city.isNotEmpty) ? city : targetFed.city,
-              'bio': structuredBio,
-              'trade': effectiveTrade,
-              'primary_skill': effectiveSkill,
-              'skill_level': skillLevel ?? 'Skilled Artisan',
-              'is_available': true,
-            }).eq('id', workerId);
+            await _supabase.from('workers').update(updatePayload).eq('id', workerId);
           } catch (updateErr) {
-            debugPrint('[SupabaseWorkerRepo] workers update fallback error: $updateErr');
+            debugPrint('[SupabaseWorkerRepo] workers full update note: $updateErr');
+            // Resilient fallback if a date/constraint field fails (still preserves gender, pincode, district, trade)
+            try {
+              final withoutDob = Map<String, dynamic>.from(updatePayload)..remove('dob');
+              await _supabase.from('workers').update(withoutDob).eq('id', workerId);
+            } catch (err3) {
+              debugPrint('[SupabaseWorkerRepo] workers minimal update error: $err3');
+            }
+          }
+        }
+
+        // Persist worker's street address line & postal code in public.addresses (workers table has no address column)
+        final cleanAddr = address?.trim() ?? '';
+        final cleanPin = pinCode?.trim() ?? '';
+        if (cleanAddr.isNotEmpty) {
+          LocalStorageService.setString('worker_address_$workerId', cleanAddr);
+          try {
+            final existingAddr = await _supabase
+                .from('addresses')
+                .select('id')
+                .eq('user_id', workerId)
+                .order('is_default', ascending: false)
+                .limit(1)
+                .maybeSingle();
+            final addrPayload = <String, dynamic>{
+              'user_id': workerId,
+              'label': 'Work / Home',
+              'address_line': cleanAddr,
+              'area': serviceLocation,
+              'city': (city != null && city.trim().isNotEmpty) ? city.trim() : targetFed.city,
+              'state': targetFed.state,
+              'postal_code': cleanPin.isNotEmpty ? cleanPin : '000000',
+              'is_default': true,
+              'updated_at': DateTime.now().toIso8601String(),
+            };
+            if (existingAddr != null && existingAddr['id'] != null) {
+              await _supabase.from('addresses').update(addrPayload).eq('id', existingAddr['id']);
+            } else {
+              addrPayload['created_at'] = DateTime.now().toIso8601String();
+              await _supabase.from('addresses').insert(addrPayload);
+            }
+          } catch (addrErr) {
+            debugPrint('[SupabaseWorkerRepo] persist worker address note: $addrErr');
           }
         }
 

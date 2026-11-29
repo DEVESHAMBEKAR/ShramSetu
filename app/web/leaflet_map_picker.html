@@ -153,19 +153,31 @@
         attributionControl: true
       }).setView([initLat, initLng], initZoom);
 
-      // Primary Tile Layer: OpenStreetMap Standard Tiles
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      var osmLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
         subdomains: ['a', 'b', 'c'],
         attribution: '© OpenStreetMap contributors'
-      }).addTo(map);
+      });
 
-      // High-speed CartoDB Voyager tiles (global and India coverage, zero-cors)
-      L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-        maxZoom: 19,
-        subdomains: 'abcd',
-        attribution: '© CartoDB'
-      }).addTo(map);
+      var cartoKey = params.get('cartoKey') || '';
+      if (cartoKey) {
+        var cartoLayer = L.tileLayer(
+          'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=' + encodeURIComponent(cartoKey),
+          {
+            maxZoom: 19,
+            subdomains: 'abcd',
+            attribution: '© CARTO © OpenStreetMap contributors'
+          }
+        );
+        cartoLayer.on('tileerror', function() {
+          if (!map.hasLayer(osmLayer)) {
+            osmLayer.addTo(map);
+          }
+        });
+        cartoLayer.addTo(map);
+      } else {
+        osmLayer.addTo(map);
+      }
 
       // Custom Draggable Pin Icon
       var customIcon = L.divIcon({

@@ -95,5 +95,7 @@ abstract class IUserRepository {
     required String postalCode,
     String? district,
     String? federationId,
+    double? latitude,
+    double? longitude,
   });
 }

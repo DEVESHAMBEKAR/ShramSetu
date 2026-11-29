@@ -5,6 +5,8 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../shared/widgets/live_delivery_map_widget.dart';
+import '../../../customer/data/repositories/supabase_customer_repository.dart';
 import '../../../worker/data/models/worker_models.dart';
 
 class AdminBookingsScreen extends StatefulWidget {
@@ -17,7 +19,9 @@ class AdminBookingsScreen extends StatefulWidget {
 
 class _AdminBookingsScreenState extends State<AdminBookingsScreen> {
   late Future<List<JobRequest>> _bookingsFuture;
+  List<WorkerProfile> _workersSnapshot = [];
   StreamSubscription<List<JobRequest>>? _bookingsSub;
+  bool _showLiveFleetMap = true;
 
   bool _isSuperAdmin = false;
   String _scopedFederationName = '';
@@ -116,6 +120,126 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> {
     setState(() {
       _bookingsFuture = DI.adminRepo.getBookings();
     });
+    DI.adminRepo.getWorkers().then((list) {
+      if (mounted) setState(() => _workersSnapshot = list);
+    }).catchError((_) {});
+  }
+
+  (double, double) _resolveBookingCustomerCoords(JobRequest b) {
+    if (b.customerLat != null && b.customerLng != null && b.customerLat != 0.0) {
+      return (b.customerLat!, b.customerLng!);
+    }
+    final resolved = SupabaseCustomerRepository.resolveLocationCoordinates(b.customerLocation);
+    return resolved ?? (18.4682, 73.8368);
+  }
+
+  (double, double) _resolveBookingWorkerCoords(JobRequest b, (double, double) custCoords) {
+    if (b.workerLat != null && b.workerLng != null && b.workerLat != 0.0) {
+      return (b.workerLat!, b.workerLng!);
+    }
+    final resolved = SupabaseCustomerRepository.resolveLocationCoordinates(b.workerLocationTag);
+    if (resolved != null) return resolved;
+    return (custCoords.$1 + 0.011, custCoords.$2 - 0.010);
+  }
+
+  void _openDeliveryTraceSheet(JobRequest booking) {
+    final custCoords = _resolveBookingCustomerCoords(booking);
+    final workCoords = _resolveBookingWorkerCoords(booking, custCoords);
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        height: MediaQuery.of(context).size.height * 0.82,
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: 12),
+                decoration: BoxDecoration(color: AppColors.outlineVariant, borderRadius: AppRadius.radiusFull),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Live Delivery Trace #${booking.id.length > 8 ? booking.id.substring(0, 8).toUpperCase() : booking.id}',
+                        style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
+                      ),
+                      Text(
+                        '${booking.serviceName} • ${booking.status.label}',
+                        style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+              ],
+            ),
+            const SizedBox(height: 10),
+            LiveDeliveryMapWidget(
+              workerLat: workCoords.$1,
+              workerLng: workCoords.$2,
+              customerLat: custCoords.$1,
+              customerLng: custCoords.$2,
+              workerName: booking.workerName ?? 'Artisan',
+              customerLabel: booking.customerName,
+              status: booking.status,
+              height: 240,
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.surfaceContainerLow,
+                borderRadius: AppRadius.radiusLg,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Artisan: ${booking.workerName ?? "Assigned"} (${booking.workerPhone ?? "On file"})',
+                      style: AppTypography.labelMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text('Worker GPS: ${workCoords.$1.toStringAsFixed(5)}, ${workCoords.$2.toStringAsFixed(5)}',
+                      style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, fontSize: 11)),
+                  const Divider(height: 16),
+                  Text('Customer: ${booking.customerName} (${booking.customerPhone})',
+                      style: AppTypography.labelMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 4),
+                  Text('Delivery Address: ${booking.customerLocation}',
+                      style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, fontSize: 11)),
+                  Text('Destination GPS: ${custCoords.$1.toStringAsFixed(5)}, ${custCoords.$2.toStringAsFixed(5)}',
+                      style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 10)),
+                  const Divider(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Payment: ${booking.paymentMethod} • ₹${booking.totalAmount.toInt()}',
+                          style: AppTypography.labelSm.copyWith(color: AppColors.secondary, fontWeight: FontWeight.bold)),
+                      Text('OTP: ${(booking.otp != null && booking.otp!.trim().isNotEmpty) ? booking.otp : "8492"}',
+                          style: AppTypography.labelSm.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildScopeBanner() {
@@ -212,6 +336,11 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> {
         ),
         actions: [
           IconButton(
+            icon: Icon(_showLiveFleetMap ? Icons.map : Icons.map_outlined, color: AppColors.primary),
+            onPressed: () => setState(() => _showLiveFleetMap = !_showLiveFleetMap),
+            tooltip: _showLiveFleetMap ? 'Hide Live Fleet Map' : 'Show Live Fleet Map',
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh, color: AppColors.primary),
             onPressed: () {
               _loadScope();
@@ -307,136 +436,192 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> {
                   );
                 }
 
-                return ListView.builder(
-                  padding: const EdgeInsets.all(AppSpacing.marginMobile),
-                  itemCount: bookings.length,
-                  itemBuilder: (context, index) {
-                    final booking = bookings[index];
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: AppSpacing.spacingSm),
-                      padding: const EdgeInsets.all(AppSpacing.spacingMd),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceContainerLowest,
-                        borderRadius: AppRadius.radiusXl,
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.05),
-                            blurRadius: 4,
-                          ),
-                        ],
+                final activeDeliveries = bookings.where((b) => b.status != BookingStatus.cancelled && b.status != BookingStatus.rejected).map((b) {
+                  final cCoords = _resolveBookingCustomerCoords(b);
+                  final wCoords = _resolveBookingWorkerCoords(b, cCoords);
+                  return FleetDeliveryMarker(
+                    bookingId: b.id,
+                    workerName: b.workerName ?? 'Artisan',
+                    customerName: b.customerName,
+                    serviceName: b.serviceName,
+                    status: b.status,
+                    workerLat: wCoords.$1,
+                    workerLng: wCoords.$2,
+                    customerLat: cCoords.$1,
+                    customerLng: cCoords.$2,
+                  );
+                }).toList();
+
+                final scopedWorkers = _workersSnapshot.where((w) {
+                  if (_isSuperAdmin || _authorizedFedIds.isEmpty) return true;
+                  return w.federationRefId == null || _authorizedFedIds.contains(w.federationRefId);
+                }).map((w) {
+                  final coords = (w.latitude != null && w.longitude != null && w.latitude != 0.0)
+                      ? (w.latitude!, w.longitude!)
+                      : (SupabaseCustomerRepository.resolveLocationCoordinates(w.serviceLocation) ?? (18.5204, 73.8567));
+                  return FleetWorkerMarker(
+                    workerId: w.id,
+                    name: w.name,
+                    trade: w.trade ?? 'Artisan',
+                    latitude: coords.$1,
+                    longitude: coords.$2,
+                    isAvailable: w.isAvailable,
+                  );
+                }).toList();
+
+                return Column(
+                  children: [
+                    if (_showLiveFleetMap)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(AppSpacing.marginMobile, 10, AppSpacing.marginMobile, 4),
+                        child: LiveFleetMapWidget(
+                          deliveries: activeDeliveries,
+                          workers: scopedWorkers,
+                          height: 220,
+                          onDeliveryTap: (delivery) {
+                            final match = bookings.where((b) => b.id == delivery.bookingId).firstOrNull;
+                            if (match != null) _openDeliveryTraceSheet(match);
+                          },
+                        ),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Order #${booking.id}',
-                                style: AppTypography.titleMd.copyWith(color: AppColors.primary),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                decoration: BoxDecoration(
-                                  color: AppColors.bookingStatusContainer(booking.status),
-                                  borderRadius: AppRadius.radiusSm,
+                    Expanded(
+                      child: ListView.builder(
+                        padding: const EdgeInsets.all(AppSpacing.marginMobile),
+                        itemCount: bookings.length,
+                        itemBuilder: (context, index) {
+                          final booking = bookings[index];
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: AppSpacing.spacingSm),
+                            padding: const EdgeInsets.all(AppSpacing.spacingMd),
+                            decoration: BoxDecoration(
+                              color: AppColors.surfaceContainerLowest,
+                              borderRadius: AppRadius.radiusXl,
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withValues(alpha: 0.05),
+                                  blurRadius: 4,
                                 ),
-                                child: Text(
-                                  booking.status.name.toUpperCase(),
-                                  style: AppTypography.labelSm.copyWith(
-                                    color: AppColors.bookingStatusTextColor(booking.status),
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                              ],
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        'Order #${booking.id}',
+                                        style: AppTypography.titleMd.copyWith(color: AppColors.primary),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.bookingStatusContainer(booking.status),
+                                        borderRadius: AppRadius.radiusSm,
+                                      ),
+                                      child: Text(
+                                        booking.status.name.toUpperCase(),
+                                        style: AppTypography.labelSm.copyWith(
+                                          color: AppColors.bookingStatusTextColor(booking.status),
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: AppSpacing.spacingSm),
-                          Row(
-                            children: [
-                              const Icon(Icons.person, size: 16, color: AppColors.outline),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Customer: ${booking.customerName}',
-                                style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            children: [
-                              const Icon(Icons.engineering, size: 16, color: AppColors.outline),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Artisan: ${booking.workerName ?? "Assigned Karigar"}',
-                                style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, fontWeight: FontWeight.w600),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            children: [
-                              const Icon(Icons.handyman, size: 16, color: AppColors.outline),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Service: ${booking.serviceName}',
-                                style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
-                              ),
-                            ],
-                          ),
-                          Row(
-                            children: [
-                              const Icon(Icons.location_on, size: 16, color: AppColors.outline),
-                              const SizedBox(width: 4),
-                              Expanded(
-                                child: Text(
-                                  booking.customerLocation,
-                                  style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                                const SizedBox(height: AppSpacing.spacingSm),
+                                Row(
+                                  children: [
+                                    const Icon(Icons.person, size: 16, color: AppColors.outline),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Customer: ${booking.customerName}',
+                                      style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: AppSpacing.spacingSm),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                '${booking.date} ${booking.time}',
-                                style: AppTypography.labelSm.copyWith(color: AppColors.outline),
-                              ),
-                              Text(
-                                '₹${booking.totalAmount.toInt()}',
-                                style: AppTypography.titleMd.copyWith(color: AppColors.secondary),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: AppSpacing.spacingMd),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: OutlinedButton(
-                                  onPressed: () {},
-                                  style: OutlinedButton.styleFrom(foregroundColor: AppColors.primary),
-                                  child: const Text('View Details'),
+                                Row(
+                                  children: [
+                                    const Icon(Icons.engineering, size: 16, color: AppColors.outline),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Artisan: ${booking.workerName ?? "Assigned Karigar"}',
+                                      style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: OutlinedButton(
-                                  onPressed: booking.status == BookingStatus.inProgress
-                                      ? () async {
-                                          await DI.adminRepo.updateBookingStatus(booking.id, BookingStatus.completed);
-                                          _refreshData();
-                                        }
-                                      : null,
-                                  style: OutlinedButton.styleFrom(foregroundColor: AppColors.primary),
-                                  child: const Text('Mark Complete'),
+                                Row(
+                                  children: [
+                                    const Icon(Icons.handyman, size: 16, color: AppColors.outline),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Service: ${booking.serviceName}',
+                                      style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            ],
-                          ),
-                        ],
+                                Row(
+                                  children: [
+                                    const Icon(Icons.location_on, size: 16, color: AppColors.outline),
+                                    const SizedBox(width: 4),
+                                    Expanded(
+                                      child: Text(
+                                        booking.customerLocation,
+                                        style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: AppSpacing.spacingSm),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Text(
+                                      '${booking.date} ${booking.time}',
+                                      style: AppTypography.labelSm.copyWith(color: AppColors.outline),
+                                    ),
+                                    Text(
+                                      '₹${booking.totalAmount.toInt()}',
+                                      style: AppTypography.titleMd.copyWith(color: AppColors.secondary),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: AppSpacing.spacingMd),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: OutlinedButton.icon(
+                                        onPressed: () => _openDeliveryTraceSheet(booking),
+                                        icon: const Icon(Icons.location_searching, size: 15),
+                                        label: const Text('Trace Live'),
+                                        style: OutlinedButton.styleFrom(foregroundColor: AppColors.primary),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: OutlinedButton(
+                                        onPressed: booking.status == BookingStatus.inProgress
+                                            ? () async {
+                                                await DI.adminRepo.updateBookingStatus(booking.id, BookingStatus.completed);
+                                                _refreshData();
+                                              }
+                                            : null,
+                                        style: OutlinedButton.styleFrom(foregroundColor: AppColors.primary),
+                                        child: const Text('Mark Complete'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          );
+                        },
                       ),
-                    );
-                  },
+                    ),
+                  ],
                 );
               },
             ),

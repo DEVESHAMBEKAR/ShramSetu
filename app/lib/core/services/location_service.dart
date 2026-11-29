@@ -61,6 +61,7 @@ class GeoAddress {
   final String addressLine;
   final String area;
   final String city;
+  final String district;
   final String state;
   final String postalCode;
 
@@ -68,6 +69,7 @@ class GeoAddress {
     required this.addressLine,
     required this.area,
     required this.city,
+    this.district = '',
     required this.state,
     required this.postalCode,
   });
@@ -87,6 +89,7 @@ class GeoAddress {
     'address_line': addressLine,
     'area': area,
     'city': city,
+    if (district.isNotEmpty) 'district': district,
     'state': state,
     'postal_code': postalCode,
   };
@@ -96,6 +99,7 @@ class GeoAddress {
       addressLine: map['address_line'] as String? ?? '',
       area: map['area'] as String? ?? '',
       city: map['city'] as String? ?? '',
+      district: map['district'] as String? ?? '',
       state: map['state'] as String? ?? '',
       postalCode: map['postal_code'] as String? ?? '',
     );
@@ -220,6 +224,24 @@ class LocationService implements ILocationService {
     }
   }
 
+  /// Continuous live GPS stream for point-to-point artisan tracking.
+  Stream<LocationCoordinates> watchPositionStream({int distanceFilterMeters = 8}) async* {
+    final permStatus = await checkAndRequestPermission();
+    if (permStatus != LocationPermissionStatus.granted) return;
+
+    final settings = LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: distanceFilterMeters,
+    );
+    yield* Geolocator.getPositionStream(locationSettings: settings).map(
+      (position) => LocationCoordinates(
+        latitude: position.latitude,
+        longitude: position.longitude,
+        accuracy: position.accuracy,
+      ),
+    );
+  }
+
   @override
   Future<GeoAddress?> reverseGeocode(double latitude, double longitude) async {
     try {
@@ -240,9 +262,10 @@ class LocationService implements ILocationService {
             ? p.subLocality!
             : (p.subAdministrativeArea ?? '');
 
+        final rawDistrict = p.subAdministrativeArea?.trim() ?? '';
         final city = p.locality?.isNotEmpty == true
             ? p.locality!
-            : (p.subAdministrativeArea ?? 'Pune');
+            : (rawDistrict.isNotEmpty ? rawDistrict : 'Pune');
 
         final state = p.administrativeArea?.isNotEmpty == true
             ? p.administrativeArea!
@@ -256,42 +279,140 @@ class LocationService implements ILocationService {
           addressLine: addressLine,
           area: area,
           city: city,
+          district: rawDistrict,
           state: state,
           postalCode: postalCode,
         );
       }
 
-      // Web & fallback: Query OpenStreetMap Nominatim reverse geocode
+      // Web & fallback 1: Query OpenStreetMap Nominatim (free, zero API key)
       try {
         final uri = Uri.parse(
-          'https://nominatim.openstreetmap.org/reverse?format=json&lat=$latitude&lon=$longitude&zoom=18&addressdetails=1',
+          'https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=$latitude&lon=$longitude&zoom=18&addressdetails=1',
         );
-        final response = await http.get(uri, headers: {
-          'User-Agent': 'ShramSetu-App/1.0',
-        }).timeout(const Duration(seconds: 4));
+        final response = await http.get(
+          uri,
+          headers: kIsWeb ? const {} : const {'User-Agent': 'ShramSetu-App/1.0'},
+        ).timeout(const Duration(seconds: 4));
 
         if (response.statusCode == 200) {
           final data = jsonDecode(response.body) as Map<String, dynamic>;
           final addr = data['address'] as Map<String, dynamic>? ?? {};
-          final road = addr['road'] ?? addr['suburb'] ?? addr['neighbourhood'] ?? addr['residential'] ?? '';
-          final area = addr['suburb'] ?? addr['neighbourhood'] ?? addr['residential'] ?? addr['subdistrict'] ?? '';
-          final city = addr['city'] ?? addr['town'] ?? addr['village'] ?? addr['county'] ?? 'Pune';
-          final state = addr['state'] ?? 'Maharashtra';
+          final road = (addr['road'] ?? addr['residential'] ?? '').toString().trim();
+          final area = (addr['suburb'] ??
+                  addr['neighbourhood'] ??
+                  addr['village'] ??
+                  addr['town'] ??
+                  addr['residential'] ??
+                  '')
+              .toString()
+              .trim();
+          final rawDistrict = (addr['state_district'] ?? addr['city_district'] ?? addr['county'] ?? '')
+              .toString()
+              .replaceAll(RegExp(r'\s+(Sub-?district|District|Taluka|Tahsil)$', caseSensitive: false), '')
+              .trim();
+          final city = (addr['city'] ??
+                  addr['town'] ??
+                  (rawDistrict.isNotEmpty ? rawDistrict : null) ??
+                  addr['village'] ??
+                  'Pune')
+              .toString()
+              .trim();
+          final state = (addr['state'] ?? 'Maharashtra').toString().trim();
           final rawPostcode = (addr['postcode'] as String?)?.replaceAll(RegExp(r'\D'), '') ?? '';
-          final displayName = data['display_name'] as String? ?? '';
+          final displayParts = (data['display_name'] as String? ?? '')
+              .split(',')
+              .map((s) => s.trim())
+              .where((s) =>
+                  s.isNotEmpty &&
+                  !s.toLowerCase().contains('subdistrict') &&
+                  !s.toLowerCase().contains('taluka') &&
+                  s.toLowerCase() != 'india')
+              .toList();
 
           return GeoAddress(
-            addressLine: road.toString().isNotEmpty
-                ? road.toString()
-                : (displayName.split(',').take(2).join(', ')),
-            area: area.toString().isNotEmpty ? area.toString() : city.toString(),
-            city: city.toString(),
-            state: state.toString(),
+            addressLine: road.isNotEmpty
+                ? road
+                : (area.isNotEmpty ? area : displayParts.take(2).join(', ')),
+            area: area.isNotEmpty ? area : city,
+            city: city,
+            district: rawDistrict,
+            state: state,
             postalCode: rawPostcode.length >= 6 ? rawPostcode.substring(0, 6) : rawPostcode,
           );
         }
       } catch (netErr) {
-        debugPrint('LocationService online reverseGeocode note: $netErr');
+        debugPrint('LocationService Nominatim reverseGeocode note: $netErr');
+      }
+
+      // Fallback 2: BigDataCloud client-side reverse geocode (100% free, zero API key, CORS-friendly)
+      try {
+        final bdcUri = Uri.parse(
+          'https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=$latitude&longitude=$longitude&localityLanguage=en',
+        );
+        final bdcResp = await http.get(bdcUri).timeout(const Duration(seconds: 4));
+        if (bdcResp.statusCode == 200) {
+          final data = jsonDecode(bdcResp.body) as Map<String, dynamic>;
+          final locality = (data['locality'] ?? '').toString().trim();
+          final city = (data['city'] ?? locality).toString().trim();
+          final state = (data['principalSubdivision'] ?? 'Maharashtra').toString().trim();
+          final postcode = (data['postcode'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+          String bdcDistrict = '';
+          final adminList = (data['localityInfo'] is Map && data['localityInfo']['administrative'] is List)
+              ? data['localityInfo']['administrative'] as List
+              : const [];
+          for (final item in adminList) {
+            if (item is Map && (item['adminLevel'] == 5 || (item['description']?.toString().toLowerCase().contains('district') ?? false))) {
+              bdcDistrict = (item['name'] ?? '')
+                  .toString()
+                  .replaceAll(RegExp(r'\s+District$', caseSensitive: false), '')
+                  .trim();
+              if (bdcDistrict.isNotEmpty) break;
+            }
+          }
+          if (city.isNotEmpty || locality.isNotEmpty) {
+            return GeoAddress(
+              addressLine: locality.isNotEmpty ? locality : city,
+              area: locality.isNotEmpty ? locality : city,
+              city: city.isNotEmpty ? city : 'Pune',
+              district: bdcDistrict.isNotEmpty ? bdcDistrict : city,
+              state: state,
+              postalCode: postcode.length >= 6 ? postcode.substring(0, 6) : postcode,
+            );
+          }
+        }
+      } catch (bdcErr) {
+        debugPrint('LocationService BigDataCloud reverseGeocode note: $bdcErr');
+      }
+
+      // Fallback 3: Komoot Photon OSM reverse geocode (free, zero API key)
+      try {
+        final photonUri = Uri.parse(
+          'https://photon.komoot.io/reverse?lat=$latitude&lon=$longitude',
+        );
+        final photonResp = await http.get(photonUri).timeout(const Duration(seconds: 4));
+        if (photonResp.statusCode == 200) {
+          final data = jsonDecode(photonResp.body) as Map<String, dynamic>;
+          final features = data['features'] as List?;
+          if (features != null && features.isNotEmpty && features.first is Map) {
+            final props = (features.first as Map)['properties'] as Map<String, dynamic>? ?? {};
+            final street = (props['street'] ?? props['name'] ?? '').toString().trim();
+            final area = (props['district'] ?? props['locality'] ?? props['name'] ?? '').toString().trim();
+            final city = (props['city'] ?? props['county'] ?? 'Pune').toString().trim();
+            final state = (props['state'] ?? 'Maharashtra').toString().trim();
+            final postcode = (props['postcode'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+            return GeoAddress(
+              addressLine: street.isNotEmpty ? street : (area.isNotEmpty ? area : city),
+              area: area.isNotEmpty ? area : city,
+              city: city,
+              district: (props['county'] ?? city).toString().replaceAll(RegExp(r'\s+District$', caseSensitive: false), '').trim(),
+              state: state,
+              postalCode: postcode.length >= 6 ? postcode.substring(0, 6) : postcode,
+            );
+          }
+        }
+      } catch (photonErr) {
+        debugPrint('LocationService Photon reverseGeocode note: $photonErr');
       }
 
       return null;

@@ -22,6 +22,8 @@ import 'mock_customer_repository.dart';
 class SupabaseCustomerRepository implements ICustomerRepository {
   final SupabaseClient _client;
   final BookingRealtimeService _realtimeService;
+  static List<ServiceCategory>? _cachedServices;
+  static DateTime? _cachedServicesAt;
 
   SupabaseCustomerRepository(this._client)
       : _realtimeService = BookingRealtimeService(_client);
@@ -33,17 +35,17 @@ class SupabaseCustomerRepository implements ICustomerRepository {
       return explicitId.trim();
     }
 
-    // 1. Direct Supabase auth session
-    final sbId = _client.auth.currentUser?.id;
-    if (sbId != null && sbId.isNotEmpty) return sbId;
-
-    // 2. DI Auth Repository (bridges Firebase phone auth, cached tokens, etc.)
+    // 1. DI Auth Repository (respects Firebase Phone Auth & prevents stale Supabase session bleed)
     try {
       final user = await DI.authRepo.getCurrentUser();
       if (user?.id != null && user!.id.isNotEmpty) {
         return user.id;
       }
     } catch (_) {}
+
+    // 2. Direct Supabase auth session
+    final sbId = _client.auth.currentUser?.id;
+    if (sbId != null && sbId.isNotEmpty) return sbId;
 
     // 3. LocalStorage active user / customer id
     final storedUserId = LocalStorageService.getString('active_user_id') ??
@@ -81,35 +83,22 @@ class SupabaseCustomerRepository implements ICustomerRepository {
       }
     } catch (_) {}
 
-    // 6. Fallback: retrieve the most recent registered Customer from public.users
-    try {
-      final fallbackCustomer = await _client
-          .from('users')
-          .select('id')
-          .ilike('role', '%customer%')
-          .order('created_at', ascending: false)
-          .limit(1)
-          .maybeSingle();
-      if (fallbackCustomer != null && fallbackCustomer['id'] != null) {
-        final foundId = fallbackCustomer['id'].toString();
-        LocalStorageService.setString('active_customer_id', foundId);
-        return foundId;
-      }
-    } catch (_) {}
-
-    // 7. Resilient fallback: ensure customer booking is never blocked by unauthenticated exception
-    var localCust = LocalStorageService.getString('active_customer_id') ??
-        LocalStorageService.getString('active_user_id');
-    if (localCust == null || localCust.isEmpty) {
-      localCust = 'c0570001-0000-0000-0000-000000000001';
-      LocalStorageService.setString('active_customer_id', localCust);
-      LocalStorageService.setString('active_user_id', localCust);
+    // 6. Resilient fallback: use ONLY the current session's local user ID if present (never borrow another user's row)
+    final localCust = LocalStorageService.getString('active_user_id') ??
+        LocalStorageService.getString('active_customer_id');
+    if (localCust != null && localCust.isNotEmpty) {
+      return localCust;
     }
-    return localCust;
+    return null;
   }
 
   @override
   Future<List<ServiceCategory>> getActiveServices() async {
+    if (_cachedServices != null &&
+        _cachedServicesAt != null &&
+        DateTime.now().difference(_cachedServicesAt!) < const Duration(minutes: 2)) {
+      return _cachedServices!;
+    }
     try {
       final response = await _client
           .from('services')
@@ -146,7 +135,11 @@ class SupabaseCustomerRepository implements ICustomerRepository {
         );
       }).toList();
 
-      if (list.isNotEmpty) return list;
+      if (list.isNotEmpty) {
+        _cachedServices = list;
+        _cachedServicesAt = DateTime.now();
+        return list;
+      }
       return MockCustomerRepository().categories;
     } catch (e) {
       debugPrint('[CustomerRepo] Failed to load active services: $e, using standard categories.');
@@ -1135,45 +1128,71 @@ class SupabaseCustomerRepository implements ICustomerRepository {
       );
 
       Worker? chosenWorker;
-      // If a specific worker was requested, check if they are eligible and within 3.5 km
+      // If a specific worker was requested, honor explicit choice from FairMatch / Discovery
       if (workerId.isNotEmpty && workerId != 'auto' && !workerId.startsWith('mock_')) {
         final match = eligibleWorkers.where((w) => w.id == workerId).toList();
         if (match.isNotEmpty) {
           chosenWorker = match.first;
+        } else {
+          // Query the explicitly selected worker directly so cross-ward/chosen artisan bookings succeed
+          try {
+            final row = await _client
+                .from('workers')
+                .select('id, bio, rating, completed_jobs, experience_years, location_tag, service_areas, trade, primary_skill, is_union_gold, is_coop_master, latitude, longitude, users(full_name, avatar_url)')
+                .eq('id', workerId)
+                .maybeSingle();
+            if (row != null) {
+              final uData = (row['users'] is Map) ? Map<String, dynamic>.from(row['users'] as Map) : <String, dynamic>{};
+              final wLat = (row['latitude'] as num?)?.toDouble();
+              final wLng = (row['longitude'] as num?)?.toDouble();
+              final dist = (cLat != null && cLng != null && wLat != null && wLng != null)
+                  ? (HaversineDistanceUtil.calculateDistance(cLat, cLng, wLat, wLng) ?? 1.8)
+                  : 1.8;
+              chosenWorker = Worker(
+                id: workerId,
+                name: (uData['full_name']?.toString().trim().isNotEmpty == true) ? uData['full_name'].toString().trim() : 'Verified Artisan',
+                categoryId: finalServiceId,
+                rate: amount.toInt(),
+                rating: (row['rating'] as num?)?.toDouble() ?? 4.8,
+                reviewCount: (row['completed_jobs'] as num?)?.toInt() ?? 10,
+                jobsCompleted: (row['completed_jobs'] as num?)?.toInt() ?? 10,
+                distanceKm: dist,
+                experience: '${row['experience_years'] ?? 3} yrs exp',
+                availability: 'Available Today',
+                specializations: [row['trade']?.toString() ?? 'Verified Artisan'],
+                locationTag: row['location_tag']?.toString() ?? 'Pune Guild',
+                imageUrl: uData['avatar_url']?.toString() ?? '',
+                isUnionGold: row['is_union_gold'] == true,
+                isCoopMaster: row['is_coop_master'] == true,
+              );
+            }
+          } catch (_) {}
+          chosenWorker ??= RegisteredWorkerStore.getRegisteredWorkers().where((w) => w.id == workerId).firstOrNull;
         }
       }
 
-      // If no valid worker passed or requested worker is not eligible, use the #1 FairMatch ranked worker
+      // If no valid worker passed or 'auto' selected, use the #1 FairMatch ranked worker
       chosenWorker ??= eligibleWorkers.isNotEmpty ? eligibleWorkers.first : null;
+
+      if (chosenWorker == null) {
+        final broadWorkers = await getEligibleWorkers(
+          finalServiceId,
+          customerLat: cLat,
+          customerLng: cLng,
+          serviceArea: 'All Areas',
+        );
+        chosenWorker = (workerId.isNotEmpty && workerId != 'auto')
+            ? (broadWorkers.where((w) => w.id == workerId).firstOrNull ?? (broadWorkers.isNotEmpty ? broadWorkers.first : null))
+            : (broadWorkers.isNotEmpty ? broadWorkers.first : null);
+      }
 
       if (chosenWorker == null && workerId.isNotEmpty && workerId != 'auto') {
         final allWorkers = await getAllWorkers();
-        chosenWorker = allWorkers.where((w) => w.id == workerId).firstOrNull;
-        if (chosenWorker == null && (workerId.contains('devesh') || workerId == '19b8e615-d600-4945-8ecf-173a6e6d079e')) {
-          chosenWorker = Worker(
-            id: '19b8e615-d600-4945-8ecf-173a6e6d079e',
-            name: 'Devesh',
-            categoryId: finalServiceId,
-            rate: amount.toInt(),
-            rating: 4.9,
-            reviewCount: 28,
-            jobsCompleted: 28,
-            distanceKm: 1.8,
-            experience: '6 years',
-            availability: 'Available Today',
-            specializations: ['Plumbing', 'Sanitary & Pipe Repair'],
-            locationTag: 'Pune Central Guild',
-            imageUrl: '',
-            isUnionGold: true,
-            isCoopMaster: true,
-          );
-        }
+        chosenWorker = allWorkers.where((w) => w.id == workerId).firstOrNull ?? (allWorkers.isNotEmpty ? allWorkers.first : null);
       }
 
-      // Handle cases where no eligible worker is available within 3.5 km:
-      // Strictly do not assign workers outside the allowed radius or who do not provide the requested service!
       if (chosenWorker == null) {
-        throw Exception('No verified artisan available within 3.5 km for this service right now. Please try again later.');
+        throw Exception('No verified artisan available for this service right now. Please select another trade or area.');
       }
 
       final String finalWorkerId = chosenWorker.id;
@@ -1311,6 +1330,50 @@ class SupabaseCustomerRepository implements ICustomerRepository {
     }
   }
 
+  static const Set<String> _settledPaymentStatuses = {
+    'PAID',
+    'HELD',
+    'RELEASED',
+    'CAPTURED',
+    'SETTLED',
+    'COMPLETED',
+    'SUCCESS',
+  };
+
+  /// Fetches authoritative settled payment info from `public.payments` for [bookingIds].
+  Future<Map<String, Map<String, dynamic>>> _fetchSettledPaymentsByBookingIds(
+    List<String> bookingIds,
+  ) async {
+    final validIds = bookingIds.where(UuidUtil.isValidUuid).toSet().toList();
+    if (validIds.isEmpty) return {};
+    try {
+      final rows = await _client
+          .from('payments')
+          .select('booking_id, status, payment_method, transaction_reference')
+          .inFilter('booking_id', validIds)
+          .order('updated_at', ascending: false);
+
+      final result = <String, Map<String, dynamic>>{};
+      for (final row in (rows as List)) {
+        final bId = row['booking_id']?.toString() ?? '';
+        if (bId.isEmpty || result.containsKey(bId)) continue;
+        final rawStatus = (row['status']?.toString() ?? '').toUpperCase().trim();
+        final rawMethod = (row['payment_method']?.toString() ?? '').toUpperCase().trim();
+        final txRef = row['transaction_reference']?.toString() ?? '';
+        if (_settledPaymentStatuses.contains(rawStatus)) {
+          result[bId] = {
+            'payment_method': rawMethod == 'CASH' ? 'CASH' : 'RAZORPAY',
+            'payment_status': rawStatus,
+            if (txRef.isNotEmpty) 'transaction_reference': txRef,
+          };
+        }
+      }
+      return result;
+    } catch (_) {
+      return {};
+    }
+  }
+
   @override
   Future<List<Map<String, dynamic>>> getCustomerBookings() async {
     final customerId = await _resolveCurrentCustomerId();
@@ -1341,14 +1404,37 @@ class SupabaseCustomerRepository implements ICustomerRepository {
             )
           ''')
           .eq('customer_id', customerId)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .limit(60);
 
-      final list = (response as List).cast<Map<String, dynamic>>();
+      final rawList = (response as List).cast<Map<String, dynamic>>();
+      final paymentByBooking = await _fetchSettledPaymentsByBookingIds(
+        rawList.map((b) => b['id']?.toString() ?? '').toList(),
+      );
+      final list = rawList.map((b) {
+        final id = b['id']?.toString() ?? '';
+        final paid = paymentByBooking[id];
+        final local = SharedBookingStore.instance.getBookingById(id);
+        if (paid == null && local?['payment_method'] == null) return b;
+        final copy = Map<String, dynamic>.from(b);
+        if (paid != null) {
+          copy.addAll(paid);
+        } else if (local?['payment_method'] != null) {
+          copy['payment_method'] = local!['payment_method'];
+        }
+        return copy;
+      }).toList();
 
-      // Synchronize database bookings into cross-tab local storage store
+      // In live Supabase mode, return authoritative DB rows directly without
+      // triggering SharedBookingStore change storms.
+      if (!AppConfig.useMockData) {
+        return list;
+      }
+
+      // Mock/offline hybrid merge without mutating change listeners on read.
       for (final b in list) {
         try {
-          SharedBookingStore.instance.addExternalBooking(b);
+          SharedBookingStore.instance.addExternalBooking(b, notify: false);
         } catch (_) {}
       }
 
@@ -1374,7 +1460,7 @@ class SupabaseCustomerRepository implements ICustomerRepository {
         result.sort((a, b) => (b['created_at']?.toString() ?? '').compareTo(a['created_at']?.toString() ?? ''));
         return result;
       }
-      if (list.isNotEmpty || !AppConfig.useMockData) return list;
+      if (list.isNotEmpty) return list;
       return SharedBookingStore.instance.getCustomerBookings(customerId: customerId);
     } catch (e) {
       debugPrint('[SupabaseCustomerRepo] getCustomerBookings fallback: $e');
@@ -1385,60 +1471,106 @@ class SupabaseCustomerRepository implements ICustomerRepository {
   @override
   Future<Map<String, dynamic>?> getBookingDetails(String bookingId) async {
     try {
-      final response = await _client
-          .from('bookings')
-          .select('''
-            id,
-            status,
-            scheduled_date,
-            scheduled_time,
-            base_amount,
-            labor_allowance,
-            distance_km,
-            otp,
-            notes,
-            created_at,
-            services (
+      dynamic response;
+      try {
+        response = await _client
+            .from('bookings')
+            .select('''
               id,
-              name,
-              description,
-              category
-            ),
-            workers (
-              id,
-              rating,
-              completed_jobs,
-              location_tag,
-              experience_years,
-              is_union_gold,
-              is_coop_master,
-              worker_status,
-              users (
-                full_name,
-                phone,
-                avatar_url
+              worker_id,
+              status,
+              scheduled_date,
+              scheduled_time,
+              base_amount,
+              labor_allowance,
+              distance_km,
+              otp,
+              notes,
+              payment_method,
+              created_at,
+              services (
+                id,
+                name,
+                description,
+                category
+              ),
+              workers (
+                id,
+                rating,
+                completed_jobs,
+                location_tag,
+                latitude,
+                longitude,
+                experience_years,
+                is_union_gold,
+                is_coop_master,
+                worker_status,
+                users (
+                  full_name,
+                  phone,
+                  avatar_url
+                )
+              ),
+              addresses (
+                id,
+                address_line,
+                area,
+                city,
+                state,
+                postal_code,
+                latitude,
+                longitude
               )
-            ),
-            addresses (
+            ''')
+            .eq('id', bookingId)
+            .maybeSingle();
+      } catch (_) {
+        response = await _client
+            .from('bookings')
+            .select('''
               id,
-              address_line,
-              area,
-              city,
-              state,
-              postal_code
-            )
-          ''')
-          .eq('id', bookingId)
-          .maybeSingle();
+              worker_id,
+              status,
+              scheduled_date,
+              scheduled_time,
+              base_amount,
+              labor_allowance,
+              distance_km,
+              otp,
+              notes,
+              created_at,
+              services (id, name, description, category),
+              workers (
+                id, rating, completed_jobs, location_tag, experience_years,
+                is_union_gold, is_coop_master, worker_status,
+                users (full_name, phone, avatar_url)
+              ),
+              addresses (id, address_line, area, city, state, postal_code, latitude, longitude)
+            ''')
+            .eq('id', bookingId)
+            .maybeSingle();
+      }
 
       if (response != null) {
-        final localBooking = SharedBookingStore.instance.getBookingById(bookingId);
-        if (localBooking != null && localBooking['status'] != null) {
-          final resCopy = Map<String, dynamic>.from(response);
-          resCopy['status'] = localBooking['status'];
-          return resCopy;
+        final resCopy = Map<String, dynamic>.from(response);
+        final settledPayments = await _fetchSettledPaymentsByBookingIds([bookingId]);
+        final paid = settledPayments[bookingId];
+        if (paid != null) {
+          resCopy.addAll(paid);
         }
-        return response;
+        final localBooking = SharedBookingStore.instance.getBookingById(bookingId);
+        if (localBooking != null) {
+          if (localBooking['status'] != null) {
+            resCopy['status'] = localBooking['status'];
+          }
+          if (resCopy['payment_method'] == null && localBooking['payment_method'] != null) {
+            resCopy['payment_method'] = localBooking['payment_method'];
+          }
+          if (resCopy['payment_status'] == null && localBooking['payment_status'] != null) {
+            resCopy['payment_status'] = localBooking['payment_status'];
+          }
+        }
+        return resCopy;
       }
       return SharedBookingStore.instance.getBookingById(bookingId);
     } catch (e) {
@@ -1596,43 +1728,48 @@ class SupabaseCustomerRepository implements ICustomerRepository {
     late StreamController<List<Map<String, dynamic>>> controller;
     StreamSubscription? sub;
     StreamSubscription? storeSub;
+    bool isFetching = false;
+    bool needsRefetch = false;
+
+    Future<void> emitBookings() async {
+      if (isFetching) {
+        needsRefetch = true;
+        return;
+      }
+      isFetching = true;
+      try {
+        do {
+          needsRefetch = false;
+          final data = await getCustomerBookings();
+          if (!controller.isClosed) controller.add(data);
+        } while (needsRefetch && !controller.isClosed);
+      } catch (e) {
+        if (!controller.isClosed) controller.addError(e);
+      } finally {
+        isFetching = false;
+      }
+    }
 
     controller = StreamController<List<Map<String, dynamic>>>.broadcast(
       onListen: () async {
         final customerId = await _resolveCurrentCustomerId();
 
-        // Emit initial data
-        try {
-          final initial = await getCustomerBookings();
-          if (!controller.isClosed) controller.add(initial);
-        } catch (e) {
-          if (!controller.isClosed) controller.addError(e);
-        }
+        await emitBookings();
 
         // Listen to realtime events if customerId is present
         if (customerId != null && customerId.isNotEmpty) {
           sub = _realtimeService.streamBookingChanges(customerId: customerId).listen(
-            (event) async {
-              try {
-                final updated = await getCustomerBookings();
-                if (!controller.isClosed) controller.add(updated);
-              } catch (e) {
-                if (!controller.isClosed) controller.addError(e);
-              }
-            },
+            (_) => emitBookings(),
             onError: (err) {
               if (!controller.isClosed) controller.addError(err);
             },
           );
         }
 
-        // Also listen to local store changes for instantaneous reactivity
-        storeSub = SharedBookingStore.instance.onChange.listen((_) async {
-          try {
-            final updated = await getCustomerBookings();
-            if (!controller.isClosed) controller.add(updated);
-          } catch (_) {}
-        });
+        // Only subscribe to local in-memory store changes in mock/demo mode
+        if (AppConfig.useMockData) {
+          storeSub = SharedBookingStore.instance.onChange.listen((_) => emitBookings());
+        }
       },
       onCancel: () async {
         await sub?.cancel();

@@ -13,6 +13,7 @@ import '../../../../core/localization/app_strings.dart';
 import '../../../../core/services/india_geography_service.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
 import '../../../../core/services/local_storage_service.dart';
+import '../../../../shared/widgets/address_map_picker_tile.dart';
 
 class CustomerMainLayout extends StatefulWidget {
   const CustomerMainLayout({super.key});
@@ -1184,7 +1185,7 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
                       width: 7,
                       height: 7,
                       decoration: const BoxDecoration(
-                        color: AppColors.secondaryContainer,
+                        color: AppColors.secondary,
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -1205,7 +1206,7 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
               width: 14,
               height: 2,
               decoration: BoxDecoration(
-                color: isSelected ? AppColors.secondaryContainer : Colors.transparent,
+                color: isSelected ? AppColors.secondary : Colors.transparent,
                 borderRadius: BorderRadius.circular(1),
               ),
             ),
@@ -1298,6 +1299,8 @@ class _SavedAddressesSheetState extends State<_SavedAddressesSheet> {
     String selectedArea = availableAreas.isNotEmpty ? availableAreas.first : 'Kothrud';
     bool isResolvingPincode = false;
     String? pincodeFeedback;
+    double? pickedLat;
+    double? pickedLng;
 
     showDialog(
       context: context,
@@ -1354,6 +1357,41 @@ class _SavedAddressesSheetState extends State<_SavedAddressesSheet> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    AddressMapPickerTile(
+                      latitude: pickedLat,
+                      longitude: pickedLng,
+                      onLocationPicked: (res) async {
+                        final geo = res.address;
+                        setDlgState(() {
+                          pickedLat = res.latitude;
+                          pickedLng = res.longitude;
+                          if (geo != null && geo.addressLine.isNotEmpty) {
+                            lineCtrl.text = geo.addressLine;
+                          }
+                          if (geo != null && geo.postalCode.isNotEmpty) {
+                            pinCtrl.text = geo.postalCode;
+                          }
+                          isResolvingPincode = true;
+                        });
+                        final resolved = await ResolvedGeoFormFields.resolveWithPincode(
+                          geo: geo,
+                          fallbackState: selectedState,
+                          fallbackDistrict: selectedDistrict,
+                          fallbackArea: selectedArea,
+                        );
+                        if (!dlgCtx.mounted) return;
+                        setDlgState(() {
+                          isResolvingPincode = false;
+                          selectedState = resolved.state;
+                          availableDistricts = resolved.districts;
+                          selectedDistrict = resolved.district;
+                          availableAreas = resolved.areas;
+                          selectedArea = resolved.area;
+                          pincodeFeedback = resolved.feedback;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: lineCtrl,
                       decoration: const InputDecoration(
@@ -1395,6 +1433,7 @@ class _SavedAddressesSheetState extends State<_SavedAddressesSheet> {
                         Expanded(
                           flex: 3,
                           child: DropdownButtonFormField<String>(
+                            key: ValueKey('edit_state_$selectedState'),
                             initialValue: IndiaGeographyService.states.contains(selectedState)
                                 ? selectedState
                                 : IndiaGeographyService.states.first,
@@ -1517,6 +1556,8 @@ class _SavedAddressesSheetState extends State<_SavedAddressesSheet> {
                       district: selectedDistrict,
                       state: selectedState,
                       postalCode: pinCtrl.text.trim(),
+                      latitude: pickedLat,
+                      longitude: pickedLng,
                     );
                     widget.onAddressChanged?.call();
                     await _loadAddresses();
@@ -1550,6 +1591,8 @@ class _SavedAddressesSheetState extends State<_SavedAddressesSheet> {
     }
     bool isResolvingPincode = false;
     String? pincodeFeedback;
+    double? pickedLat = addr.latitude;
+    double? pickedLng = addr.longitude;
 
     showDialog(
       context: context,
@@ -1606,6 +1649,41 @@ class _SavedAddressesSheetState extends State<_SavedAddressesSheet> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    AddressMapPickerTile(
+                      latitude: pickedLat,
+                      longitude: pickedLng,
+                      onLocationPicked: (res) async {
+                        final geo = res.address;
+                        setDlgState(() {
+                          pickedLat = res.latitude;
+                          pickedLng = res.longitude;
+                          if (geo != null && geo.addressLine.isNotEmpty) {
+                            lineCtrl.text = geo.addressLine;
+                          }
+                          if (geo != null && geo.postalCode.isNotEmpty) {
+                            pinCtrl.text = geo.postalCode;
+                          }
+                          isResolvingPincode = true;
+                        });
+                        final resolved = await ResolvedGeoFormFields.resolveWithPincode(
+                          geo: geo,
+                          fallbackState: selectedState,
+                          fallbackDistrict: selectedDistrict,
+                          fallbackArea: selectedArea,
+                        );
+                        if (!dlgCtx.mounted) return;
+                        setDlgState(() {
+                          isResolvingPincode = false;
+                          selectedState = resolved.state;
+                          availableDistricts = resolved.districts;
+                          selectedDistrict = resolved.district;
+                          availableAreas = resolved.areas;
+                          selectedArea = resolved.area;
+                          pincodeFeedback = resolved.feedback;
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: lineCtrl,
                       decoration: const InputDecoration(
@@ -1645,6 +1723,7 @@ class _SavedAddressesSheetState extends State<_SavedAddressesSheet> {
                         Expanded(
                           flex: 3,
                           child: DropdownButtonFormField<String>(
+                            key: ValueKey('edit_state_$selectedState'),
                             initialValue: IndiaGeographyService.states.contains(selectedState)
                                 ? selectedState
                                 : IndiaGeographyService.states.first,
@@ -1767,6 +1846,8 @@ class _SavedAddressesSheetState extends State<_SavedAddressesSheet> {
                       city: selectedDistrict,
                       state: selectedState,
                       postalCode: pinCtrl.text.trim(),
+                      latitude: pickedLat,
+                      longitude: pickedLng,
                     );
                     widget.onAddressChanged?.call();
                     await _loadAddresses();

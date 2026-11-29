@@ -8,6 +8,8 @@ import 'worker_job_detail_screen.dart';
 import '../widgets/worker_top_app_bar_actions.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
+import '../../../../core/services/live_location_tracking_service.dart';
+import '../../../../core/services/local_storage_service.dart';
 import '../../../../shared/widgets/state_views.dart';
 
 class WorkerDashboardScreen extends StatefulWidget {
@@ -20,6 +22,7 @@ class WorkerDashboardScreen extends StatefulWidget {
 class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
   late Future<List<dynamic>> _dataFuture;
   StreamSubscription<List<JobRequest>>? _jobsSub;
+  bool _initialStreamHandled = false;
 
   @override
   void initState() {
@@ -27,6 +30,10 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
     _refreshData();
     _jobsSub = DI.workerRepo.watchWorkerBookings().listen(
       (_) {
+        if (!_initialStreamHandled) {
+          _initialStreamHandled = true;
+          return;
+        }
         if (mounted) _refreshData();
       },
       onError: (_) {},
@@ -147,41 +154,49 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
             fit: BoxFit.contain,
           ),
           const SizedBox(width: AppSpacing.spacingXs),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: const BoxDecoration(
-                      color: AppColors.onTertiaryContainer,
-                      shape: BoxShape.circle,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                        color: AppColors.onTertiaryContainer,
+                        shape: BoxShape.circle,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    '${worker.guildName.toUpperCase()} #${worker.guildId}',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.onSurfaceVariant,
-                      letterSpacing: -0.2,
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        '${worker.guildName.toUpperCase()} #${worker.guildId}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.onSurfaceVariant,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              Text(
-                'Partner Hub'.tr(),
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.primary,
-                  letterSpacing: -0.3,
+                  ],
                 ),
-              ),
-            ],
+                Text(
+                  'Partner Hub'.tr(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.primary,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -693,7 +708,17 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
             child: ElevatedButton(
               onPressed: () async {
                 try {
+                  final acceptedWorkerId = request.workerId ??
+                      LocalStorageService.getString('active_worker_id') ??
+                      LocalStorageService.getString('worker_user_id') ??
+                      (await DI.authRepo.getCurrentUser())?.id;
                   await DI.workerRepo.updateBookingStatus(request.id, BookingStatus.accepted);
+                  if (acceptedWorkerId != null && acceptedWorkerId.isNotEmpty) {
+                    await LiveLocationTrackingService.instance.captureAcceptOrigin(
+                      workerId: acceptedWorkerId,
+                      bookingId: request.id,
+                    );
+                  }
                   if (!context.mounted) return;
                   _refreshData();
                   await Navigator.push(
@@ -825,13 +850,15 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
           ],
         ),
         const SizedBox(height: 10),
-        GridView.count(
-          crossAxisCount: 2,
+        GridView(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 1.25,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            mainAxisExtent: 146.0 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35),
+          ),
           children: [
             _buildMetricCard(
               title: "Today's Earnings".tr(),

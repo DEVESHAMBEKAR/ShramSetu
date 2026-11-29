@@ -19,10 +19,15 @@ class SharedBookingStore {
 
   final List<Map<String, dynamic>> _bookings = [];
   final StreamController<void> _changeController = StreamController<void>.broadcast();
+  bool _loadedFromStorage = false;
 
   Stream<void> get onChange => _changeController.stream;
 
-  void _loadFromLocalStorage() {
+  void _loadFromLocalStorage({bool force = false}) {
+    if (_loadedFromStorage && !force) return;
+    _loadedFromStorage = true;
+    // In live Supabase mode, do not load stale mock bookings from localStorage.
+    if (AppConfig.isSupabaseInitialized && !AppConfig.useMockData) return;
     try {
       final jsonStr = LocalStorageService.getString('persisted_shared_bookings');
       if (jsonStr != null && jsonStr.isNotEmpty) {
@@ -54,6 +59,7 @@ class SharedBookingStore {
   }
 
   void _persistToLocalStorage() {
+    if (AppConfig.isSupabaseInitialized && !AppConfig.useMockData) return;
     try {
       LocalStorageService.setString('persisted_shared_bookings', jsonEncode(_bookings));
     } catch (_) {}
@@ -401,7 +407,7 @@ class SharedBookingStore {
     yield* _changeController.stream.map((_) => getWorkerBookings(workerId: workerId));
   }
 
-  void addExternalBooking(Map<String, dynamic> booking) {
+  void addExternalBooking(Map<String, dynamic> booking, {bool notify = true}) {
     final id = booking['id']?.toString();
     if (id == null) return;
 
@@ -449,7 +455,9 @@ class SharedBookingStore {
       _bookings.insert(0, entry);
     }
     _persistToLocalStorage();
-    _changeController.add(null);
+    if (notify) {
+      _changeController.add(null);
+    }
   }
 
   Future<bool> updateBookingStatus(String bookingId, BookingStatus newStatus) async {
@@ -513,9 +521,14 @@ class SharedBookingStore {
   }
 
   Future<bool> updatePaymentMethod(String bookingId, String paymentMethod) async {
-    final index = _bookings.indexWhere((b) => b['id'] == bookingId);
+    _loadFromLocalStorage();
+    final index = _bookings.indexWhere((b) => (b['id']?.toString() ?? '') == bookingId);
     if (index != -1) {
       _bookings[index]['payment_method'] = paymentMethod;
+      if (paymentMethod.toUpperCase() != 'CASH') {
+        _bookings[index]['payment_status'] = 'PAID';
+      }
+      _persistToLocalStorage();
       _changeController.add(null);
       return true;
     }

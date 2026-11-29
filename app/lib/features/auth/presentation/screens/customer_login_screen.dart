@@ -6,6 +6,7 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../features/customer/data/models/customer_profile.dart';
 import '../../../../core/utils/phone_number_util.dart';
+import '../../../../core/utils/uuid_util.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../shared/widgets/google_sign_in_button.dart';
 import '../../data/repositories/mock_auth_repository.dart';
@@ -22,6 +23,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
   final TextEditingController _otpController = TextEditingController();
   final FocusNode _otpFocusNode = FocusNode();
 
+  bool _isCreateAccountMode = false;
   bool _isOtpSent = false;
   bool _isLoading = false;
   bool _isGoogleLoading = false;
@@ -37,6 +39,56 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
     _otpFocusNode.dispose();
     _countdownTimer?.cancel();
     super.dispose();
+  }
+
+  void _setAuthMode(bool createAccount) {
+    if (_isCreateAccountMode == createAccount) return;
+    _countdownTimer?.cancel();
+    setState(() {
+      _isCreateAccountMode = createAccount;
+      _isOtpSent = false;
+      _otpController.clear();
+      _errorMessage = null;
+    });
+  }
+
+  Future<String?> _resolveExistingPhoneRole(String phone) async {
+    var role = await DI.userRepo.getUserRoleByPhone(phone);
+    if (role == null) {
+      final profile = await DI.userRepo.getCustomerProfileByPhone(phone);
+      if (profile != null) role = 'CUSTOMER';
+    }
+    if (role == null && LocalStorageService.getBool('worker_registered_$phone') == true) {
+      role = 'WORKER';
+    }
+    return role?.toUpperCase();
+  }
+
+  Future<void> _validatePhoneForMode(String phone) async {
+    final existingRole = await _resolveExistingPhoneRole(phone);
+    if (existingRole == 'WORKER') {
+      throw Exception(
+        'Access denied: This phone number is registered as a Worker Partner. Cross-portal access is not allowed — please use Partner Sign-in.',
+      );
+    }
+    if (existingRole == 'ADMIN' || existingRole == 'SUPER_ADMIN' || existingRole == 'FEDERATION_ADMIN') {
+      throw Exception(
+        'Access denied: This phone number is registered as a Cooperative Administrator. Please use the Administrator portal to sign in.',
+      );
+    }
+    if (!_isCreateAccountMode) {
+      if (existingRole == null) {
+        throw Exception(
+          'No Customer account found for +91 $phone. Please tap Create Account to register first.',
+        );
+      }
+    } else {
+      if (existingRole == 'CUSTOMER') {
+        throw Exception(
+          'A Customer account already exists for +91 $phone. Please switch to Sign In.',
+        );
+      }
+    }
   }
 
   void _startCountdown() {
@@ -63,6 +115,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
         if (phone.length != 10) {
           throw Exception('Please enter a valid 10-digit mobile number.');
         }
+        await _validatePhoneForMode(phone);
         await DI.authRepo.sendOtp(phone);
         setState(() {
           _isOtpSent = true;
@@ -78,44 +131,74 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
           throw Exception('Please enter the 6-digit OTP code.');
         }
         final phone = PhoneNumberUtil.cleanIndianPhone(_phoneController.text);
+        if (phone.length != 10) {
+          throw Exception('Please enter a valid 10-digit mobile number.');
+        }
+        final existingRoleBeforeOtp = await _resolveExistingPhoneRole(phone);
+        if (existingRoleBeforeOtp == 'WORKER') {
+          throw Exception(
+            'Access denied: This phone number is registered as a Worker Partner. Cross-portal access is not allowed — please use Partner Sign-in.',
+          );
+        }
+        if (existingRoleBeforeOtp == 'ADMIN' ||
+            existingRoleBeforeOtp == 'SUPER_ADMIN' ||
+            existingRoleBeforeOtp == 'FEDERATION_ADMIN') {
+          throw Exception(
+            'Access denied: This phone number is registered as a Cooperative Administrator. Please use the Administrator portal to sign in.',
+          );
+        }
+
         final isValid = await DI.authRepo.verifyOtp(phone, otp);
         if (isValid) {
           final user = await DI.authRepo.getCurrentUser();
-          final userId = user?.id ?? 'customer_$phone';
+          final fallbackUuid = UuidUtil.toDeterministicUuid('phone_$phone');
+          final userId = user?.id ?? fallbackUuid;
 
-          // Authoritative cross-role protection:
-          // Check if this account is already registered with another role (Worker or Administrator).
+          // Authoritative cross-role & account-existence verification:
           final existingRole = await DI.userRepo.getUserRoleByPhone(phone) ??
-              await DI.authRepo.getUserRole() ??
-              await DI.userRepo.getUserRole(userId);
+              await DI.userRepo.getUserRole(userId) ??
+              existingRoleBeforeOtp;
 
           if (existingRole != null) {
             final upper = existingRole.toUpperCase();
-            if (upper == 'WORKER') {
+            if (upper == 'WORKER' || LocalStorageService.getBool('worker_registered_$phone') == true) {
               await DI.authRepo.logout();
-              throw Exception('Access denied: This phone number is registered as a Worker Partner. Please use the Worker portal to sign in.');
+              throw Exception(
+                'Access denied: This phone number is registered as a Worker Partner. Please use the Worker portal to sign in.',
+              );
             }
             if (upper == 'ADMIN' || upper == 'SUPER_ADMIN' || upper == 'FEDERATION_ADMIN') {
               await DI.authRepo.logout();
-              throw Exception('Access denied: This phone number is registered as a Cooperative Administrator. Please use the Administrator portal to sign in.');
+              throw Exception(
+                'Access denied: This phone number is registered as a Cooperative Administrator. Please use the Administrator portal to sign in.',
+              );
             }
-          }
-
-          if (LocalStorageService.getBool('worker_registered_$phone') == true) {
+            if (_isCreateAccountMode && upper == 'CUSTOMER') {
+              await DI.authRepo.logout();
+              throw Exception(
+                'A Customer account already exists for +91 $phone. Please switch to Sign In.',
+              );
+            }
+          } else if (!_isCreateAccountMode) {
             await DI.authRepo.logout();
-            throw Exception('Access denied: This phone number is registered as a Worker Partner. Please use the Worker portal to sign in.');
+            throw Exception(
+              'No Customer account found for +91 $phone. Please tap Create Account to register first.',
+            );
           }
 
-          // 1. Check if customer already exists (by userId or phone)
-          CustomerProfile? profile = await DI.userRepo.getCustomerProfile(userId);
-          profile ??= await DI.userRepo.getCustomerProfileByPhone(phone);
+          // 1. Load customer profile strictly for this phone / isolated ID
+          CustomerProfile? profile = await DI.userRepo.getCustomerProfileByPhone(phone);
+          if (profile == null && existingRole == 'CUSTOMER') {
+            profile = await DI.userRepo.getCustomerProfile(userId);
+          }
 
           final effectiveUserId = profile?.id ?? userId;
           LocalStorageService.setString('active_session_phone', phone);
           LocalStorageService.setString('active_user_id', effectiveUserId);
+          LocalStorageService.setString('active_customer_id', effectiveUserId);
+          LocalStorageService.setString('user_role_$phone', 'CUSTOMER');
 
-          // 2. If profile does not exist yet, initialize initial record.
-          // If profile exists, ensure user profile record is maintained without wiping out their name.
+          // 2. Persist separate Customer record in public.users without touching other accounts
           try {
             final metaName = (user?.userMetadata?['full_name'] ?? user?.userMetadata?['name'])?.toString().trim();
             final existingRealName = (profile != null && profile.fullName.isNotEmpty && !profile.fullName.startsWith('User '))
@@ -127,34 +210,22 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
               phone: phone,
               fullName: existingRealName,
             );
-            if (user != null && user.id != effectiveUserId) {
-              await DI.userRepo.upsertUserProfile(
-                userId: user.id,
-                role: 'CUSTOMER',
-                phone: phone,
-                fullName: existingRealName,
-              );
-            }
           } catch (e) {
             debugPrint('[CustomerLogin] Upsert non-critical: $e');
           }
 
-          // 3. Determine if profile is already complete (has real name and address)
-          final isComplete = (profile?.isComplete == true) ||
-              await DI.userRepo.isProfileComplete(effectiveUserId) ||
-              await DI.userRepo.isProfileComplete(userId);
+          // 3. Route: new created account -> onboarding; returning complete account -> home
+          final isComplete = !_isCreateAccountMode &&
+              ((profile?.isComplete == true) || await DI.userRepo.isProfileComplete(effectiveUserId));
 
           if (mounted) {
             if (isComplete) {
-              // Existing customer with complete profile -> go directly to home
               Navigator.of(context).pushReplacementNamed('/customer/home');
             } else {
-              // New or incomplete profile -> complete onboarding
               Navigator.of(context).pushReplacementNamed('/customer/onboarding');
             }
           }
-        }
- else {
+        } else {
           throw Exception('Invalid OTP. Please check the code sent to your number.');
         }
       }
@@ -192,13 +263,23 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
       if (user != null) {
         final userId = user.id;
 
-        // Authoritative cross-role protection:
+        // Authoritative cross-role & account-existence protection:
         final existingRole = await DI.userRepo.getUserRole(userId) ??
-            (user.phone != null ? await DI.userRepo.getUserRoleByPhone(user.phone!) : null);
+            (user.phone != null && user.phone!.isNotEmpty
+                ? await DI.userRepo.getUserRoleByPhone(user.phone!)
+                : null);
         if (existingRole != null && existingRole.toUpperCase() != 'CUSTOMER') {
           await DI.authRepo.logout();
           final roleName = existingRole.toUpperCase() == 'WORKER' ? 'Worker Partner' : 'Cooperative Administrator';
           throw Exception('Access denied: This Google account is registered as a $roleName. Please use the corresponding portal to sign in.');
+        }
+        if (!_isCreateAccountMode && existingRole == null) {
+          await DI.authRepo.logout();
+          throw Exception('No Customer account found for this Google account. Please tap Create Account to register first.');
+        }
+        if (_isCreateAccountMode && existingRole?.toUpperCase() == 'CUSTOMER') {
+          await DI.authRepo.logout();
+          throw Exception('A Customer account already exists for this Google account. Please switch to Sign In.');
         }
 
         CustomerProfile? profile = await DI.userRepo.getCustomerProfile(userId);
@@ -562,14 +643,77 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
     );
   }
 
+  Widget _buildAuthModeTabs() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: AppColors.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              key: const Key('customer_sign_in_tab'),
+              onTap: () => _setAuthMode(false),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: !_isCreateAccountMode ? AppColors.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  'Sign In',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: !_isCreateAccountMode ? Colors.white : AppColors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: GestureDetector(
+              key: const Key('customer_create_account_tab'),
+              onTap: () => _setAuthMode(true),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: _isCreateAccountMode ? AppColors.primary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  'Create Account',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: _isCreateAccountMode ? Colors.white : AppColors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildHeadingSection() {
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          _buildAuthModeTabs(),
           Text(
-            _isOtpSent ? 'Verify your number' : 'Enter your mobile number',
+            _isOtpSent
+                ? 'Verify your number'
+                : (_isCreateAccountMode ? 'Create Customer account' : 'Customer Sign-in'),
             style: const TextStyle(
               fontSize: 22,
               fontWeight: FontWeight.w800,
@@ -578,9 +722,11 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
             ),
           ),
           const SizedBox(height: 4),
-          const Text(
-            'We will send a 6-digit one-time password (OTP) to authenticate your account and connect to verified cooperatives.',
-            style: TextStyle(
+          Text(
+            _isCreateAccountMode
+                ? 'Register a dedicated new customer profile with your mobile number and a 6-digit verification OTP.'
+                : 'Sign in with your registered customer mobile number. New users should select Create Account above.',
+            style: const TextStyle(
               fontSize: 13,
               color: AppColors.onSurfaceVariant,
               height: 1.4,
@@ -592,6 +738,9 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
   }
 
   Widget _buildErrorBanner() {
+    final msg = _errorMessage ?? '';
+    final suggestCreate = msg.contains('Create Account');
+    final suggestSignIn = msg.contains('switch to Sign In');
     return Container(
       width: double.infinity,
       margin: const EdgeInsets.only(bottom: 12),
@@ -601,16 +750,36 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.error.withValues(alpha: 0.3)),
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.error_outline, color: AppColors.error, size: 18),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              _errorMessage!,
-              style: const TextStyle(fontSize: 12, color: AppColors.error, fontWeight: FontWeight.w600),
-            ),
+          Row(
+            children: [
+              const Icon(Icons.error_outline, color: AppColors.error, size: 18),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  msg,
+                  style: const TextStyle(fontSize: 12, color: AppColors.error, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
           ),
+          if (suggestCreate || suggestSignIn) ...[
+            const SizedBox(height: 8),
+            GestureDetector(
+              onTap: () => _setAuthMode(suggestCreate),
+              child: Text(
+                suggestCreate ? '→ Switch to Create Account' : '→ Switch to Sign In',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.primary,
+                  decoration: TextDecoration.underline,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1000,7 +1169,9 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Text(
-                    _isOtpSent ? 'Verify & Continue' : 'Send Verification OTP',
+                    _isOtpSent
+                        ? (_isCreateAccountMode ? 'Verify & Create Account' : 'Verify & Continue')
+                        : (_isCreateAccountMode ? 'Send OTP & Create Account' : 'Send Verification OTP'),
                     style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(width: 8),

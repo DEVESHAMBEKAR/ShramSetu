@@ -105,6 +105,34 @@ class AppConfig {
 
   static bool get isFirebaseOtpEnabled => otpProvider == 'firebase';
 
+  /// Public Razorpay Checkout Key ID (never store or expose RAZORPAY_KEY_SECRET in client app)
+  static String get razorpayKeyId {
+    if (dotenv.isInitialized && (dotenv.env['RAZORPAY_KEY_ID'] ?? '').trim().isNotEmpty) {
+      return dotenv.env['RAZORPAY_KEY_ID']!.trim();
+    }
+    const envVal = String.fromEnvironment('RAZORPAY_KEY_ID', defaultValue: '');
+    return envVal.trim();
+  }
+
+  /// CARTO Basemaps API key loaded from runtime .env or --dart-define.
+  static String get cartoApiKey {
+    if (dotenv.isInitialized && (dotenv.env['CARTO_API_KEY'] ?? '').trim().isNotEmpty) {
+      return dotenv.env['CARTO_API_KEY']!.trim();
+    }
+    const envVal = String.fromEnvironment('CARTO_API_KEY', defaultValue: '');
+    return envVal.trim();
+  }
+
+  /// Returns an authenticated CARTO Voyager tile URL when configured, or falls
+  /// back to OpenStreetMap standard tiles so the "API KEY REQUIRED" tile never shows.
+  static String cartoVoyagerTileUrl(int z, int x, int y, {String subdomain = 'a'}) {
+    final key = cartoApiKey;
+    if (key.isEmpty) {
+      return 'https://tile.openstreetmap.org/$z/$x/$y.png';
+    }
+    return 'https://$subdomain.basemaps.cartocdn.com/rastertiles/voyager/$z/$x/$y.png?key=${Uri.encodeQueryComponent(key)}';
+  }
+
   /// Whether to disable reCAPTCHA app verification on Web (uses Firebase Test Phone Numbers)
   static bool get disableFirebaseRecaptcha {
     if (dotenv.isInitialized && dotenv.env['FIREBASE_DISABLE_RECAPTCHA'] != null) {

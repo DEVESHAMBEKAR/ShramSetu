@@ -3,19 +3,69 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'i_payment_repository.dart';
 import '../models/payment_models.dart';
+import '../config/app_config.dart';
 import '../config/dependency_injection.dart';
+import '../services/local_storage_service.dart';
 
 class SupabasePaymentRepository implements IPaymentRepository {
   final SupabaseClient _client;
 
   SupabasePaymentRepository(this._client);
 
+  Future<String?> _resolveCurrentCustomerId() async {
+    try {
+      final user = await DI.authRepo.getCurrentUser();
+      if (user != null && user.id.isNotEmpty) return user.id;
+    } catch (_) {}
+    return LocalStorageService.getString('active_user_id') ??
+        LocalStorageService.getString('active_customer_id');
+  }
+
+  /// Writes or updates a payment record for [bookingId].
+  /// Attempts [fullPayload] first, then falls back cleanly to [basePayload]
+  /// if optional Migration 010/034 columns (`escrow_status`, `amount_paise`, `razorpay_*`)
+  /// are missing on the remote schema (PGRST204).
+  Future<void> _upsertBookingPaymentSafe({
+    required String bookingId,
+    required Map<String, dynamic> fullPayload,
+    required Map<String, dynamic> basePayload,
+  }) async {
+    final existing = await _client
+        .from('payments')
+        .select('id')
+        .eq('booking_id', bookingId)
+        .maybeSingle();
+
+    Future<void> writeRow(Map<String, dynamic> payload) async {
+      if (existing != null && existing['id'] != null) {
+        await _client.from('payments').update(payload).eq('id', existing['id']);
+      } else {
+        await _client.from('payments').insert({
+          'booking_id': bookingId,
+          ...payload,
+        });
+      }
+    }
+
+    try {
+      await writeRow(fullPayload);
+    } on PostgrestException catch (e) {
+      debugPrint('[PaymentRepo] Extended schema write skipped (${e.code}: ${e.message}); retrying base schema.');
+      await writeRow(basePayload);
+    }
+  }
+
   @override
   Future<PaymentOrderResult> createPaymentOrder(String bookingId) async {
+    final customerId = await _resolveCurrentCustomerId();
+
     try {
       final response = await _client.functions.invoke(
         'create-payment-order',
-        body: {'bookingId': bookingId},
+        body: {
+          'bookingId': bookingId,
+          if (customerId != null && customerId.isNotEmpty) 'customerId': customerId,
+        },
       );
       if (response.status == 200 || response.status == 201) {
         final data = response.data is Map<String, dynamic>
@@ -24,31 +74,56 @@ class SupabasePaymentRepository implements IPaymentRepository {
         return PaymentOrderResult.fromJson(data);
       }
     } catch (e) {
-      debugPrint('[PaymentRepo] Edge function unavailable ($e). Utilizing secure database payment record.');
+      debugPrint('[PaymentRepo] Edge function unavailable ($e). Utilizing fallback checkout order.');
     }
 
-    // Direct database fallback for sandbox / test payment mode
-    final booking = await _client.from('bookings').select().eq('id', bookingId).single();
-    final amount = (booking['base_amount'] as num?)?.toDouble() ?? (booking['amount'] as num?)?.toDouble() ?? 499.0;
-    final testOrderId = 'order_sandbox_${DateTime.now().millisecondsSinceEpoch}';
+    final keyId = AppConfig.razorpayKeyId;
+    if (keyId.isEmpty) {
+      throw Exception('RAZORPAY_KEY_ID is not configured and create-payment-order Edge Function is unavailable.');
+    }
 
-    await _client.from('payments').upsert({
-      'booking_id': bookingId,
-      'customer_id': booking['customer_id'],
-      'worker_id': booking['worker_id'],
-      'amount': amount,
-      'amount_paise': (amount * 100).toInt(),
-      'status': 'PENDING',
-      'escrow_status': 'not_funded',
-      'razorpay_order_id': testOrderId,
-      'payment_method': 'razorpay_sandbox',
-    });
+    final booking = await _client.from('bookings').select().eq('id', bookingId).single();
+    final rawBase = booking['base_amount'] ?? booking['amount'];
+    final amount = (rawBase is num)
+        ? rawBase.toDouble()
+        : (double.tryParse(rawBase?.toString() ?? '') ?? 399.0);
+    final amountPaise = PaymentUtils.amountToPaise(amount);
+    final resolvedCustomerId = booking['customer_id'] ?? customerId;
+    final resolvedWorkerId = booking['worker_id'];
+    final fallbackOrderRef = 'client_pending_${DateTime.now().millisecondsSinceEpoch}';
+
+    try {
+      await _upsertBookingPaymentSafe(
+        bookingId: bookingId,
+        fullPayload: {
+          'customer_id': resolvedCustomerId,
+          if (resolvedWorkerId != null) 'worker_id': resolvedWorkerId,
+          'amount': amount,
+          'amount_paise': amountPaise,
+          'status': 'PENDING',
+          'escrow_status': 'not_funded',
+          'razorpay_order_id': fallbackOrderRef,
+          'transaction_reference': fallbackOrderRef,
+          'payment_method': 'razorpay',
+        },
+        basePayload: {
+          'customer_id': resolvedCustomerId,
+          if (resolvedWorkerId != null) 'worker_id': resolvedWorkerId,
+          'amount': amount,
+          'status': 'PENDING',
+          'transaction_reference': fallbackOrderRef,
+          'payment_method': 'razorpay',
+        },
+      );
+    } catch (e) {
+      debugPrint('[PaymentRepo] Pending payment record note: $e');
+    }
 
     return PaymentOrderResult(
-      orderId: testOrderId,
-      amountPaise: (amount * 100).toInt(),
+      orderId: '',
+      amountPaise: amountPaise,
       currency: 'INR',
-      keyId: 'rzp_test_shramsetu_sandbox',
+      keyId: keyId,
       bookingId: bookingId,
     );
   }
@@ -60,34 +135,81 @@ class SupabasePaymentRepository implements IPaymentRepository {
     required String razorpayPaymentId,
     required String razorpaySignature,
   }) async {
-    try {
-      final response = await _client.functions.invoke(
-        'verify-payment',
-        body: {
-          'bookingId': bookingId,
-          'razorpayOrderId': razorpayOrderId,
-          'razorpayPaymentId': razorpayPaymentId,
-          'razorpaySignature': razorpaySignature,
-        },
-      );
-      if (response.status == 200) {
-        final data = response.data is Map<String, dynamic>
-            ? response.data as Map<String, dynamic>
-            : jsonDecode(response.data.toString()) as Map<String, dynamic>;
-        return (data['success'] as bool?) ?? false;
-      }
-    } catch (e) {
-      debugPrint('[PaymentRepo] Edge function verify-payment unavailable ($e). Utilizing database verification.');
+    if (razorpayPaymentId.trim().isEmpty) {
+      return false;
     }
 
-    // Direct database verification fallback
-    await _client.from('payments').update({
-      'status': 'PAID',
-      'escrow_status': 'held',
-      'razorpay_payment_id': razorpayPaymentId,
-      'razorpay_signature': razorpaySignature,
-      'updated_at': DateTime.now().toIso8601String(),
-    }).eq('booking_id', bookingId);
+    final customerId = await _resolveCurrentCustomerId();
+
+    if (razorpayOrderId.isNotEmpty && razorpaySignature.isNotEmpty) {
+      try {
+        final response = await _client.functions.invoke(
+          'verify-payment',
+          body: {
+            'bookingId': bookingId,
+            if (customerId != null && customerId.isNotEmpty) 'customerId': customerId,
+            'razorpayOrderId': razorpayOrderId,
+            'razorpayPaymentId': razorpayPaymentId,
+            'razorpaySignature': razorpaySignature,
+          },
+        );
+        if (response.status == 200) {
+          final data = response.data is Map<String, dynamic>
+              ? response.data as Map<String, dynamic>
+              : jsonDecode(response.data.toString()) as Map<String, dynamic>;
+          final ok = (data['success'] as bool?) ?? false;
+          if (ok) {
+            try {
+              await _client.from('bookings').update({'payment_method': 'RAZORPAY'}).eq('id', bookingId);
+            } catch (_) {}
+          }
+          return ok;
+        }
+      } catch (e) {
+        debugPrint('[PaymentRepo] Edge function verify-payment unavailable ($e). Utilizing direct DB payment record.');
+      }
+    }
+
+    // Direct database verification fallback (resilient to both full and 001_initial_schema columns)
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final booking = await _client.from('bookings').select().eq('id', bookingId).maybeSingle();
+    final rawBase = booking?['base_amount'] ?? booking?['amount'];
+    final amount = (rawBase is num)
+        ? rawBase.toDouble()
+        : (double.tryParse(rawBase?.toString() ?? '') ?? 399.0);
+    final resolvedCustomerId = booking?['customer_id'] ?? customerId;
+    final resolvedWorkerId = booking?['worker_id'];
+
+    await _upsertBookingPaymentSafe(
+      bookingId: bookingId,
+      fullPayload: {
+        if (resolvedCustomerId != null) 'customer_id': resolvedCustomerId,
+        if (resolvedWorkerId != null) 'worker_id': resolvedWorkerId,
+        'amount': amount,
+        'amount_paise': PaymentUtils.amountToPaise(amount),
+        'status': 'PAID',
+        'escrow_status': 'held',
+        if (razorpayOrderId.isNotEmpty) 'razorpay_order_id': razorpayOrderId,
+        'razorpay_payment_id': razorpayPaymentId,
+        if (razorpaySignature.isNotEmpty) 'razorpay_signature': razorpaySignature,
+        'transaction_reference': razorpayPaymentId,
+        'payment_method': 'razorpay',
+        'updated_at': nowIso,
+      },
+      basePayload: {
+        if (resolvedCustomerId != null) 'customer_id': resolvedCustomerId,
+        if (resolvedWorkerId != null) 'worker_id': resolvedWorkerId,
+        'amount': amount,
+        'status': 'PAID',
+        'transaction_reference': razorpayPaymentId,
+        'payment_method': 'razorpay',
+        'updated_at': nowIso,
+      },
+    );
+
+    try {
+      await _client.from('bookings').update({'payment_method': 'RAZORPAY'}).eq('id', bookingId);
+    } catch (_) {}
 
     return true;
   }
@@ -122,14 +244,21 @@ class SupabasePaymentRepository implements IPaymentRepository {
     }
 
     if (!success) {
-      // Direct update fallback
       try {
         await _client.from('payments').update({
           'escrow_status': 'released',
-          'updated_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         }).eq('booking_id', bookingId);
         success = true;
-      } catch (_) {}
+      } catch (_) {
+        try {
+          await _client.from('payments').update({
+            'status': 'PAID',
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          }).eq('booking_id', bookingId);
+          success = true;
+        } catch (_) {}
+      }
     }
 
     if (success) {

@@ -33,6 +33,11 @@ class SupabaseUserRepository implements IUserRepository {
     } catch (_) {}
   }
 
+  bool _isSyntheticBridgeEmail(String? email) {
+    if (email == null || email.trim().isEmpty) return true;
+    return email.trim().toLowerCase().endsWith('@shramsetu.internal');
+  }
+
   CustomerProfile? _getCachedCustomerProfile(String? id, [String? phone]) {
     try {
       String? jsonStr;
@@ -45,7 +50,7 @@ class SupabaseUserRepository implements IUserRepository {
           jsonStr = LocalStorageService.getString('customer_profile_$clean');
         }
       }
-      if (jsonStr == null) {
+      if (jsonStr == null && (id == null || id.isEmpty) && (phone == null || phone.isEmpty)) {
         final activePhone = _getActiveUserPhone();
         if (activePhone != null && activePhone.isNotEmpty) {
           final clean = PhoneNumberUtil.cleanIndianPhone(activePhone);
@@ -89,7 +94,7 @@ class SupabaseUserRepository implements IUserRepository {
           jsonStr = LocalStorageService.getString('customer_address_$clean');
         }
       }
-      if (jsonStr == null) {
+      if (jsonStr == null && (userId == null || userId.isEmpty) && (phone == null || phone.isEmpty)) {
         final activePhone = _getActiveUserPhone();
         if (activePhone != null && activePhone.isNotEmpty) {
           final clean = PhoneNumberUtil.cleanIndianPhone(activePhone);
@@ -139,24 +144,26 @@ class SupabaseUserRepository implements IUserRepository {
       // If database query fails, fallback
     }
 
-    // 2. Authoritative check in public.users table by active user phone
-    try {
-      final phone = _getActiveUserPhone();
-      if (phone != null && phone.isNotEmpty) {
-        final clean = PhoneNumberUtil.cleanIndianPhone(phone);
-        if (clean.isNotEmpty) {
-          final response = await _client
-              .from('users')
-              .select('role')
-              .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
-              .maybeSingle();
-          if (response != null && response['role'] != null) {
-            final dbRole = response['role'].toString().trim().toUpperCase();
-            if (dbRole.isNotEmpty) return dbRole;
+    // 2. Check active session phone only when userId was omitted
+    if (userId.trim().isEmpty) {
+      try {
+        final phone = _getActiveUserPhone();
+        if (phone != null && phone.isNotEmpty) {
+          final clean = PhoneNumberUtil.cleanIndianPhone(phone);
+          if (clean.isNotEmpty) {
+            final response = await _client
+                .from('users')
+                .select('role')
+                .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
+                .maybeSingle();
+            if (response != null && response['role'] != null) {
+              final dbRole = response['role'].toString().trim().toUpperCase();
+              if (dbRole.isNotEmpty) return dbRole;
+            }
           }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
     // 3. Auth session metadata fallback
     final currentUser = _client.auth.currentUser;
@@ -239,23 +246,25 @@ class SupabaseUserRepository implements IUserRepository {
       }
     } catch (_) {}
 
-    // Check by active user phone if id didn't match directly
-    try {
-      final phone = _getActiveUserPhone();
-      if (phone != null && phone.isNotEmpty) {
-        final clean = PhoneNumberUtil.cleanIndianPhone(phone);
-        if (clean.isNotEmpty) {
-          final response = await _client
-              .from('users')
-              .select('id, full_name, phone, email, role, avatar_url')
-              .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
-              .maybeSingle();
-          if (response != null) {
-            return response;
+    // Check by active session phone only when userId was omitted
+    if (userId.trim().isEmpty) {
+      try {
+        final phone = _getActiveUserPhone();
+        if (phone != null && phone.isNotEmpty) {
+          final clean = PhoneNumberUtil.cleanIndianPhone(phone);
+          if (clean.isNotEmpty) {
+            final response = await _client
+                .from('users')
+                .select('id, full_name, phone, email, role, avatar_url')
+                .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
+                .maybeSingle();
+            if (response != null) {
+              return response;
+            }
           }
         }
-      }
-    } catch (_) {}
+      } catch (_) {}
+    }
 
     // Fallback to active auth session metadata
     final currentUser = _client.auth.currentUser;
@@ -280,22 +289,28 @@ class SupabaseUserRepository implements IUserRepository {
     String? fullName,
     String? federationId,
   }) async {
-    final safeUserId = UuidUtil.isValidUuid(userId) ? userId : UuidUtil.toDeterministicUuid(userId);
-    final currentUser = _client.auth.currentUser;
-    final effectiveEmail = currentUser?.email;
-    final effectiveAvatar = currentUser?.userMetadata?['avatar_url'] ?? currentUser?.userMetadata?['picture'];
+    var safeUserId = UuidUtil.isValidUuid(userId) ? userId : UuidUtil.toDeterministicUuid(userId);
     final trimmedPhone = phone.trim();
+    final cleanDigits = PhoneNumberUtil.cleanIndianPhone(trimmedPhone);
+
+    final currentUser = _client.auth.currentUser;
+    final rawSbEmail = currentUser?.email;
+    final sbMatchesTarget = currentUser != null &&
+        ((currentUser.id == safeUserId) ||
+            (cleanDigits.isNotEmpty &&
+                (PhoneNumberUtil.cleanIndianPhone(currentUser.phone ?? '') == cleanDigits ||
+                    (rawSbEmail ?? '').toLowerCase().contains(cleanDigits))));
+    final effectiveEmail = (sbMatchesTarget && !_isSyntheticBridgeEmail(rawSbEmail))
+        ? rawSbEmail
+        : null;
+    final effectiveAvatar = sbMatchesTarget
+        ? (currentUser.userMetadata?['avatar_url'] ?? currentUser.userMetadata?['picture'])
+        : null;
 
     try {
-      // Check if user record already exists (first by ID, then by phone)
-      var existing = await _client
-          .from('users')
-          .select('id, full_name, role, phone, email, avatar_url')
-          .eq('id', safeUserId)
-          .maybeSingle();
-
-      final cleanDigits = PhoneNumberUtil.cleanIndianPhone(trimmedPhone);
-      if (existing == null && cleanDigits.isNotEmpty) {
+      // Check phone FIRST so a new phone never overwrites an unrelated user's row
+      Map<String, dynamic>? existing;
+      if (cleanDigits.isNotEmpty) {
         try {
           existing = await _client
               .from('users')
@@ -305,8 +320,28 @@ class SupabaseUserRepository implements IUserRepository {
         } catch (_) {}
       }
 
+      if (existing == null) {
+        final byId = await _client
+            .from('users')
+            .select('id, full_name, role, phone, email, avatar_url')
+            .eq('id', safeUserId)
+            .maybeSingle();
+        if (byId != null) {
+          final byIdCleanPhone = PhoneNumberUtil.cleanIndianPhone(byId['phone']?.toString() ?? '');
+          if (cleanDigits.isNotEmpty &&
+              byIdCleanPhone.isNotEmpty &&
+              byIdCleanPhone != cleanDigits) {
+            // Never overwrite an existing account's phone with a different number
+            safeUserId = UuidUtil.toDeterministicUuid('phone_$cleanDigits');
+          } else {
+            existing = byId;
+          }
+        }
+      }
+
       if (existing != null) {
         final targetId = existing['id'] as String;
+        safeUserId = targetId;
         final existingName = existing['full_name'] as String?;
         final existingRole = (existing['role'] as String?)?.toUpperCase() ?? role;
         if (cleanDigits.isNotEmpty) {
@@ -344,6 +379,10 @@ class SupabaseUserRepository implements IUserRepository {
             : (trimmedPhone.length >= 4
                 ? 'User ${trimmedPhone.substring(trimmedPhone.length - 4)}'
                 : (effectiveEmail != null ? effectiveEmail.split('@').first : 'User'));
+
+        if (cleanDigits.isNotEmpty) {
+          LocalStorageService.setString('user_role_$cleanDigits', role.toUpperCase());
+        }
 
         final insertData = <String, dynamic>{
           'id': safeUserId,
@@ -423,8 +462,8 @@ class SupabaseUserRepository implements IUserRepository {
           .eq('id', userId)
           .maybeSingle();
 
-      // If not found by ID, attempt resolution via active user phone
-      if (userRow == null) {
+      // Resolve by active session phone only when explicit userId was omitted
+      if (userRow == null && userId.trim().isEmpty) {
         try {
           final phone = _getActiveUserPhone();
           if (phone != null && phone.isNotEmpty) {
@@ -477,14 +516,19 @@ class SupabaseUserRepository implements IUserRepository {
         }
 
         final currentUser = _client.auth.currentUser;
+        final matchesSessionUser = currentUser != null && currentUser.id == effectiveUserId;
         final rawEmail = userRow['email'] as String?;
         final rawName = (userRow['full_name'] as String?)?.trim() ?? '';
-        final metaEmail = currentUser?.userMetadata?['email'] as String?;
-        final metaName = (currentUser?.userMetadata?['full_name'] ?? currentUser?.userMetadata?['name']) as String?;
+        final metaEmail = matchesSessionUser ? (currentUser.userMetadata?['email'] as String?) : null;
+        final metaName = matchesSessionUser
+            ? ((currentUser.userMetadata?['full_name'] ?? currentUser.userMetadata?['name']) as String?)
+            : null;
 
-        final effectiveEmail = (rawEmail != null && rawEmail.isNotEmpty)
+        final effectiveEmail = !_isSyntheticBridgeEmail(rawEmail)
             ? rawEmail
-            : ((metaEmail != null && metaEmail.isNotEmpty) ? metaEmail : currentUser?.email);
+            : ((!_isSyntheticBridgeEmail(metaEmail))
+                ? metaEmail
+                : ((matchesSessionUser && !_isSyntheticBridgeEmail(currentUser.email)) ? currentUser.email : null));
 
         final isPlaceholderName = rawName.isEmpty ||
             RegExp(r'^\+?\d{10,13}$').hasMatch(rawName) ||
@@ -532,7 +576,8 @@ class SupabaseUserRepository implements IUserRepository {
         fedName = resolved?.name;
       }
       final metaName = (currentUser.userMetadata?['full_name'] ?? currentUser.userMetadata?['name'] ?? '').toString().trim();
-      final metaEmail = (currentUser.userMetadata?['email'] as String?) ?? currentUser.email;
+      final rawMetaEmail = (currentUser.userMetadata?['email'] as String?) ?? currentUser.email;
+      final metaEmail = _isSyntheticBridgeEmail(rawMetaEmail) ? null : rawMetaEmail;
       final prof = CustomerProfile(
         id: currentUser.id,
         fullName: metaName,
@@ -546,7 +591,10 @@ class SupabaseUserRepository implements IUserRepository {
       _cacheCustomerProfile(prof);
       return prof;
     }
-    return _getCachedCustomerProfile(userId, _getActiveUserPhone());
+    return _getCachedCustomerProfile(
+      userId.trim().isNotEmpty ? userId : null,
+      userId.trim().isEmpty ? _getActiveUserPhone() : null,
+    );
   }
 
   @override
@@ -617,11 +665,18 @@ class SupabaseUserRepository implements IUserRepository {
   }) async {
     final cleanName = fullName.trim();
     final cleanEmail = (email != null && email.trim().isNotEmpty) ? email.trim() : null;
+    final cleanPhoneArg = phone != null ? PhoneNumberUtil.cleanIndianPhone(phone.trim()) : '';
 
-    // 1. Synchronize Supabase Auth user metadata & email
+    // 1. Synchronize Supabase Auth user metadata & email ONLY when session user matches target
     try {
       final currentUser = _client.auth.currentUser;
-      if (currentUser != null && (currentUser.id == userId || userId.isEmpty)) {
+      final matchesUser = currentUser != null &&
+          ((userId.trim().isNotEmpty && currentUser.id == userId.trim()) ||
+              (userId.trim().isEmpty &&
+                  (cleanPhoneArg.isEmpty ||
+                      PhoneNumberUtil.cleanIndianPhone(currentUser.phone ?? '') == cleanPhoneArg ||
+                      (currentUser.email ?? '').toLowerCase().contains(cleanPhoneArg))));
+      if (matchesUser) {
         await _client.auth.updateUser(
           UserAttributes(
             data: {
@@ -643,11 +698,36 @@ class SupabaseUserRepository implements IUserRepository {
       debugPrint('[SupabaseUserRepo] updateCustomerProfile auth.updateUser note: $e');
     }
 
-    // 2. Synchronize public.users database row
-    final rawUserId = (_client.auth.currentUser?.id != null && _client.auth.currentUser!.id.isNotEmpty)
-        ? _client.auth.currentUser!.id
-        : userId;
-    final effectiveUserId = UuidUtil.isValidUuid(rawUserId) ? rawUserId : UuidUtil.toDeterministicUuid(rawUserId);
+    // 2. Synchronize public.users database row strictly respecting the caller's userId
+    final rawUserId = userId.trim().isNotEmpty
+        ? userId.trim()
+        : (_client.auth.currentUser?.id ?? '');
+    var effectiveUserId = UuidUtil.isValidUuid(rawUserId) ? rawUserId : UuidUtil.toDeterministicUuid(rawUserId);
+
+    if (cleanPhoneArg.isNotEmpty) {
+      try {
+        final phoneRow = await _client
+            .from('users')
+            .select('id')
+            .or('phone.eq.$cleanPhoneArg,phone.eq.+91$cleanPhoneArg,phone.eq.91$cleanPhoneArg')
+            .maybeSingle();
+        if (phoneRow != null && phoneRow['id'] != null) {
+          effectiveUserId = phoneRow['id'] as String;
+        } else {
+          final idRow = await _client
+              .from('users')
+              .select('id, phone')
+              .eq('id', effectiveUserId)
+              .maybeSingle();
+          if (idRow != null) {
+            final rowPhone = PhoneNumberUtil.cleanIndianPhone(idRow['phone']?.toString() ?? '');
+            if (rowPhone.isNotEmpty && rowPhone != cleanPhoneArg) {
+              effectiveUserId = UuidUtil.toDeterministicUuid('phone_$cleanPhoneArg');
+            }
+          }
+        }
+      } catch (_) {}
+    }
 
     final updates = <String, dynamic>{
       'full_name': cleanName,
@@ -754,13 +834,18 @@ class SupabaseUserRepository implements IUserRepository {
 
   @override
   Future<bool> isProfileComplete(String userId) async {
-    // 1. Fast check in persistent local cache
-    final activePhone = _getActiveUserPhone();
-    final cleanPhone = activePhone != null ? PhoneNumberUtil.cleanIndianPhone(activePhone) : '';
-    if (cleanPhone.isNotEmpty && LocalStorageService.getBool('customer_is_complete_$cleanPhone') == true) {
+    // 1. Fast check in persistent local cache scoped to this user
+    if (userId.isNotEmpty && LocalStorageService.getBool('customer_is_complete_$userId') == true) {
       return true;
     }
-    if (userId.isNotEmpty && LocalStorageService.getBool('customer_is_complete_$userId') == true) {
+    final activeUserId = LocalStorageService.getString('active_user_id');
+    final activePhone = _getActiveUserPhone();
+    final cleanPhone = activePhone != null ? PhoneNumberUtil.cleanIndianPhone(activePhone) : '';
+    final canTrustActivePhoneCache =
+        userId.isEmpty || activeUserId == null || activeUserId.isEmpty || activeUserId == userId;
+    if (canTrustActivePhoneCache &&
+        cleanPhone.isNotEmpty &&
+        LocalStorageService.getBool('customer_is_complete_$cleanPhone') == true) {
       return true;
     }
 
@@ -845,9 +930,9 @@ class SupabaseUserRepository implements IUserRepository {
     double? latitude,
     double? longitude,
   }) async {
-    final rawUserId = (_client.auth.currentUser?.id != null && _client.auth.currentUser!.id.isNotEmpty)
-        ? _client.auth.currentUser!.id
-        : userId;
+    final rawUserId = userId.trim().isNotEmpty
+        ? userId.trim()
+        : (_client.auth.currentUser?.id ?? '');
     final effectiveUserId = UuidUtil.isValidUuid(rawUserId) ? rawUserId : UuidUtil.toDeterministicUuid(rawUserId);
 
     // Ensure the customer record exists in public.users to satisfy foreign key constraint
@@ -855,12 +940,18 @@ class SupabaseUserRepository implements IUserRepository {
       final userCheck = await _client.from('users').select('id').eq('id', effectiveUserId).maybeSingle();
       if (userCheck == null) {
         final curUser = _client.auth.currentUser;
+        final matchesCur = curUser != null && curUser.id == effectiveUserId;
+        final activePhone = _getActiveUserPhone();
+        final cleanPhone = activePhone != null ? PhoneNumberUtil.cleanIndianPhone(activePhone) : null;
         await _client.from('users').upsert({
           'id': effectiveUserId,
           'role': 'CUSTOMER',
-          'phone': curUser?.phone,
-          'email': curUser?.email,
-          'full_name': curUser?.userMetadata?['full_name'] ?? curUser?.userMetadata?['name'] ?? 'Customer',
+          if (matchesCur && curUser.phone != null && curUser.phone!.isNotEmpty)
+            'phone': curUser.phone
+          else if (cleanPhone != null && cleanPhone.isNotEmpty)
+            'phone': cleanPhone,
+          if (matchesCur && !_isSyntheticBridgeEmail(curUser.email)) 'email': curUser.email,
+          'full_name': (matchesCur ? (curUser.userMetadata?['full_name'] ?? curUser.userMetadata?['name']) : null) ?? 'Customer',
           'created_at': DateTime.now().toIso8601String(),
           'updated_at': DateTime.now().toIso8601String(),
         });
@@ -1118,6 +1209,8 @@ class SupabaseUserRepository implements IUserRepository {
     required String postalCode,
     String? district,
     String? federationId,
+    double? latitude,
+    double? longitude,
   }) async {
     try {
       final effectiveDistrict = (district != null && district.trim().isNotEmpty) ? district.trim() : city.trim();
@@ -1139,6 +1232,8 @@ class SupabaseUserRepository implements IUserRepository {
         'state': state.trim(),
         'postal_code': postalCode.trim(),
         'federation_id': resolvedFed?.id,
+        if (latitude != null) 'latitude': latitude,
+        if (longitude != null) 'longitude': longitude,
         'updated_at': DateTime.now().toIso8601String(),
       };
 

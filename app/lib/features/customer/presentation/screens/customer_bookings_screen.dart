@@ -612,60 +612,67 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                     ),
                   ],
                 ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        side: const BorderSide(color: AppColors.outlineVariant),
-                        shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        minimumSize: const Size(0, 36),
-                      ),
-                      onPressed: () => _openBookingDetail(booking),
-                      icon: const Icon(Icons.receipt_long, size: 15, color: AppColors.civicNavy),
-                      label: Text(
-                        'Details'.tr(),
-                        style: AppTypography.labelSm.copyWith(color: AppColors.civicNavy, fontWeight: FontWeight.bold),
-                      ),
+                const SizedBox(width: 8),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: AppColors.outlineVariant),
+                            shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            minimumSize: const Size(0, 36),
+                          ),
+                          onPressed: () => _openBookingDetail(booking),
+                          icon: const Icon(Icons.receipt_long, size: 15, color: AppColors.civicNavy),
+                          label: Text(
+                            'Details'.tr(),
+                            style: AppTypography.labelSm.copyWith(color: AppColors.civicNavy, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        if (isLive)
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.civicNavy,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              minimumSize: const Size(0, 36),
+                              elevation: 0,
+                            ),
+                            onPressed: () => _openLiveTracking(bookingId),
+                            icon: const Icon(Icons.navigation, size: 15, color: AppColors.terracottaSaffron),
+                            label: Text('Track Partner'.tr(), style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
+                          )
+                        else if (status.toLowerCase() == 'completed')
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.surfaceContainerHigh,
+                              foregroundColor: AppColors.primary,
+                              elevation: 0,
+                              shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              minimumSize: const Size(0, 36),
+                            ),
+                            onPressed: () {
+                              ReviewRatingModal.show(
+                                context,
+                                bookingId: bookingId,
+                                workerName: workerName,
+                                serviceName: serviceName,
+                              );
+                            },
+                            icon: const Icon(Icons.star_rounded, size: 16, color: AppColors.starRating),
+                            label: Text('Rate'.tr(), style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
+                          ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    if (isLive)
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.civicNavy,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          minimumSize: const Size(0, 36),
-                          elevation: 0,
-                        ),
-                        onPressed: () => _openLiveTracking(bookingId),
-                        icon: const Icon(Icons.navigation, size: 15, color: AppColors.terracottaSaffron),
-                        label: Text('Track Partner'.tr(), style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
-                      )
-                    else if (status.toLowerCase() == 'completed')
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.surfaceContainerHigh,
-                          foregroundColor: AppColors.primary,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          minimumSize: const Size(0, 36),
-                        ),
-                        onPressed: () {
-                          ReviewRatingModal.show(
-                            context,
-                            bookingId: bookingId,
-                            workerName: workerName,
-                            serviceName: serviceName,
-                          );
-                        },
-                        icon: const Icon(Icons.star_rounded, size: 16, color: AppColors.starRating),
-                        label: Text('Rate'.tr(), style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
-                      ),
-                  ],
+                  ),
                 ),
               ],
             ),

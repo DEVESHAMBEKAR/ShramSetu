@@ -326,10 +326,23 @@ class IndiaGeographyService {
 
   /// Match a freeform district string to an official district in a state
   static String matchDistrict(String? stateName, String raw) {
-    final clean = raw.trim().toLowerCase();
+    final clean = raw
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'\s+(sub-?district|district|taluka|tahsil)$'), '')
+        .trim();
     if (clean == 'ahilyanagar') return 'Ahmednagar';
     if (clean == 'aurangabad') return 'Chhatrapati Sambhajinagar';
     if (clean == 'dharashiv') return 'Osmanabad';
+    if (clean == 'haveli' ||
+        clean == 'mulshi' ||
+        clean == 'maval' ||
+        clean == 'baramati' ||
+        clean.contains('pimpri')) {
+      return 'Pune';
+    }
+    if (clean == 'kalyan' || clean == 'ulhasnagar' || clean == 'dombivli') return 'Thane';
+    if (clean == 'vasai' || clean == 'virar') return 'Palghar';
     final dList = getDistricts(stateName);
     for (final dist in dList) {
       if (dist.toLowerCase() == clean) return dist;

@@ -21,14 +21,18 @@ class _WorkerJobRequestsScreenState extends State<WorkerJobRequestsScreen> {
   @override
   void initState() {
     super.initState();
-    _refresh();
+    _jobsFuture = DI.workerRepo.getWorkerBookings();
     _jobsSub = DI.workerRepo.watchWorkerBookings().listen(
-      (_) {
-        if (mounted) _refresh();
+      (jobs) {
+        if (mounted) {
+          setState(() {
+            _jobsFuture = Future.value(jobs);
+          });
+        }
       },
       onError: (_) {},
     );
-    _pollingTimer = Timer.periodic(const Duration(seconds: 3), (_) {
+    _pollingTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted) _refresh();
     });
   }

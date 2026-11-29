@@ -4,34 +4,11 @@ import 'dart:convert';
 import 'dart:html' as html;
 import 'dart:ui_web' as ui_web;
 import 'package:flutter/material.dart';
+import '../../../core/config/app_config.dart';
 import 'web_map_platform.dart';
 
-bool _isFactoryRegistered = false;
-double _activeLat = 18.5204;
-double _activeLng = 73.8567;
+int _viewCounter = 0;
 html.IFrameElement? _activeIframe;
-const String _leafletViewType = 'shramsetu-leaflet-map-view';
-
-void _ensureFactoryRegistered() {
-  if (_isFactoryRegistered) return;
-  _isFactoryRegistered = true;
-
-  ui_web.platformViewRegistry.registerViewFactory(
-    _leafletViewType,
-    (int viewId) {
-      final iframe = html.IFrameElement()
-        ..id = 'shramsetu_map_iframe'
-        ..src = 'leaflet_map_picker.html?lat=$_activeLat&lng=$_activeLng'
-        ..style.border = 'none'
-        ..style.width = '100%'
-        ..style.height = '100%'
-        ..setAttribute('allow', 'geolocation');
-
-      _activeIframe = iframe;
-      return iframe;
-    },
-  );
-}
 
 Widget buildInteractiveWebMapView({
   required double initialLat,
@@ -79,21 +56,40 @@ class _WebMapWidget extends StatefulWidget {
 }
 
 class _WebMapWidgetState extends State<_WebMapWidget> {
+  late final String _viewType;
+  html.IFrameElement? _iframe;
   StreamSubscription<html.MessageEvent>? _messageSubscription;
+  double _lastLat = 0;
+  double _lastLng = 0;
 
   @override
   void initState() {
     super.initState();
-    _activeLat = widget.initialLat;
-    _activeLng = widget.initialLng;
-    _ensureFactoryRegistered();
+    _lastLat = widget.initialLat;
+    _lastLng = widget.initialLng;
+    _viewType = 'shramsetu-leaflet-map-view-${++_viewCounter}';
 
-    // If iframe was already mounted, update its coordinates
-    if (_activeIframe != null) {
-      moveWebMapCamera(widget.initialLat, widget.initialLng, zoom: 15);
-    }
+    ui_web.platformViewRegistry.registerViewFactory(
+      _viewType,
+      (int viewId) {
+        final cartoKey = AppConfig.cartoApiKey;
+        final keyParam = cartoKey.isNotEmpty
+            ? '&cartoKey=${Uri.encodeQueryComponent(cartoKey)}'
+            : '';
+        final iframe = html.IFrameElement()
+          ..id = 'shramsetu_map_iframe_$_viewCounter'
+          ..src = 'leaflet_map_picker.html?lat=${widget.initialLat}&lng=${widget.initialLng}&zoom=15$keyParam'
+          ..style.border = 'none'
+          ..style.width = '100%'
+          ..style.height = '100%'
+          ..setAttribute('allow', 'geolocation');
 
-    // Listen to coordinates posted from Leaflet Map in iframe
+        _iframe = iframe;
+        _activeIframe = iframe;
+        return iframe;
+      },
+    );
+
     _messageSubscription = html.window.onMessage.listen((event) {
       try {
         final rawData = event.data;
@@ -102,14 +98,12 @@ class _WebMapWidgetState extends State<_WebMapWidget> {
         if (rawData is String) {
           try {
             final decoded = jsonDecode(rawData);
-            if (decoded is Map<String, dynamic>) {
-              data = decoded;
-            } else if (decoded is Map) {
-              data = decoded.cast<String, dynamic>();
+            if (decoded is Map) {
+              data = Map<String, dynamic>.from(decoded);
             }
           } catch (_) {}
         } else if (rawData is Map) {
-          data = rawData.cast<String, dynamic>();
+          data = Map<String, dynamic>.from(rawData);
         }
 
         if (data != null && data['source'] == 'SHRAMSETU_MAP') {
@@ -118,11 +112,16 @@ class _WebMapWidgetState extends State<_WebMapWidget> {
           final lng = (data['lng'] as num?)?.toDouble();
 
           if (eventName == 'map_ready' && mounted) {
+            _activeIframe = _iframe;
             moveWebMapCamera(widget.initialLat, widget.initialLng, zoom: 15);
           }
 
-          if (lat != null && lng != null && mounted) {
-            widget.onLocationSelected(lat, lng);
+          if (lat != null && lng != null && mounted && eventName != 'map_ready') {
+            if ((lat - _lastLat).abs() > 1e-6 || (lng - _lastLng).abs() > 1e-6) {
+              _lastLat = lat;
+              _lastLng = lng;
+              widget.onLocationSelected(lat, lng);
+            }
           }
         }
       } catch (e) {
@@ -134,13 +133,16 @@ class _WebMapWidgetState extends State<_WebMapWidget> {
   @override
   void dispose() {
     _messageSubscription?.cancel();
+    if (_activeIframe == _iframe) {
+      _activeIframe = null;
+    }
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return const HtmlElementView(
-      viewType: _leafletViewType,
+    return HtmlElementView(
+      viewType: _viewType,
     );
   }
 }

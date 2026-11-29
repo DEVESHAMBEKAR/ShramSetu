@@ -65,71 +65,77 @@ class ShramSetuBrandMark extends StatelessWidget {
 
         // Text Hierarchy
         if (!compact)
-          ListenableBuilder(
-            listenable: LocaleController.instance,
-            builder: (context, _) {
-              final isMr = LocaleController.instance.isMarathi;
-              final isHi = LocaleController.instance.isHindi;
-              final brandName = isMr ? 'श्रमसेतू' : (isHi ? 'श्रमसेतु' : 'ShramSetu');
+          Flexible(
+            child: ListenableBuilder(
+              listenable: LocaleController.instance,
+              builder: (context, _) {
+                final isMr = LocaleController.instance.isMarathi;
+                final isHi = LocaleController.instance.isHindi;
+                final brandName = isMr ? 'श्रमसेतू' : (isHi ? 'श्रमसेतु' : 'ShramSetu');
 
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        brandName,
-                        style: AppTypography.headlineSm.copyWith(
-                          color: AppColors.primaryContainer,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 16,
-                          height: 1.1,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                        decoration: BoxDecoration(
-                          color: AppColors.secondaryContainer.withValues(alpha: 0.15),
-                          borderRadius: AppRadius.radiusSm,
-                          border: Border.all(color: AppColors.secondaryContainer.withValues(alpha: 0.4), width: 0.8),
-                        ),
-                        child: Text(
-                          'DPI',
-                          style: AppTypography.labelSm.copyWith(
-                            color: AppColors.secondary,
-                            fontWeight: FontWeight.w900,
-                            fontSize: 8.5,
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            brandName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.headlineSm.copyWith(
+                              color: AppColors.primary,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 16,
+                              height: 1.1,
+                              letterSpacing: -0.3,
+                            ),
                           ),
                         ),
+                        const SizedBox(width: 5),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: AppColors.secondary.withValues(alpha: 0.12),
+                            borderRadius: AppRadius.radiusSm,
+                            border: Border.all(color: AppColors.secondary.withValues(alpha: 0.45), width: 0.8),
+                          ),
+                          child: Text(
+                            'DPI',
+                            style: AppTypography.labelSm.copyWith(
+                              color: AppColors.secondary,
+                              fontWeight: FontWeight.w900,
+                              fontSize: 8.5,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (showSubtitle) ...[
+                      const SizedBox(height: 1),
+                      Text(
+                        clusterName != null && clusterName!.isNotEmpty
+                            ? clusterName!
+                            : (isMr
+                                ? 'राष्ट्रीय कामगार सहकारी महासंघ'
+                                : (isHi
+                                    ? 'राष्ट्रीय श्रमिक सहकारी महासंघ'
+                                    : 'National Trade Cooperative Infrastructure')),
+                        style: AppTypography.bodySm.copyWith(
+                          color: AppColors.onSurfaceVariant,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ],
-                  ),
-                  if (showSubtitle) ...[
-                    const SizedBox(height: 1),
-                    Text(
-                      clusterName != null && clusterName!.isNotEmpty
-                          ? clusterName!
-                          : (isMr
-                              ? 'राष्ट्रीय कामगार सहकारी महासंघ'
-                              : (isHi
-                                  ? 'राष्ट्रीय श्रमिक सहकारी महासंघ'
-                                  : 'National Trade Cooperative Infrastructure')),
-                      style: AppTypography.bodySm.copyWith(
-                        color: AppColors.onSurfaceVariant,
-                        fontSize: 9.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
                   ],
-                ],
-              );
-            },
+                );
+              },
+            ),
           ),
       ],
     );
@@ -147,7 +153,7 @@ class TricolorStripe extends StatelessWidget {
       height: height,
       child: Row(
         children: [
-          Expanded(child: Container(color: AppColors.secondaryContainer)), // Saffron
+          Expanded(child: Container(color: AppColors.secondary)), // Saffron
           Expanded(child: Container(color: Colors.white)), // White
           Expanded(child: Container(color: AppColors.onTertiaryContainer)), // Green
         ],

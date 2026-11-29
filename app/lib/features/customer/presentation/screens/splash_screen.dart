@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
@@ -14,20 +16,58 @@ class SplashScreen extends StatefulWidget {
   State<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends State<SplashScreen> {
+class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMixin {
+  AnimationController? _auroraController;
+  AnimationController? _floatController;
+  AnimationController? _ringController;
+  AnimationController? _progressController;
+
   @override
   void initState() {
     super.initState();
+    if (!kIsWeb) {
+      _auroraController = AnimationController(
+        vsync: this,
+        duration: const Duration(seconds: 7),
+      )..repeat(reverse: true);
+
+      _floatController = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 4500),
+      )..repeat(reverse: true);
+
+      _ringController = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 3400),
+      )..repeat();
+
+      _progressController = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 2200),
+      )..repeat();
+    }
     _checkSession();
   }
 
+  @override
+  void dispose() {
+    _auroraController?.dispose();
+    _floatController?.dispose();
+    _ringController?.dispose();
+    _progressController?.dispose();
+    super.dispose();
+  }
+
   Future<void> _checkSession() async {
-    // Artificial delay for splash screen aesthetics
-    await Future.delayed(const Duration(seconds: 2));
-    
+    // Run auth lookup in parallel with a brief brand reveal instead of blocking 2s first
+    final results = await Future.wait<dynamic>([
+      Future<void>.delayed(const Duration(milliseconds: 450)),
+      DI.authRepo.getCurrentUser().timeout(const Duration(seconds: 6), onTimeout: () => null),
+    ]);
+
     if (!mounted) return;
 
-    final user = await DI.authRepo.getCurrentUser();
+    final user = results[1] as dynamic;
     if (user != null) {
       DI.notificationService.registerDeviceToken(userId: user.id);
 
@@ -159,6 +199,13 @@ class _SplashScreenState extends State<SplashScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (kIsWeb) {
+      return _buildWebSplash();
+    }
+    return _buildMobileSovereignSplash();
+  }
+
+  Widget _buildWebSplash() {
     return Scaffold(
       backgroundColor: AppColors.surface,
       body: Center(
@@ -203,4 +250,486 @@ class _SplashScreenState extends State<SplashScreen> {
       ),
     );
   }
+
+  Widget _buildMobileSovereignSplash() {
+    const bgNavy = Color(0xFF071322);
+    const saffronOrange = Color(0xFFFC6018);
+    const terracotta = Color(0xFFE25822);
+    const amberGold = Color(0xFFF59E0B);
+    const emeraldGlow = Color(0xFF34D399);
+    const glassFill = Color(0x8C0E1E35);
+
+    return Scaffold(
+      backgroundColor: bgNavy,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 1. Subtle Geometric Constellation Dot Grid
+          CustomPaint(
+            painter: _DotGridPainter(),
+          ),
+
+          // Deep Civic Navy Bottom Glow
+          Positioned(
+            bottom: -70,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: Container(
+                width: 380,
+                height: 300,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      const Color(0xFF0B2545).withValues(alpha: 0.85),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          // Subtle Left Emerald Trust Accent
+          Positioned(
+            top: MediaQuery.of(context).size.height * 0.45,
+            left: -80,
+            child: Container(
+              width: 200,
+              height: 200,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: RadialGradient(
+                  colors: [
+                    const Color(0xFF10B981).withValues(alpha: 0.12),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // Animated Primary Warm Terracotta Saffron & Amber Aurora
+          if (_auroraController != null)
+            AnimatedBuilder(
+              animation: _auroraController!,
+              builder: (context, _) {
+                final t = Curves.easeInOut.transform(_auroraController!.value);
+                final scale = 1.0 + (0.1 * t);
+                final opacity = 0.45 + (0.35 * t);
+                return Positioned(
+                  top: MediaQuery.of(context).size.height * 0.24,
+                  left: 0,
+                  right: 0,
+                  child: Center(
+                    child: Transform.scale(
+                      scale: scale,
+                      child: Container(
+                        width: 320,
+                        height: 320,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              terracotta.withValues(alpha: 0.30 * opacity),
+                              amberGold.withValues(alpha: 0.20 * opacity),
+                              Colors.transparent,
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+
+          // Main Foreground Safe Layout
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  // 2. Minimal Top Pill & Security Indicator
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: glassFill,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.08),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: const BoxDecoration(
+                                color: emeraldGlow,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            const Text(
+                              'National DPI',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: Color(0xFFCBD5E1),
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: glassFill,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.08),
+                          ),
+                        ),
+                        child: Icon(
+                          Icons.verified_user,
+                          size: 16,
+                          color: const Color(0xFFFBBF24).withValues(alpha: 0.9),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  // 3. Hero Identity: Emblem Vessel, Typography & Fluid Progress
+                  AnimatedBuilder(
+                    animation: _floatController ?? const AlwaysStoppedAnimation(0.0),
+                    builder: (context, child) {
+                      final floatVal = _floatController?.value ?? 0.0;
+                      final dy = -5.0 * math.sin(floatVal * math.pi);
+                      return Transform.translate(
+                        offset: Offset(0, dy),
+                        child: child,
+                      );
+                    },
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        // Logo Vessel with Concentric Pulse Rings
+                        SizedBox(
+                          width: 176,
+                          height: 176,
+                          child: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              if (_ringController != null) ...[
+                                _buildPulseRing(_ringController!, 0.0, amberGold.withValues(alpha: 0.28)),
+                                _buildPulseRing(_ringController!, 0.45, saffronOrange.withValues(alpha: 0.20)),
+                              ],
+                              // Soft inner glow
+                              Container(
+                                width: 156,
+                                height: 156,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(24),
+                                  gradient: RadialGradient(
+                                    colors: [
+                                      terracotta.withValues(alpha: 0.22),
+                                      amberGold.withValues(alpha: 0.14),
+                                      Colors.transparent,
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              // Crisp White Emblem Card
+                              Container(
+                                width: 144,
+                                height: 144,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(22),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.20),
+                                    width: 1,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Colors.black.withValues(alpha: 0.50),
+                                      blurRadius: 28,
+                                      offset: const Offset(0, 12),
+                                    ),
+                                  ],
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.all(14),
+                                      child: Image.asset(
+                                        'assets/images/logo.jpg',
+                                        fit: BoxFit.contain,
+                                      ),
+                                    ),
+                                    // Subtle Sheen Sweep
+                                    if (_auroraController != null)
+                                      AnimatedBuilder(
+                                        animation: _auroraController!,
+                                        builder: (context, _) {
+                                          final t = _auroraController!.value;
+                                          final slide = -1.6 + (3.2 * t);
+                                          return Transform.translate(
+                                            offset: Offset(slide * 144, 0),
+                                            child: Transform.rotate(
+                                              angle: -0.35,
+                                              child: Container(
+                                                width: 48,
+                                                decoration: BoxDecoration(
+                                                  gradient: LinearGradient(
+                                                    colors: [
+                                                      Colors.white.withValues(alpha: 0.0),
+                                                      Colors.white.withValues(alpha: 0.35),
+                                                      Colors.white.withValues(alpha: 0.0),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 22),
+
+                        // Purposeful Bilingual Typography Lockup
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 8,
+                          runSpacing: 4,
+                          children: [
+                            RichText(
+                              text: const TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: 'Shram',
+                                    style: TextStyle(
+                                      fontSize: 28,
+                                      fontWeight: FontWeight.w800,
+                                      color: Colors.white,
+                                      letterSpacing: -0.5,
+                                    ),
+                                  ),
+                                  TextSpan(
+                                    text: 'Setu',
+                                    style: TextStyle(
+                                      fontSize: 28,
+                                      fontWeight: FontWeight.w800,
+                                      color: saffronOrange,
+                                      letterSpacing: -0.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              'श्रमसेतु',
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                                color: const Color(0xFFFBBF24).withValues(alpha: 0.9),
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'National Cooperative Infrastructure • राष्ट्रीय सहकारी अवसंरचना',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFFCBD5E1),
+                            letterSpacing: 0.3,
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+
+                        // Fluid Loading Bar
+                        SizedBox(
+                          width: 210,
+                          child: Column(
+                            children: [
+                              Container(
+                                width: 210,
+                                height: 4,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.10),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: AnimatedBuilder(
+                                  animation: _progressController ?? const AlwaysStoppedAnimation(0.5),
+                                  builder: (context, _) {
+                                    final t = _progressController?.value ?? 0.5;
+                                    // Smooth fluid sweep from left to right
+                                    final eased = Curves.easeInOut.transform(t);
+                                    final widthFactor = 0.20 + (0.40 * math.sin(eased * math.pi));
+                                    final leftOffset = (210 * (1.0 - widthFactor)) * eased;
+                                    return Stack(
+                                      children: [
+                                        Positioned(
+                                          left: leftOffset,
+                                          top: 0,
+                                          bottom: 0,
+                                          width: 210 * widthFactor,
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              borderRadius: BorderRadius.circular(999),
+                                              gradient: const LinearGradient(
+                                                colors: [
+                                                  amberGold,
+                                                  saffronOrange,
+                                                  Color(0xFFFBBF24),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: const BoxDecoration(
+                                      color: emeraldGlow,
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  const Text(
+                                    'Secured by Digital India',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: Color(0xFF94A3B8),
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // 4. Distinguished Minimal GoI Accreditation Footer
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 32,
+                          height: 1,
+                          color: Colors.white.withValues(alpha: 0.15),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Ministry of Labour & Employment',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFFE2E8F0),
+                            letterSpacing: 0.4,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        const Text(
+                          'Government of India • भारत सरकार',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: Color(0xFF94A3B8),
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPulseRing(AnimationController controller, double offsetPhase, Color color) {
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        final rawT = (controller.value + offsetPhase) % 1.0;
+        final t = Curves.easeOut.transform(rawT);
+        final scale = 0.92 + (0.38 * t);
+        final opacity = (1.0 - t).clamp(0.0, 1.0);
+        return Transform.scale(
+          scale: scale,
+          child: Container(
+            width: 146,
+            height: 146,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: color.withValues(alpha: color.a * opacity),
+                width: 1.5,
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _DotGridPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = const Color(0xFF94A3B8).withValues(alpha: 0.18)
+      ..style = PaintingStyle.fill;
+
+    const spacing = 40.0;
+    for (double x = spacing / 2; x < size.width; x += spacing) {
+      for (double y = spacing / 2; y < size.height; y += spacing) {
+        canvas.drawCircle(Offset(x, y), 0.9, paint);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }

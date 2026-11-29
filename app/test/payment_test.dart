@@ -222,5 +222,42 @@ void main() {
       expect(released.length, 1);
       expect(released.first.bookingId, 'b1');
     });
+
+    test('PaymentOrderResult.fromJson supports both server orderId and client checkout fallback', () {
+      final serverOrder = PaymentOrderResult.fromJson({
+        'orderId': 'order_Real123',
+        'amount': 35600,
+        'currency': 'INR',
+        'keyId': 'rzp_test_U5wJgzmv97jtfQ',
+        'bookingId': 'book-999',
+      });
+      expect(serverOrder.orderId, 'order_Real123');
+      expect(serverOrder.amountPaise, 35600);
+      expect(serverOrder.currency, 'INR');
+      expect(serverOrder.keyId, 'rzp_test_U5wJgzmv97jtfQ');
+      expect(serverOrder.bookingId, 'book-999');
+    });
+
+    test('PaymentModel.fromJson handles base 001 schema without escrow_status or amount_paise', () {
+      final baseRow = {
+        'id': 'pay-base-1',
+        'booking_id': 'book-base-1',
+        'customer_id': 'cust-base-1',
+        'worker_id': 'work-base-1',
+        'amount': 356,
+        'status': 'PAID',
+        'payment_method': 'razorpay',
+        'transaction_reference': 'pay_BaseTx123',
+        'created_at': '2026-11-29T10:00:00Z',
+        'updated_at': '2026-11-29T10:01:00Z',
+      };
+
+      final model = PaymentModel.fromJson(baseRow);
+      expect(model.amount, 356.0);
+      expect(model.amountPaise, 35600);
+      expect(model.status, PaymentStatus.paid);
+      expect(model.escrowStatus, EscrowStatus.held);
+      expect(model.razorpayPaymentId, 'pay_BaseTx123');
+    });
   });
 }

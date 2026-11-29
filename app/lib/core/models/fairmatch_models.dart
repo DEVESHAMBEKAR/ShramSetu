@@ -202,37 +202,38 @@ class FairMatchResult {
     final workerId = json['id']?.toString() ?? '';
     final rawName = json['name']?.toString();
     final bioStr = json['bio']?.toString() ?? '';
-    final bioLower = bioStr.toLowerCase();
 
     String catId = json['category_id']?.toString() ?? '';
+    final reqSvc = json['requested_service_id']?.toString() ?? '';
+    final tradeHint = '${json['trade'] ?? ''} ${json['primary_skill'] ?? ''} $bioStr'.toLowerCase();
     String tradeTitle = 'Artisan';
-    if (catId.isEmpty || catId == 'c2') {
-      if (bioLower.contains('elect') || bioLower.contains('wir') || bioLower.contains('switch')) {
+    if (catId.isEmpty) {
+      if (reqSvc.contains('1111') || reqSvc == 'c1' || tradeHint.contains('elect') || tradeHint.contains('wir') || tradeHint.contains('switch')) {
         catId = 'c1';
         tradeTitle = 'Electrician';
-      } else if (bioLower.contains('plumb') || bioLower.contains('pipe') || bioLower.contains('tap') || bioLower.contains('leak')) {
+      } else if (reqSvc.contains('2222') || reqSvc == 'c2' || tradeHint.contains('plumb') || tradeHint.contains('pipe') || tradeHint.contains('tap') || tradeHint.contains('leak')) {
         catId = 'c2';
         tradeTitle = 'Plumber';
-      } else if (bioLower.contains('carpent') || bioLower.contains('wood')) {
+      } else if (reqSvc.contains('3333') || reqSvc == 'c3' || tradeHint.contains('carpent') || tradeHint.contains('wood')) {
         catId = 'c3';
         tradeTitle = 'Carpenter';
-      } else if (bioLower.contains('clean')) {
+      } else if (reqSvc.contains('5555') || reqSvc == 'c4' || tradeHint.contains('clean')) {
         catId = 'c4';
         tradeTitle = 'Cleaner';
-      } else if (bioLower.contains('paint')) {
+      } else if (reqSvc.contains('4444') || reqSvc == 'c5' || tradeHint.contains('paint')) {
         catId = 'c5';
         tradeTitle = 'Painter';
-      } else if (bioLower.contains('appliance')) {
+      } else if (reqSvc.contains('9999') || reqSvc == 'c6' || tradeHint.contains('appliance')) {
         catId = 'c6';
         tradeTitle = 'Appliance Specialist';
-      } else if (bioLower.contains('garden')) {
+      } else if (reqSvc.contains('8888') || reqSvc == 'c7' || tradeHint.contains('garden')) {
         catId = 'c7';
         tradeTitle = 'Gardener';
-      } else if (bioLower.contains('driver')) {
+      } else if (reqSvc.contains('7777') || reqSvc == 'c8' || tradeHint.contains('driver')) {
         catId = 'c8';
         tradeTitle = 'Driver';
       } else {
-        catId = catId.isNotEmpty ? catId : 'c1';
+        catId = 'c2';
       }
     }
 

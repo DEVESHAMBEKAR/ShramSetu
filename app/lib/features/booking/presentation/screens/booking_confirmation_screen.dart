@@ -43,9 +43,9 @@ class BookingConfirmationScreen extends StatelessWidget {
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                               decoration: BoxDecoration(
-                                color: AppColors.primaryContainer,
+                                color: Colors.white,
                                 borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: AppColors.primaryContainer),
+                                border: Border.all(color: AppColors.outlineVariant),
                               ),
                               child: const ShramSetuBrandMark(
                                 compact: true,
@@ -85,7 +85,7 @@ class BookingConfirmationScreen extends StatelessWidget {
                               clipBehavior: Clip.antiAlias,
                               child: Column(
                                 children: [
-                                  Container(height: 4, color: AppColors.secondaryContainer),
+                                  Container(height: 4, color: AppColors.secondary),
                                   Padding(
                                     padding: const EdgeInsets.all(AppSpacing.spacingMd),
                                     child: Column(
@@ -96,14 +96,14 @@ class BookingConfirmationScreen extends StatelessWidget {
                                               width: 48,
                                               height: 48,
                                               decoration: const BoxDecoration(color: AppColors.surfaceContainer, shape: BoxShape.circle),
-                                              child: const Icon(Icons.person, color: AppColors.primaryContainer),
+                                              child: const Icon(Icons.person, color: AppColors.primary),
                                             ),
                                             const SizedBox(width: AppSpacing.spacingSm),
                                             Expanded(
                                               child: Column(
                                                 crossAxisAlignment: CrossAxisAlignment.start,
                                                 children: [
-                                                  Text(workerName, style: AppTypography.titleMd.copyWith(color: AppColors.primaryContainer, fontWeight: FontWeight.bold)),
+                                                  Text(workerName, style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
                                                   Text(serviceName, style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant)),
                                                 ],
                                               ),
@@ -158,8 +158,8 @@ class BookingConfirmationScreen extends StatelessWidget {
                                 height: 50,
                                 child: ElevatedButton.icon(
                                   style: ElevatedButton.styleFrom(
-                                    backgroundColor: AppColors.secondaryContainer,
-                                    foregroundColor: AppColors.onPrimary,
+                                    backgroundColor: AppColors.primary,
+                                    foregroundColor: Colors.white,
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                                     elevation: 2,
                                   ),
@@ -198,7 +198,7 @@ class BookingConfirmationScreen extends StatelessWidget {
                                 alignment: Alignment.center,
                                 child: Text(
                                   'Return to Home',
-                                  style: AppTypography.labelLg.copyWith(color: AppColors.primaryContainer, fontWeight: FontWeight.bold),
+                                  style: AppTypography.labelLg.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
                                 ),
                               ),
                             ),

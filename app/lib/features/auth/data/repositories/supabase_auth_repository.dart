@@ -20,27 +20,56 @@ class SupabaseAuthRepository implements IAuthRepository {
   @override
   Stream<AuthState> get authStateChanges => _client.auth.onAuthStateChange;
 
+  void _clearLocalSessionKeys() {
+    for (final k in const [
+      'active_session_phone',
+      'active_user_id',
+      'active_customer_id',
+      'active_worker_id',
+      'customer_user_id',
+      'worker_user_id',
+    ]) {
+      LocalStorageService.remove(k);
+    }
+  }
+
+  bool _doesSupabaseUserMatchPhone(User? sbUser, String cleanPhone) {
+    if (sbUser == null || cleanPhone.isEmpty) return false;
+    final sbClean = PhoneNumberUtil.cleanIndianPhone(sbUser.phone ?? '');
+    if (sbClean.isNotEmpty && sbClean == cleanPhone) return true;
+    final sbEmail = (sbUser.email ?? '').toLowerCase();
+    return sbEmail == 'phone_91$cleanPhone@shramsetu.internal' ||
+        sbEmail == 'phone_$cleanPhone@shramsetu.internal';
+  }
+
   @override
   Future<User?> getCurrentUser() async {
     final sbUser = _client.auth.currentUser;
-    if (sbUser != null) return sbUser;
 
     if (AppConfig.isFirebaseOtpEnabled && FirebasePhoneAuthService.instance.isAvailable) {
       try {
         final fbUser = FirebasePhoneAuthService.instance.auth.currentUser;
         if (fbUser != null) {
           final phone = fbUser.phoneNumber ?? FirebasePhoneAuthService.instance.activePhoneNumber ?? '';
+          final clean = PhoneNumberUtil.cleanIndianPhone(phone);
+
+          // If Supabase holds a stale session for a DIFFERENT user/phone, ignore sbUser!
+          if (sbUser != null && clean.isNotEmpty && _doesSupabaseUserMatchPhone(sbUser, clean)) {
+            return sbUser;
+          }
+
           if (_cachedBridgeUser != null && _cachedBridgePhone == phone) {
             return _cachedBridgeUser;
           }
 
-          String effectiveId = fbUser.uid;
+          String effectiveId = UuidUtil.toDeterministicUuid(
+            clean.isNotEmpty ? 'phone_$clean' : fbUser.uid,
+          );
           String? resolvedRole;
           String? resolvedName;
           String? resolvedEmail;
 
-          // Resolve Supabase user ID, role, and name from public.users using all phone formats
-          final clean = PhoneNumberUtil.cleanIndianPhone(phone);
+          // Resolve Supabase user ID, role, and name from public.users strictly matching this phone
           if (clean.isNotEmpty) {
             try {
               final userRow = await _client
@@ -56,7 +85,7 @@ class SupabaseAuthRepository implements IAuthRepository {
               }
             } catch (_) {}
 
-            // Fallback to local persistent cache if database read was blocked or empty
+            // Fallback to local persistent cache strictly keyed by THIS clean phone number
             if (resolvedName == null || resolvedName.isEmpty || resolvedName.startsWith('User ')) {
               final cachedJson = LocalStorageService.getString('customer_profile_$clean');
               if (cachedJson != null && cachedJson.isNotEmpty) {
@@ -73,11 +102,6 @@ class SupabaseAuthRepository implements IAuthRepository {
                 } catch (_) {}
               }
             }
-          }
-
-          // Ensure effectiveId is always a valid RFC4122 UUID for Postgres compatibility
-          if (!UuidUtil.isValidUuid(effectiveId)) {
-            effectiveId = UuidUtil.toDeterministicUuid(clean.isNotEmpty ? 'phone_$clean' : fbUser.uid);
           }
 
           final bridgeUser = User(
@@ -106,7 +130,7 @@ class SupabaseAuthRepository implements IAuthRepository {
       }
     }
 
-    return null;
+    return sbUser;
   }
 
   @override
@@ -169,6 +193,19 @@ class SupabaseAuthRepository implements IAuthRepository {
   @override
   Future<void> sendOtp(String phone) async {
     final formattedPhone = _normalizePhone(phone);
+    final clean = PhoneNumberUtil.cleanIndianPhone(phone);
+    _cachedBridgeUser = null;
+    _cachedBridgePhone = null;
+    _clearLocalSessionKeys();
+
+    // Clear any stale prior session before authenticating a different phone number
+    final existingSb = _client.auth.currentUser;
+    if (existingSb != null && !_doesSupabaseUserMatchPhone(existingSb, clean)) {
+      try {
+        await _client.auth.signOut();
+      } catch (_) {}
+    }
+
     if (AppConfig.isFirebaseOtpEnabled && FirebasePhoneAuthService.instance.isAvailable) {
       debugPrint('[AuthRepo] Sending SMS OTP via Firebase Phone Auth for $formattedPhone...');
       await FirebasePhoneAuthService.instance.sendOtp(formattedPhone);
@@ -181,17 +218,27 @@ class SupabaseAuthRepository implements IAuthRepository {
   @override
   Future<bool> verifyOtp(String phone, String otp) async {
     final formattedPhone = _normalizePhone(phone);
+    final clean = PhoneNumberUtil.cleanIndianPhone(phone);
 
     if (AppConfig.isFirebaseOtpEnabled && FirebasePhoneAuthService.instance.isAvailable) {
       debugPrint('[AuthRepo] Verifying OTP via Firebase Phone Auth...');
       _cachedBridgeUser = null;
       _cachedBridgePhone = null;
+      _clearLocalSessionKeys();
+
+      final existingSb = _client.auth.currentUser;
+      if (existingSb != null && !_doesSupabaseUserMatchPhone(existingSb, clean)) {
+        try {
+          await _client.auth.signOut();
+        } catch (_) {}
+      }
+
       final fbResult = await FirebasePhoneAuthService.instance.verifyOtp(formattedPhone, otp);
       if (!fbResult.isSuccess) {
         throw Exception(fbResult.errorMessage ?? 'Invalid OTP code.');
       }
 
-      // Sync verified phone with Supabase backend in background without failing valid OTP
+      // Sync verified phone with Supabase backend without inheriting a different account's session
       try {
         await _syncFirebaseUserWithSupabase(formattedPhone, fbResult.uid);
       } catch (e) {
@@ -228,11 +275,19 @@ class SupabaseAuthRepository implements IAuthRepository {
   /// Ensures full compatibility with Supabase Row Level Security (RLS) and public.users profile records.
   Future<bool> _syncFirebaseUserWithSupabase(String formattedPhone, String? firebaseUid) async {
     final cleanDigits = formattedPhone.replaceAll(RegExp(r'\D'), '');
+    final clean10 = PhoneNumberUtil.cleanIndianPhone(formattedPhone);
     final authEmail = 'phone_$cleanDigits@shramsetu.internal';
     final authPassword = 'ShramSetu_PhoneAuth_${cleanDigits}_SecureSalt';
 
+    final existingSb = _client.auth.currentUser;
+    if (existingSb != null && !_doesSupabaseUserMatchPhone(existingSb, clean10)) {
+      try {
+        await _client.auth.signOut();
+      } catch (_) {}
+    }
+
     try {
-      // 1. Try signing in with existing user account
+      // 1. Try signing in with existing bridge user account
       final res = await _client.auth.signInWithPassword(
         email: authEmail,
         password: authPassword,
@@ -244,7 +299,7 @@ class SupabaseAuthRepository implements IAuthRepository {
         return true;
       }
     } catch (_) {
-      // 2. First-time login: create Supabase account for this phone number
+      // 2. First-time login: create isolated Supabase account for this phone number
       try {
         final signUpRes = await _client.auth.signUp(
           email: authEmail,
@@ -255,21 +310,16 @@ class SupabaseAuthRepository implements IAuthRepository {
             'auth_method': 'FIREBASE_PHONE_OTP',
           },
         );
-        final uid = signUpRes.session?.user.id ?? signUpRes.user?.id ?? _client.auth.currentUser?.id;
-        if (uid != null) {
+        final uid = signUpRes.session?.user.id ?? signUpRes.user?.id;
+        if (uid != null && _client.auth.currentUser?.id == uid) {
           try {
             await DI.notificationService.registerDeviceToken(userId: uid);
           } catch (_) {}
+          return true;
         }
-        return true;
       } catch (e) {
         debugPrint('[AuthRepo] Supabase bridge signUp note: $e');
       }
-    }
-
-    // 3. Fallback: if Supabase already has an active session, succeed
-    if (_client.auth.currentUser != null) {
-      return true;
     }
 
     return false;
@@ -362,6 +412,7 @@ class SupabaseAuthRepository implements IAuthRepository {
   Future<void> logout() async {
     _cachedBridgeUser = null;
     _cachedBridgePhone = null;
+    _clearLocalSessionKeys();
     DI.federationScopeService?.clearCache();
     try {
       await DI.notificationService.deactivateCurrentToken();

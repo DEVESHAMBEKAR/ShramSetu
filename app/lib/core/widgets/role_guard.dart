@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../config/dependency_injection.dart';
 import '../config/app_config.dart';
+import '../services/local_storage_service.dart';
 import '../theme/app_colors.dart';
+import '../utils/phone_number_util.dart';
 
 /// Protects application routes by validating current user authentication and role permissions.
 /// If unauthenticated or role does not match, redirects to fallbackRoute.
@@ -48,11 +50,23 @@ class _RoleGuardState extends State<RoleGuard> {
         return;
       }
 
-      final phone = user.phone;
-      final role = await DI.authRepo.getUserRole() ??
-          (phone != null ? await DI.userRepo.getUserRoleByPhone(phone) : null) ??
-          await DI.userRepo.getUserRole(user.id);
       final metaRole = (user.appMetadata['role'] ?? user.userMetadata?['role'])?.toString().toUpperCase();
+      String? role = await DI.authRepo.getUserRole();
+      final cleanPhone = PhoneNumberUtil.cleanIndianPhone(user.phone ?? '');
+      if (role == null && metaRole == null) {
+        role = (cleanPhone.isNotEmpty ? await DI.userRepo.getUserRoleByPhone(cleanPhone) : null) ??
+            await DI.userRepo.getUserRole(user.id);
+      }
+      if (role == null && metaRole == null && cleanPhone.isNotEmpty) {
+        final cachedRole = LocalStorageService.getString('user_role_$cleanPhone');
+        if (cachedRole != null && cachedRole.isNotEmpty) {
+          role = cachedRole.toUpperCase();
+        } else if (LocalStorageService.getBool('worker_registered_$cleanPhone') == true) {
+          role = 'WORKER';
+        } else if (LocalStorageService.getBool('customer_is_complete_$cleanPhone') == true) {
+          role = 'CUSTOMER';
+        }
+      }
 
       // Normalize required role for comparison
       final required = widget.requiredRole.toUpperCase();

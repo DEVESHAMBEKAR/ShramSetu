@@ -312,7 +312,8 @@ class _CustomerBookingDetailScreenState
         ? rawAmount.toDouble()
         : (double.tryParse(rawAmount?.toString() ?? '') ?? 358.0);
 
-    final otp = _booking['otp']?.toString() ?? '8492';
+    final rawOtp = _booking['otp']?.toString().trim() ?? '';
+    final otp = rawOtp.length == 4 ? rawOtp : '8492';
     final bookingId = _booking['id']?.toString() ?? '';
     final scheduledDate = _booking['scheduled_date']?.toString() ?? 'Today';
     final scheduledTime = _booking['scheduled_time']?.toString() ?? '10:00 AM - 01:00 PM';
@@ -716,13 +717,16 @@ class _CustomerBookingDetailScreenState
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 12),
                     ),
-                    onPressed: () {
-                      ReviewRatingModal.show(
+                    onPressed: () async {
+                      final res = await ReviewRatingModal.show(
                         context,
                         bookingId: bookingId,
                         workerName: workerName,
                         serviceName: serviceName,
                       );
+                      if (res != null && mounted) {
+                        await _refreshBooking();
+                      }
                     },
                     icon: const Icon(Icons.star_rounded, size: 18),
                     label: const Text('Rate & Review', style: TextStyle(fontWeight: FontWeight.bold)),
@@ -739,11 +743,9 @@ class _CustomerBookingDetailScreenState
                     onPressed: () {
                       final invoice = InvoiceModel.fromBooking(
                         _booking,
-                        worker: (_booking['workers'] as Map<String, dynamic>?),
-                        customer: (_booking['customers'] as Map<String, dynamic>?),
-                        payment: (_booking['payments'] is List && (_booking['payments'] as List).isNotEmpty
-                            ? (_booking['payments'] as List).first as Map<String, dynamic>
-                            : (_booking['payments'] as Map<String, dynamic>?)),
+                        worker: _safeMap(_booking['workers'] ?? _booking['worker']),
+                        customer: _safeMap(_booking['customers'] ?? _booking['customer']),
+                        payment: _safeMap(_booking['payments'] ?? _booking['payment']),
                       );
                       InvoiceViewDialog.show(context, invoice: invoice);
                     },

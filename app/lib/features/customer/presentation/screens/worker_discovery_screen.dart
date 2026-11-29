@@ -329,24 +329,29 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  if (Navigator.canPop(context)) ...[
-                    IconButton(
-                      icon: const Icon(Icons.arrow_back, size: 20, color: AppColors.primary),
-                      onPressed: () => Navigator.pop(context),
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(),
+              Expanded(
+                child: Row(
+                  children: [
+                    if (Navigator.canPop(context)) ...[
+                      IconButton(
+                        icon: const Icon(Icons.arrow_back, size: 20, color: AppColors.primary),
+                        onPressed: () => Navigator.pop(context),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(),
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: ShramSetuBrandMark(
+                        size: 32,
+                        showText: true,
+                        subtitle: '$_selectedWard ${LocaleController.instance.isMarathi ? 'क्लस्टर' : (LocaleController.instance.isHindi ? 'क्लस्टर' : 'Cluster')} • DPI',
+                      ),
                     ),
-                    const SizedBox(width: 8),
                   ],
-                  ShramSetuBrandMark(
-                    size: 32,
-                    showText: true,
-                    subtitle: '$_selectedWard ${LocaleController.instance.isMarathi ? 'क्लस्टर' : (LocaleController.instance.isHindi ? 'क्लस्टर' : 'Cluster')} • DPI',
-                  ),
-                ],
+                ),
               ),
+              const SizedBox(width: 6),
               Row(
                 children: [
                   ListenableBuilder(
@@ -379,21 +384,13 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                                 const Icon(Icons.translate, size: 14, color: AppColors.secondary),
                                 const SizedBox(width: 4),
                                 Text(
-                                  'अ/A',
-                                  style: AppTypography.labelSm.copyWith(
-                                    color: AppColors.primary,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                const SizedBox(width: 3),
-                                Text(
                                   LocaleController.instance.isMarathi
                                       ? 'मराठी'
-                                      : (LocaleController.instance.isHindi ? 'हिंदी' : 'EN'),
+                                      : (LocaleController.instance.isHindi ? 'हिंदी' : 'English'),
                                   style: AppTypography.labelSm.copyWith(
-                                    color: AppColors.onSurfaceVariant,
+                                    color: AppColors.primary,
                                     fontSize: 10,
-                                    fontWeight: FontWeight.w500,
+                                    fontWeight: FontWeight.bold,
                                   ),
                                 ),
                               ],
@@ -678,11 +675,11 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: AppColors.primaryContainer,
+              color: AppColors.primary,
               borderRadius: AppRadius.radiusXl,
               boxShadow: [
                 BoxShadow(
-                  color: AppColors.primaryContainer.withValues(alpha: 0.2),
+                  color: AppColors.primary.withValues(alpha: 0.2),
                   blurRadius: 6,
                   offset: const Offset(0, 2),
                 ),
@@ -907,8 +904,8 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                 height: 4,
                 decoration: BoxDecoration(
                   color: worker.isCoopMaster
-                      ? AppColors.secondaryContainer
-                      : (worker.isUnionGold ? AppColors.primaryContainer : AppColors.civicVerifiedGreen),
+                      ? AppColors.secondary
+                      : (worker.isUnionGold ? AppColors.primary : AppColors.civicVerifiedGreen),
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
                 ),
               ),
@@ -939,7 +936,7 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                                           child: Text(
                                             worker.name.isNotEmpty ? worker.name[0] : 'W',
                                             style: AppTypography.titleMd.copyWith(
-                                              color: AppColors.primaryContainer,
+                                              color: AppColors.primary,
                                               fontWeight: FontWeight.bold,
                                             ),
                                           ),
@@ -954,7 +951,7 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                                         child: Text(
                                           worker.name.isNotEmpty ? worker.name[0] : 'W',
                                           style: AppTypography.titleMd.copyWith(
-                                            color: AppColors.primaryContainer,
+                                            color: AppColors.primary,
                                             fontWeight: FontWeight.bold,
                                           ),
                                         ),
@@ -1074,11 +1071,15 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                                   const SizedBox(width: 6),
                                   const Icon(Icons.near_me, size: 11, color: AppColors.surfaceTint),
                                   const SizedBox(width: 2),
-                                  Text(
-                                    '${worker.distanceKm.toStringAsFixed(1)} km away',
-                                    style: AppTypography.labelSm.copyWith(
-                                      color: AppColors.onSurfaceVariant,
-                                      fontSize: 10,
+                                  Flexible(
+                                    child: Text(
+                                      '${worker.distanceKm.toStringAsFixed(1)} km away',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.labelSm.copyWith(
+                                        color: AppColors.onSurfaceVariant,
+                                        fontSize: 10,
+                                      ),
                                     ),
                                   ),
                                 ],

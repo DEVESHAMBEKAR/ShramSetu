@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import '../../core/config/app_config.dart';
 import '../../core/config/dependency_injection.dart';
 import '../../core/services/india_geography_service.dart';
 import '../../core/services/location_service.dart';
@@ -602,6 +603,48 @@ class _MapLocationPickerScreenState extends State<MapLocationPickerScreen> {
   }
 
   Widget _buildPureFlutterMap() {
+    if (kIsWeb) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          buildInteractiveWebMapView(
+            initialLat: _currentLat,
+            initialLng: _currentLng,
+            onLocationSelected: (lat, lng) {
+              if (!mounted) return;
+              setState(() {
+                _currentLat = lat;
+                _currentLng = lng;
+                _selectedPresetLabel = null;
+              });
+              _resolveAddress(lat, lng);
+            },
+          ),
+          Positioned(
+            right: 16,
+            bottom: 74,
+            child: FloatingActionButton.extended(
+              backgroundColor: Colors.white,
+              foregroundColor: const Color(0xFF004D40),
+              elevation: 4,
+              onPressed: _isLoadingGps ? null : _moveToCurrentGps,
+              icon: _isLoadingGps
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF004D40)),
+                    )
+                  : const Icon(Icons.gps_fixed, size: 18, color: Color(0xFF004D40)),
+              label: const Text(
+                'My GPS Location',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF004D40)),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
@@ -630,7 +673,8 @@ class _MapLocationPickerScreenState extends State<MapLocationPickerScreen> {
             final pixelX = (tx - centerTileX) * 256.0 + width / 2.0;
             final pixelY = (ty - centerTileY) * 256.0 + height / 2.0;
 
-            final tileUrl = 'https://tile.openstreetmap.org/$_currentZoom/$wrappedX/$ty.png';
+            final primaryUrl = AppConfig.cartoVoyagerTileUrl(_currentZoom, wrappedX, ty);
+            final osmUrl = 'https://tile.openstreetmap.org/$_currentZoom/$wrappedX/$ty.png';
 
             tileWidgets.add(
               Positioned(
@@ -639,14 +683,15 @@ class _MapLocationPickerScreenState extends State<MapLocationPickerScreen> {
                 width: 256,
                 height: 256,
                 child: Image.network(
-                  tileUrl,
+                  primaryUrl,
                   fit: BoxFit.cover,
+                  headers: kIsWeb ? const {} : const {'User-Agent': 'ShramSetu/1.0 (Civic Service Platform)'},
                   errorBuilder: (ctx, err, stack) {
-                    // Fallback to CartoDB tiles if OpenStreetMap is slow
                     return Image.network(
-                      'https://a.basemaps.cartocdn.com/rastertiles/voyager/$_currentZoom/$wrappedX/$ty.png',
+                      osmUrl,
                       fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Container(
+                      headers: kIsWeb ? const {} : const {'User-Agent': 'ShramSetu/1.0 (Civic Service Platform)'},
+                      errorBuilder: (_, _, _) => Container(
                         decoration: BoxDecoration(
                           color: const Color(0xFFF1F5F9),
                           border: Border.all(color: Colors.black12, width: 0.5),

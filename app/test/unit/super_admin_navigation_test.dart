@@ -27,6 +27,7 @@ void main() {
       expect(find.widgetWithText(InkWell, 'Dashboard'), findsOneWidget);
       expect(find.widgetWithText(InkWell, 'Federations'), findsOneWidget);
       expect(find.widgetWithText(InkWell, 'All Workers'), findsOneWidget);
+      expect(find.widgetWithText(InkWell, 'Live Deliveries Trace'), findsOneWidget);
       expect(find.widgetWithText(InkWell, 'Customers'), findsOneWidget);
       expect(find.widgetWithText(InkWell, 'Audit Logs'), findsOneWidget);
       expect(find.widgetWithText(InkWell, 'Settings'), findsOneWidget);
@@ -57,6 +58,7 @@ void main() {
       expect(find.descendant(of: bottomNavBarFinder, matching: find.text('Overview')), findsOneWidget);
       expect(find.descendant(of: bottomNavBarFinder, matching: find.text('Federations')), findsOneWidget);
       expect(find.descendant(of: bottomNavBarFinder, matching: find.text('Workers')), findsOneWidget);
+      expect(find.descendant(of: bottomNavBarFinder, matching: find.text('Trace')), findsOneWidget);
       expect(find.descendant(of: bottomNavBarFinder, matching: find.text('Customers')), findsOneWidget);
       expect(find.descendant(of: bottomNavBarFinder, matching: find.text('Audit')), findsOneWidget);
       expect(find.descendant(of: bottomNavBarFinder, matching: find.text('Settings')), findsOneWidget);

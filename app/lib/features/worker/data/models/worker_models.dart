@@ -313,6 +313,12 @@ class JobRequest {
 
   final String? workerId;
   final String? workerName;
+  final String? workerPhone;
+  final String? workerLocationTag;
+  final double? workerLat;
+  final double? workerLng;
+  final double? customerLat;
+  final double? customerLng;
   final String? federationRefId;
   final String? federationName;
   final String paymentMethod;
@@ -337,6 +343,12 @@ class JobRequest {
     required this.createdAt,
     this.workerId,
     this.workerName,
+    this.workerPhone,
+    this.workerLocationTag,
+    this.workerLat,
+    this.workerLng,
+    this.customerLat,
+    this.customerLng,
     this.federationRefId,
     this.federationName,
     this.paymentMethod = 'RAZORPAY',
@@ -359,6 +371,12 @@ class JobRequest {
     String? createdAt,
     String? workerId,
     String? workerName,
+    String? workerPhone,
+    String? workerLocationTag,
+    double? workerLat,
+    double? workerLng,
+    double? customerLat,
+    double? customerLng,
     String? federationRefId,
     String? federationName,
     String? paymentMethod,
@@ -380,6 +398,12 @@ class JobRequest {
       createdAt: createdAt ?? this.createdAt,
       workerId: workerId ?? this.workerId,
       workerName: workerName ?? this.workerName,
+      workerPhone: workerPhone ?? this.workerPhone,
+      workerLocationTag: workerLocationTag ?? this.workerLocationTag,
+      workerLat: workerLat ?? this.workerLat,
+      workerLng: workerLng ?? this.workerLng,
+      customerLat: customerLat ?? this.customerLat,
+      customerLng: customerLng ?? this.customerLng,
       federationRefId: federationRefId ?? this.federationRefId,
       federationName: federationName ?? this.federationName,
       paymentMethod: paymentMethod ?? this.paymentMethod,

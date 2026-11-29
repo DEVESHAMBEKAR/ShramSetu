@@ -74,7 +74,7 @@ class _BookingDateTimeScreenState extends State<BookingDateTimeScreen> {
                     child: Row(
                       children: [
                         IconButton(
-                          icon: const Icon(Icons.arrow_back, color: AppColors.primaryContainer),
+                          icon: const Icon(Icons.arrow_back, color: AppColors.primary),
                           onPressed: () => Navigator.pop(context),
                         ),
                         const ShramSetuBrandMark(compact: true, showText: false, height: 28),
@@ -87,7 +87,7 @@ class _BookingDateTimeScreenState extends State<BookingDateTimeScreen> {
                               Text(
                                 'Select Slot & Window',
                                 style: AppTypography.titleMd.copyWith(
-                                  color: AppColors.primaryContainer,
+                                  color: AppColors.primary,
                                   fontWeight: FontWeight.bold,
                                   fontSize: 15,
                                 ),
@@ -140,9 +140,9 @@ class _BookingDateTimeScreenState extends State<BookingDateTimeScreen> {
                   GridView.builder(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                       crossAxisCount: 3,
-                      childAspectRatio: 2.5,
+                      mainAxisExtent: 46.0 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35),
                       crossAxisSpacing: AppSpacing.spacingSm,
                       mainAxisSpacing: AppSpacing.spacingSm,
                     ),
@@ -293,12 +293,12 @@ class _BookingDateTimeScreenState extends State<BookingDateTimeScreen> {
           child: Container(
             height: 48,
             decoration: BoxDecoration(
-              color: isReady ? AppColors.secondaryContainer : AppColors.surfaceContainerHighest,
+              color: isReady ? AppColors.primary : AppColors.surfaceContainerHighest,
               borderRadius: BorderRadius.circular(10),
               boxShadow: isReady
                   ? [
                       BoxShadow(
-                        color: AppColors.secondaryContainer.withValues(alpha: 0.25),
+                        color: AppColors.primary.withValues(alpha: 0.25),
                         blurRadius: 6,
                         offset: const Offset(0, 2),
                       ),

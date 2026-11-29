@@ -45,8 +45,12 @@ class SupabaseFairMatchRepository implements IFairMatchRepository {
       final List<FairMatchResult> results = [];
 
       for (int i = 0; i < workersRaw.length; i++) {
-        final item = workersRaw[i] as Map<String, dynamic>;
-        results.add(FairMatchResult.fromJson(item, i + 1));
+        final rawItem = workersRaw[i];
+        if (rawItem is Map) {
+          final item = Map<String, dynamic>.from(rawItem);
+          item.putIfAbsent('requested_service_id', () => serviceId);
+          results.add(FairMatchResult.fromJson(item, i + 1));
+        }
       }
 
       debugPrint('[FairMatchRepo] Successfully fetched ${results.length} FairMatch ranked workers.');

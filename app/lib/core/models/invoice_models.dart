@@ -74,6 +74,15 @@ class InvoiceModel {
     );
   }
 
+  static Map<String, dynamic> _asMap(dynamic value) {
+    if (value is Map<String, dynamic>) return value;
+    if (value is Map) return Map<String, dynamic>.from(value);
+    if (value is List && value.isNotEmpty && value.first is Map) {
+      return Map<String, dynamic>.from(value.first as Map);
+    }
+    return {};
+  }
+
   factory InvoiceModel.fromBookingAndPayment({
     required Map<String, dynamic> booking,
     Map<String, dynamic>? payment,
@@ -82,32 +91,70 @@ class InvoiceModel {
     final cleanId = bookingId.length > 8 ? bookingId.substring(0, 8).toUpperCase() : bookingId.toUpperCase();
     final invoiceId = 'INV-${DateTime.now().year}-$cleanId';
 
-    final total = (booking['base_amount'] as num?)?.toDouble() ?? 399.0;
+    final rawTotal = booking['base_amount'] ?? booking['amount'];
+    final total = (rawTotal is num)
+        ? rawTotal.toDouble()
+        : (double.tryParse(rawTotal?.toString() ?? '') ?? 399.0);
     // Transparent pricing breakdown: base + 3% union cess + 18% GST = total
     final base = (total / 1.21);
     final cess = base * 0.03;
     final gst = base * 0.18;
 
-    final customer = booking['customer'] as Map<String, dynamic>? ?? {};
-    final worker = booking['worker'] as Map<String, dynamic>? ?? {};
-    final address = booking['address'] as Map<String, dynamic>? ?? {};
+    final customer = _asMap(booking['customer'] ?? booking['customers']);
+    final customerUsers = _asMap(customer['users']);
+    final worker = _asMap(booking['worker'] ?? booking['workers']);
+    final workerUsers = _asMap(worker['users']);
+    final service = _asMap(booking['services'] ?? booking['service']);
+    final address = _asMap(booking['address'] ?? booking['addresses']);
 
     final addrLine = (address['address_line'] as String?) ?? '';
     final area = (address['area'] as String?) ?? '';
     final city = (address['city'] as String?) ?? (booking['district'] as String?) ?? 'Pune';
-    final location = [if (addrLine.isNotEmpty) addrLine, if (area.isNotEmpty) area, city].join(', ');
+    final composedAddress = [if (addrLine.isNotEmpty) addrLine, if (area.isNotEmpty) area, city].join(', ');
+    final directLocation = (booking['customer_location'] as String?) ??
+        (booking['address'] is String ? booking['address'] as String : null) ??
+        '';
+    final location = directLocation.trim().isNotEmpty
+        ? directLocation.trim()
+        : (composedAddress.isNotEmpty ? composedAddress : 'Service Address, Maharashtra');
+
+    final resolvedCustomerName = (customer['full_name'] ??
+            customerUsers['full_name'] ??
+            booking['customer_name'] ??
+            'Valued Customer')
+        .toString();
+    final resolvedCustomerPhone = (customer['phone'] ??
+            customerUsers['phone'] ??
+            booking['customer_phone'])
+        ?.toString();
+    final resolvedWorkerName = (workerUsers['full_name'] ??
+            worker['name'] ??
+            worker['full_name'] ??
+            booking['worker_name'] ??
+            'Certified Union Artisan')
+        .toString();
+    final resolvedTrade = (worker['trade'] ??
+            worker['primary_skill'] ??
+            booking['worker_trade'] ??
+            service['name'] ??
+            'Specialist Artisan')
+        .toString();
+    final resolvedServiceName = (service['name'] ??
+            booking['service_name'] ??
+            'Home Maintenance Service')
+        .toString();
 
     return InvoiceModel(
       invoiceId: invoiceId,
       bookingId: bookingId,
-      customerName: (customer['full_name'] as String?) ?? 'Valued Customer',
-      customerPhone: customer['phone'] as String?,
-      workerName: (worker['name'] ?? worker['full_name'] ?? 'Certified Union Artisan').toString(),
-      workerTrade: (worker['trade'] ?? worker['primary_skill'] ?? 'Specialist Artisan').toString(),
-      federationName: (worker['federation_name'] as String?) ?? 'Cooperative Federation',
-      federationRegNo: (worker['federation_reg_no'] as String?) ?? 'MH-COOP-VERIFIED',
-      serviceName: (booking['service_name'] as String?) ?? 'Home Maintenance Service',
-      serviceLocation: location.isNotEmpty ? location : 'Service Address, Maharashtra',
+      customerName: resolvedCustomerName,
+      customerPhone: resolvedCustomerPhone,
+      workerName: resolvedWorkerName,
+      workerTrade: resolvedTrade,
+      federationName: (worker['federation_name'] ?? booking['federation_name'] ?? 'Cooperative Federation').toString(),
+      federationRegNo: (worker['federation_reg_no'] ?? 'MH-COOP-VERIFIED').toString(),
+      serviceName: resolvedServiceName,
+      serviceLocation: location,
       scheduledDate: (booking['scheduled_date'] ?? 'Today').toString(),
       scheduledTime: (booking['scheduled_time'] ?? '10:00 AM').toString(),
       baseAmount: double.parse(base.toStringAsFixed(2)),
@@ -115,9 +162,9 @@ class InvoiceModel {
       gstAmount: double.parse(gst.toStringAsFixed(2)),
       totalAmount: double.parse(total.toStringAsFixed(2)),
       paymentStatus: (payment?['status'] as String?)?.toUpperCase() ?? 'PAID',
-      paymentMethod: (payment?['payment_method'] as String?) ?? 'UPI / Union Escrow',
+      paymentMethod: (payment?['payment_method'] ?? booking['payment_method'] ?? 'UPI / Union Escrow').toString(),
       transactionRef: (payment?['transaction_reference'] ?? payment?['razorpay_payment_id'] ?? 'TXN-$cleanId').toString(),
-      issuedAt: DateTime.now(),
+      issuedAt: DateTime.tryParse(booking['created_at']?.toString() ?? '') ?? DateTime.now(),
     );
   }
 

@@ -109,28 +109,31 @@ class PaymentModel {
   });
 
   factory PaymentModel.fromJson(Map<String, dynamic> json) {
-    final amt = (json['amount'] as num).toDouble();
+    final rawAmt = json['amount'];
+    final amt = (rawAmt is num)
+        ? rawAmt.toDouble()
+        : (double.tryParse(rawAmt?.toString() ?? '') ?? 0.0);
     final status = PaymentStatus.fromDbString(json['status'] as String?);
     final escrowStatusRaw = json['escrow_status'] as String?;
     final escrowStatus = escrowStatusRaw != null
         ? EscrowStatus.fromDbString(escrowStatusRaw)
-        : (status == PaymentStatus.paid ? EscrowStatus.released : EscrowStatus.notFunded);
+        : (status == PaymentStatus.paid ? EscrowStatus.held : EscrowStatus.notFunded);
 
     return PaymentModel(
-      id: json['id'] as String,
-      bookingId: json['booking_id'] as String,
-      customerId: json['customer_id'] as String,
-      workerId: json['worker_id'] as String?,
+      id: (json['id'] ?? '').toString(),
+      bookingId: (json['booking_id'] ?? '').toString(),
+      customerId: (json['customer_id'] ?? '').toString(),
+      workerId: json['worker_id']?.toString(),
       amount: amt,
-      amountPaise: (json['amount_paise'] as int?) ?? PaymentUtils.amountToPaise(amt),
+      amountPaise: (json['amount_paise'] as num?)?.toInt() ?? (amt > 0 ? PaymentUtils.amountToPaise(amt) : 0),
       status: status,
       escrowStatus: escrowStatus,
-      razorpayOrderId: json['razorpay_order_id'] as String?,
-      razorpayPaymentId: json['razorpay_payment_id'] as String?,
-      razorpaySignature: json['razorpay_signature'] as String?,
-      paymentMethod: json['payment_method'] as String?,
-      createdAt: DateTime.parse(json['created_at'] as String),
-      updatedAt: DateTime.parse(json['updated_at'] as String),
+      razorpayOrderId: json['razorpay_order_id']?.toString(),
+      razorpayPaymentId: (json['razorpay_payment_id'] ?? json['transaction_reference'])?.toString(),
+      razorpaySignature: json['razorpay_signature']?.toString(),
+      paymentMethod: json['payment_method']?.toString(),
+      createdAt: DateTime.tryParse(json['created_at']?.toString() ?? '') ?? DateTime.now(),
+      updatedAt: DateTime.tryParse(json['updated_at']?.toString() ?? '') ?? DateTime.now(),
     );
   }
 

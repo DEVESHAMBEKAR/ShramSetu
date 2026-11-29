@@ -1,26 +1,45 @@
-﻿// Edge Function: razorpay-webhook
+// Edge Function: razorpay-webhook
 // Server-to-server webhook from Razorpay for payment event reconciliation.
 // Validates X-Razorpay-Signature using RAZORPAY_WEBHOOK_SECRET.
 // Idempotent — same payment ID processed twice has no effect.
-//
-// MANUAL SETUP REQUIRED:
-// 1. Deploy this function: supabase functions deploy razorpay-webhook
-// 2. Register webhook URL in Razorpay Dashboard:
-//    https://dashboard.razorpay.com/app/webhooks
-//    URL: https://<your-project>.supabase.co/functions/v1/razorpay-webhook
-//    Events: payment.captured, payment.failed
-// 3. Set secret in Supabase: supabase secrets set RAZORPAY_WEBHOOK_SECRET=<your-webhook-secret>
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import { hmac } from "https://deno.land/x/hmac@v2.0.1/mod.ts";
 
-const RAZORPAY_WEBHOOK_SECRET = Deno.env.get("RAZORPAY_WEBHOOK_SECRET")!;
+const RAZORPAY_WEBHOOK_SECRET = Deno.env.get("RAZORPAY_WEBHOOK_SECRET") ?? "";
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
+async function computeHmacSha256Hex(secret: string, message: string): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    "raw",
+    enc.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sigBuffer = await crypto.subtle.sign("HMAC", key, enc.encode(message));
+  return Array.from(new Uint8Array(sigBuffer))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function constantTimeEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let mismatch = 0;
+  for (let i = 0; i < a.length; i++) {
+    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return mismatch === 0;
+}
+
 serve(async (req: Request) => {
   try {
+    if (!RAZORPAY_WEBHOOK_SECRET) {
+      return new Response("Webhook secret not configured", { status: 500 });
+    }
+
     const rawBody = await req.text();
     const signature = req.headers.get("X-Razorpay-Signature");
 
@@ -28,9 +47,8 @@ serve(async (req: Request) => {
       return new Response("Missing signature", { status: 400 });
     }
 
-    // Validate webhook authenticity
-    const expectedSig = hmac("sha256", RAZORPAY_WEBHOOK_SECRET, rawBody, "utf8", "hex");
-    if (expectedSig !== signature) {
+    const expectedSig = await computeHmacSha256Hex(RAZORPAY_WEBHOOK_SECRET, rawBody);
+    if (!constantTimeEquals(expectedSig, signature)) {
       console.error("Webhook signature mismatch");
       return new Response("Invalid signature", { status: 401 });
     }
@@ -45,25 +63,24 @@ serve(async (req: Request) => {
 
     const razorpayPaymentId = paymentEntity.id as string;
     const razorpayOrderId = paymentEntity.order_id as string;
-    const status = paymentEntity.status as string; // "captured" | "failed"
+    const status = paymentEntity.status as string;
 
     const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 
-    // Idempotency: check if already processed
     const { data: existing } = await supabase
       .from("payments")
       .select("id, status, razorpay_payment_id")
       .eq("razorpay_order_id", razorpayOrderId)
-      .single();
+      .maybeSingle();
 
     if (!existing) {
-      // No matching order — ignore (may be from another integration)
       return new Response("OK", { status: 200 });
     }
 
-    // Already at terminal state — skip
-    if (existing.razorpay_payment_id === razorpayPaymentId &&
-        ["PAID", "FAILED"].includes(existing.status)) {
+    if (
+      existing.razorpay_payment_id === razorpayPaymentId &&
+      ["PAID", "FAILED"].includes(existing.status)
+    ) {
       return new Response("OK", { status: 200 });
     }
 
@@ -77,7 +94,6 @@ serve(async (req: Request) => {
           updated_at: new Date().toISOString(),
         })
         .eq("razorpay_order_id", razorpayOrderId);
-
     } else if (eventType === "payment.failed" || status === "failed") {
       await supabase
         .from("payments")

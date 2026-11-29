@@ -79,7 +79,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
         child: TricolorStripe(height: 3),
       ),
       leading: IconButton(
-        icon: const Icon(Icons.arrow_back, color: AppColors.primaryContainer),
+        icon: const Icon(Icons.arrow_back, color: AppColors.primary),
         onPressed: () => Navigator.pop(context),
       ),
       title: Row(
@@ -116,9 +116,9 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           children: [
             Row(
               children: [
-                const Icon(Icons.verified_user, color: AppColors.primaryContainer, size: 28),
+                const Icon(Icons.verified_user, color: AppColors.primary, size: 28),
                 const SizedBox(width: 12),
-                Text('Cooperative Verification', style: AppTypography.titleLg.copyWith(color: AppColors.primaryContainer, fontWeight: FontWeight.bold)),
+                Text('Cooperative Verification', style: AppTypography.titleLg.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
               ],
             ),
             const SizedBox(height: 16),
@@ -131,8 +131,8 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
               width: double.infinity,
               child: ElevatedButton(
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.primaryContainer,
-                  foregroundColor: AppColors.onPrimary,
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
                 onPressed: () => Navigator.pop(ctx),
@@ -147,42 +147,51 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
 
   Widget _buildFederationBanner() {
     return Container(
-      color: AppColors.primaryContainer,
+      color: AppColors.primary,
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.marginMobile, vertical: 8),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              const Icon(Icons.verified_user, color: AppColors.tertiaryFixed, size: 16),
-              const SizedBox(width: 6),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'DPI SOVEREIGN REGISTRY: ${widget.worker.federationId != null && widget.worker.federationId!.isNotEmpty ? widget.worker.federationId : "MH-KTR-8842-P"}',
-                    style: AppTypography.labelSm.copyWith(
-                      color: Colors.white,
-                      letterSpacing: 0.8,
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.bold,
-                    ),
+          Expanded(
+            child: Row(
+              children: [
+                const Icon(Icons.verified_user, color: AppColors.tertiaryFixed, size: 16),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'DPI SOVEREIGN REGISTRY: ${widget.worker.federationId != null && widget.worker.federationId!.isNotEmpty ? widget.worker.federationId : "MH-KTR-8842-P"}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.labelSm.copyWith(
+                          color: Colors.white,
+                          letterSpacing: 0.8,
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        LocaleController.instance.isMarathi
+                            ? 'नागरिक सेवा हमी कायदा अंतर्गत प्रमाणीकृत'
+                            : (LocaleController.instance.isHindi
+                                ? 'नागरिक सेवा गारंटी अधिनियम अंतर्गत प्रमाणित'
+                                : 'Certified under Public Services Guarantee Act'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: 0.8),
+                          fontSize: 8.5,
+                        ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    LocaleController.instance.isMarathi
-                        ? 'नागरिक सेवा हमी कायदा अंतर्गत प्रमाणीकृत'
-                        : (LocaleController.instance.isHindi
-                            ? 'नागरिक सेवा गारंटी अधिनियम अंतर्गत प्रमाणित'
-                            : 'Certified under Public Services Guarantee Act'),
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.8),
-                      fontSize: 8.5,
-                    ),
-                  ),
-                ],
-              ),
-            ],
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             decoration: BoxDecoration(
@@ -264,7 +273,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                                         child: Text(
                                           widget.worker.name.isNotEmpty ? widget.worker.name[0] : 'W',
                                           style: AppTypography.headlineSm.copyWith(
-                                            color: AppColors.primaryContainer,
+                                            color: AppColors.primary,
                                             fontWeight: FontWeight.bold,
                                           ),
                                         ),
@@ -279,7 +288,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                                       child: Text(
                                         widget.worker.name.isNotEmpty ? widget.worker.name[0] : 'W',
                                         style: AppTypography.headlineSm.copyWith(
-                                          color: AppColors.primaryContainer,
+                                          color: AppColors.primary,
                                           fontWeight: FontWeight.bold,
                                         ),
                                       ),
@@ -313,7 +322,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                                   child: Text(
                                     widget.worker.name,
                                     style: AppTypography.titleLg.copyWith(
-                                      color: AppColors.primaryContainer,
+                                      color: AppColors.primary,
                                       fontWeight: FontWeight.bold,
                                     ),
                                     maxLines: 1,
@@ -350,7 +359,11 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                               ),
                             ),
                             Text(
-                              'मुख्य तंत्रज्ञ व कुशल कारागीर',
+                              LocaleController.instance.isMarathi
+                                  ? 'मुख्य तंत्रज्ञ व कुशल कारागीर'
+                                  : (LocaleController.instance.isHindi
+                                      ? 'मुख्य तकनीशियन एवं कुशल कारीगर'
+                                      : 'Verified Cooperative Specialist'),
                               style: AppTypography.bodySm.copyWith(
                                 color: AppColors.onSurfaceVariant,
                                 fontSize: 10.5,
@@ -359,7 +372,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                             const SizedBox(height: 4),
                             Row(
                               children: [
-                                const Icon(Icons.star, size: 14, color: AppColors.secondaryContainer),
+                                const Icon(Icons.star, size: 14, color: AppColors.secondary),
                                 const SizedBox(width: 2),
                                 Text(
                                   widget.worker.rating.toStringAsFixed(2),
@@ -370,7 +383,11 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
-                                  '• (${widget.worker.jobsCompleted > 0 ? widget.worker.jobsCompleted : widget.worker.reviewCount} Audited Jobs / प्रमाणित कामे)',
+                                  LocaleController.instance.isMarathi
+                                      ? '• (${widget.worker.jobsCompleted > 0 ? widget.worker.jobsCompleted : widget.worker.reviewCount} प्रमाणित कामे)'
+                                      : (LocaleController.instance.isHindi
+                                          ? '• (${widget.worker.jobsCompleted > 0 ? widget.worker.jobsCompleted : widget.worker.reviewCount} प्रमाणित कार्य)'
+                                          : '• (${widget.worker.jobsCompleted > 0 ? widget.worker.jobsCompleted : widget.worker.reviewCount} Audited Jobs)'),
                                   style: AppTypography.labelSm.copyWith(
                                     color: AppColors.onSurfaceVariant,
                                     fontSize: 10,
@@ -396,34 +413,43 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
-                          children: [
-                            const Icon(Icons.assured_workload, size: 18, color: AppColors.primaryContainer),
-                            const SizedBox(width: 8),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'MAHARASHTRA GUILD AFFILIATION',
-                                  style: AppTypography.labelSm.copyWith(
-                                    color: AppColors.onSurfaceVariant,
-                                    fontSize: 8.5,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 0.6,
-                                  ),
+                        Expanded(
+                          child: Row(
+                            children: [
+                              const Icon(Icons.assured_workload, size: 18, color: AppColors.primary),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      'MAHARASHTRA GUILD AFFILIATION',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.labelSm.copyWith(
+                                        color: AppColors.onSurfaceVariant,
+                                        fontSize: 8.5,
+                                        fontWeight: FontWeight.bold,
+                                        letterSpacing: 0.6,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Member #${widget.worker.id} • ${widget.worker.locationTag}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.labelSm.copyWith(
+                                        color: AppColors.primary,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 10.5,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                Text(
-                                  'Member #${widget.worker.id} • ${widget.worker.locationTag}',
-                                  style: AppTypography.labelSm.copyWith(
-                                    color: AppColors.primaryContainer,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 10.5,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
+                              ),
+                            ],
+                          ),
                         ),
+                        const SizedBox(width: 8),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
@@ -470,12 +496,12 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
             children: [
               Row(
                 children: [
-                  const Icon(Icons.policy, size: 18, color: AppColors.primaryContainer),
+                  const Icon(Icons.policy, size: 18, color: AppColors.primary),
                   const SizedBox(width: 6),
                   Text(
                     'Government Credential Vault',
                     style: AppTypography.titleMd.copyWith(
-                      color: AppColors.primaryContainer,
+                      color: AppColors.primary,
                       fontWeight: FontWeight.bold,
                     ),
                   ),
@@ -503,12 +529,14 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           // 1. Aadhaar Biometric
           _buildVaultItem(
             icon: Icons.fingerprint,
-            iconColor: AppColors.primaryContainer,
+            iconColor: AppColors.primary,
             statusBadge: 'DigiLocker Verified',
             badgeColor: AppColors.civicVerifiedGreen,
             specCode: 'UIDAI e-KYC 2.1',
             title: 'Aadhaar Biometric Authenticated',
-            marathiTitle: 'आधार बायोमेट्रिक सत्यप्रत प्रमाणीकरण',
+            marathiTitle: LocaleController.instance.isMarathi
+                ? 'आधार बायोमेट्रिक सत्यप्रत प्रमाणीकरण'
+                : (LocaleController.instance.isHindi ? 'आधार बायोमेट्रिक सत्यापन' : 'Government UIDAI Biometric e-KYC'),
             auditDetail: 'UID: XXXX-XXXX-8912 • Instant Revocation Audited',
           ),
           const SizedBox(height: 6),
@@ -516,12 +544,14 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           // 2. ITI NTC Grade-A
           _buildVaultItem(
             icon: Icons.workspace_premium,
-            iconColor: AppColors.secondaryContainer,
+            iconColor: AppColors.secondary,
             statusBadge: 'NTC Grade-A',
-            badgeColor: AppColors.secondaryContainer,
+            badgeColor: AppColors.secondary,
             specCode: 'NCVT / DVET',
             title: 'ITI Certified Vocational Trade',
-            marathiTitle: 'आयटीआय प्रमाणित व्यवसाय प्रमाणपत्र',
+            marathiTitle: LocaleController.instance.isMarathi
+                ? 'आयटीआय प्रमाणित व्यवसाय प्रमाणपत्र'
+                : (LocaleController.instance.isHindi ? 'आईटीआई प्रमाणित व्यवसाय प्रमाणपत्र' : 'National Vocational Trade Certification'),
             auditDetail: 'Cert #${widget.worker.federationId != null && widget.worker.federationId!.isNotEmpty ? widget.worker.federationId : "MH-PL-90218"} • Directorate of Vocational Education',
           ),
           const SizedBox(height: 6),
@@ -529,12 +559,14 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
           // 3. Police NOC
           _buildVaultItem(
             icon: Icons.local_police,
-            iconColor: AppColors.primaryContainer,
+            iconColor: AppColors.primary,
             statusBadge: 'NOC Active',
             badgeColor: AppColors.civicVerifiedGreen,
             specCode: 'Valid Dec 2025',
             title: 'Police Character Clearance',
-            marathiTitle: 'पोलीस चारित्र्य पडताळणी प्रमाणपत्र',
+            marathiTitle: LocaleController.instance.isMarathi
+                ? 'पोलीस चारित्र्य पडताळणी प्रमाणपत्र'
+                : (LocaleController.instance.isHindi ? 'पुलिस चरित्र सत्यापन प्रमाणपत्र' : 'Official Law Enforcement Background Check'),
             auditDetail: 'Special Branch Police • Clean Civic Record',
           ),
           const SizedBox(height: 6),
@@ -544,10 +576,12 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
             icon: Icons.health_and_safety,
             iconColor: AppColors.civicVerifiedGreen,
             statusBadge: 'Insured',
-            badgeColor: AppColors.primaryContainer,
+            badgeColor: AppColors.primary,
             specCode: '₹5,00,000',
             title: 'Pradhan Mantri Suraksha Bima',
-            marathiTitle: 'प्रधानमंत्री सुरक्षा विमा योजना कवच',
+            marathiTitle: LocaleController.instance.isMarathi
+                ? 'प्रधानमंत्री सुरक्षा विमा योजना कवच'
+                : (LocaleController.instance.isHindi ? 'प्रधानमंत्री सुरक्षा बीमा योजना कवच' : 'Active Citizen & Worker Accident Shield'),
             auditDetail: 'Comprehensive Co-op Welfare Accidental & Liability Shield',
           ),
         ],
@@ -635,7 +669,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                 Text(
                   title,
                   style: AppTypography.labelMd.copyWith(
-                    color: AppColors.primaryContainer,
+                    color: AppColors.primary,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
@@ -680,7 +714,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
               children: [
                 Row(
                   children: [
-                    const Icon(Icons.gavel, size: 18, color: AppColors.secondaryContainer),
+                    const Icon(Icons.gavel, size: 18, color: AppColors.secondary),
                     const SizedBox(width: 6),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -688,7 +722,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                         Text(
                           'Govt Gazette Tariff Rate Card',
                           style: AppTypography.titleMd.copyWith(
-                            color: AppColors.primaryContainer,
+                            color: AppColors.primary,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
@@ -768,7 +802,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                       Text(
                         '₹${widget.worker.rate.toStringAsFixed(0)}',
                         style: AppTypography.titleMd.copyWith(
-                          color: AppColors.primaryContainer,
+                          color: AppColors.primary,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -802,7 +836,11 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'मानक दुरुस्ती व सुटे भाग जोडणी',
+                          LocaleController.instance.isMarathi
+                              ? 'मानक दुरुस्ती व सुटे भाग जोडणी'
+                              : (LocaleController.instance.isHindi
+                                  ? 'मानक मरम्मत एवं पार्ट्स फिटिंग'
+                                  : 'Standard Repair & Part Replacement'),
                           style: AppTypography.labelMd.copyWith(
                             color: AppColors.onSurface,
                             fontWeight: FontWeight.w600,
@@ -824,7 +862,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                       Text(
                         '₹${(widget.worker.rate * 0.75).round()}',
                         style: AppTypography.titleMd.copyWith(
-                          color: AppColors.primaryContainer,
+                          color: AppColors.primary,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
@@ -1251,15 +1289,15 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text('DigiLocker Verified Credential: MH-KTR-8842-P authenticated.'),
-                    backgroundColor: AppColors.primaryContainer,
+                    backgroundColor: AppColors.primary,
                   ),
                 );
               },
-              icon: const Icon(Icons.description_outlined, size: 18, color: AppColors.primaryContainer),
+              icon: const Icon(Icons.description_outlined, size: 18, color: AppColors.primary),
               label: Text(
                 'DigiLocker PDF',
                 style: AppTypography.labelMd.copyWith(
-                  color: AppColors.primaryContainer,
+                  color: AppColors.primary,
                   fontWeight: FontWeight.bold,
                 ),
               ),
@@ -1286,8 +1324,8 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                   );
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.secondaryContainer,
-                  foregroundColor: AppColors.onPrimary,
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
                   minimumSize: const Size.fromHeight(48),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
