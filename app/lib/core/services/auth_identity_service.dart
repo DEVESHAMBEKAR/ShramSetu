@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/dependency_injection.dart';
 import '../models/identity_verification_models.dart';
 import '../utils/phone_number_util.dart';
+import 'firebase_phone_auth_service.dart';
 import 'local_storage_service.dart';
 import '../../features/worker/data/models/worker_models.dart';
 
@@ -45,20 +46,47 @@ class AuthIdentityService {
       throw Exception('Google account did not return a verified email address.');
     }
 
-    // 1. Primary lookup by email first, then linked/current userId, then phone
+    final isLinkingExistingAccount =
+        pendingLinkUserId != null && pendingLinkUserId.isNotEmpty;
+
+    if (!isLinkingExistingAccount) {
+      // Fresh Google sign-in must never inherit a lingering Firebase Phone session or
+      // cached local user IDs from a previously logged-in mobile/email account.
+      try {
+        if (FirebasePhoneAuthService.instance.isAvailable) {
+          await FirebasePhoneAuthService.instance.signOut();
+        }
+      } catch (_) {}
+      LocalStorageService.remove('active_user_id');
+      LocalStorageService.remove('active_customer_id');
+      LocalStorageService.remove('active_worker_id');
+      LocalStorageService.remove('worker_user_id');
+      LocalStorageService.remove('active_session_phone');
+      LocalStorageService.remove('active_session_email');
+    }
+
+    // 1. Primary lookup strictly by verified email (or explicit pending link target)
     final existingByEmail = await DI.userRepo.findUserByEmail(googleEmail);
-    final existingByPending = (pendingLinkUserId != null && pendingLinkUserId.isNotEmpty)
+    final existingByPending = isLinkingExistingAccount
         ? await DI.userRepo.getUserProfile(pendingLinkUserId)
         : null;
-    final existingById = await DI.userRepo.getUserProfile(user.id);
-    final existingByPhone = (pendingLinkPhone.length == 10)
+    final rawExistingById = await DI.userRepo.getUserProfile(user.id);
+    final existingIdEmail =
+        (rawExistingById?['email']?.toString() ?? '').trim().toLowerCase();
+    final existingById = (rawExistingById != null &&
+            (isLinkingExistingAccount ||
+                existingIdEmail.isEmpty ||
+                _isSyntheticEmail(existingIdEmail) ||
+                existingIdEmail == googleEmail))
+        ? rawExistingById
+        : null;
+    final existingByPhone = (isLinkingExistingAccount && pendingLinkPhone.length == 10)
         ? await DI.userRepo.findUserByPhone(pendingLinkPhone)
-        : ((user.phone != null && user.phone!.trim().isNotEmpty)
-            ? await DI.userRepo.findUserByPhone(user.phone!)
-            : null);
+        : null;
 
-    Map<String, dynamic>? primaryRecord =
-        existingByPending ?? existingByEmail ?? existingByPhone ?? existingById;
+    Map<String, dynamic>? primaryRecord = isLinkingExistingAccount
+        ? (existingByPending ?? existingByEmail ?? existingByPhone ?? existingById)
+        : (existingByEmail ?? existingById);
 
     // Cross-role check across all matched identity records
     for (final candidate in [existingByPending, existingByEmail, existingByPhone, existingById]) {
@@ -79,8 +107,6 @@ class AuthIdentityService {
       }
     }
 
-    final isLinkingExistingAccount =
-        pendingLinkUserId != null && pendingLinkUserId.isNotEmpty;
     if (isLinkingExistingAccount &&
         existingByEmail != null &&
         existingByEmail['id']?.toString() != pendingLinkUserId) {
@@ -127,7 +153,9 @@ class AuthIdentityService {
         : (metaName.isNotEmpty ? metaName : googleEmail.split('@').first);
 
     final existingPhone = (primaryRecord?['phone']?.toString() ??
-            (pendingLinkPhone.isNotEmpty ? pendingLinkPhone : (user.phone ?? '')))
+            (isLinkingExistingAccount && pendingLinkPhone.isNotEmpty
+                ? pendingLinkPhone
+                : ''))
         .trim();
     final cleanPhone = pendingLinkPhone.length == 10
         ? pendingLinkPhone
@@ -166,7 +194,8 @@ class AuthIdentityService {
       }
     } catch (_) {}
 
-    // Persist session identity markers
+    // Persist session identity markers strictly for the resolved account
+    LocalStorageService.setString('active_session_method', 'google');
     LocalStorageService.setString('active_user_id', effectiveUserId);
     LocalStorageService.setString('active_session_role', targetRole);
     LocalStorageService.setString('active_session_email', googleEmail);

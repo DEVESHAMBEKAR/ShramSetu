@@ -1317,6 +1317,75 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     return '${diff.inDays}d ago';
   }
 
+  /// Guarantees that both parent `public.users` and `public.workers` rows exist
+  /// before inserting into child tables such as `worker_verification_documents`.
+  Future<void> _ensureParentUserAndWorkerRow(
+    String workerId, {
+    String? fullName,
+    String? phone,
+    String? email,
+  }) async {
+    final isUuid = RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    ).hasMatch(workerId);
+    if (!isUuid) return;
+
+    try {
+      final existingUser = await _supabase
+          .from('users')
+          .select('id')
+          .eq('id', workerId)
+          .maybeSingle();
+      if (existingUser == null) {
+        final authUser = _supabase.auth.currentUser;
+        final resolvedPhone = (phone != null && phone.trim().isNotEmpty)
+            ? phone.trim()
+            : (LocalStorageService.getString('active_session_phone') ?? authUser?.phone ?? '');
+        final resolvedName = (fullName != null && fullName.trim().isNotEmpty)
+            ? fullName.trim()
+            : (authUser?.userMetadata?['full_name']?.toString().trim() ?? 'Artisan Partner');
+        final userPayload = <String, dynamic>{
+          'id': workerId,
+          'full_name': resolvedName.isNotEmpty ? resolvedName : 'Artisan Partner',
+          'role': 'WORKER',
+          'is_active': true,
+          'updated_at': DateTime.now().toIso8601String(),
+          if (resolvedPhone.isNotEmpty) 'phone': resolvedPhone,
+          if (email != null && email.trim().isNotEmpty) 'email': email.trim().toLowerCase(),
+        };
+        try {
+          await _supabase.from('users').upsert(userPayload, onConflict: 'id');
+        } catch (_) {
+          // Retry minimal insert without potentially colliding phone/email unique keys
+          try {
+            await _supabase.from('users').upsert({
+              'id': workerId,
+              'full_name': resolvedName.isNotEmpty ? resolvedName : 'Artisan Partner',
+              'role': 'WORKER',
+              'is_active': true,
+              'updated_at': DateTime.now().toIso8601String(),
+            }, onConflict: 'id');
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final existingWorker = await _supabase
+          .from('workers')
+          .select('id')
+          .eq('id', workerId)
+          .maybeSingle();
+      if (existingWorker == null) {
+        await _supabase.from('workers').upsert({
+          'id': workerId,
+          'worker_status': 'PENDING_VERIFICATION',
+          'updated_at': DateTime.now().toIso8601String(),
+        }, onConflict: 'id');
+      }
+    } catch (_) {}
+  }
+
   @override
   Future<List<Map<String, dynamic>>> getVerificationDocuments(String workerId) async {
     return await _supabase.from('worker_verification_documents').select().eq('worker_id', workerId).order('created_at');
@@ -1324,6 +1393,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
 
   @override
   Future<void> submitVerificationDocument(String workerId, String documentType, String storagePath, String fileName, String mimeType, int fileSize) async {
+    await _ensureParentUserAndWorkerRow(workerId);
     await _supabase.from('worker_verification_documents').insert({
       'worker_id': workerId,
       'document_type': documentType,
@@ -1337,6 +1407,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
 
   @override
   Future<void> submitForVerification(String workerId) async {
+    await _ensureParentUserAndWorkerRow(workerId);
     await _supabase.from('workers').update({'worker_status': 'PENDING_VERIFICATION'}).eq('id', workerId);
     try {
       await _supabase.from('worker_verification_history').insert({
@@ -1557,21 +1628,39 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           federationName: federationName,
         );
 
+        await _ensureParentUserAndWorkerRow(
+          workerId,
+          fullName: fullName,
+          phone: phone,
+          email: email,
+        );
+
         try {
-          await _supabase.from('workers').upsert(safePayload);
+          await _supabase.from('workers').upsert(safePayload, onConflict: 'id');
         } catch (colErr) {
           debugPrint('[SupabaseWorkerRepo] workers upsert note: $colErr');
-          final updatePayload = Map<String, dynamic>.from(safePayload)..remove('id');
           try {
-            await _supabase.from('workers').update(updatePayload).eq('id', workerId);
+            final withoutDob = Map<String, dynamic>.from(safePayload)..remove('dob');
+            await _supabase.from('workers').upsert(withoutDob, onConflict: 'id');
           } catch (updateErr) {
-            debugPrint('[SupabaseWorkerRepo] workers full update note: $updateErr');
-            // Resilient fallback if a date/constraint field fails (still preserves gender, pincode, district, trade)
+            debugPrint('[SupabaseWorkerRepo] workers upsert without dob note: $updateErr');
             try {
-              final withoutDob = Map<String, dynamic>.from(updatePayload)..remove('dob');
-              await _supabase.from('workers').update(withoutDob).eq('id', workerId);
+              await _supabase.from('workers').upsert({
+                'id': workerId,
+                'trade': effectiveTrade,
+                'primary_skill': effectiveSkill,
+                'bio': structuredBio,
+                'experience_years': experienceYears,
+                'location_tag': serviceLocation,
+                'city': safePayload['city'],
+                'district': safePayload['district'],
+                'state': targetFed.state,
+                'federation_name': targetFed.name,
+                'federation_ref_id': targetFed.id,
+                'worker_status': 'PENDING_VERIFICATION',
+              }, onConflict: 'id');
             } catch (err3) {
-              debugPrint('[SupabaseWorkerRepo] workers minimal update error: $err3');
+              debugPrint('[SupabaseWorkerRepo] workers minimal upsert error: $err3');
             }
           }
         }

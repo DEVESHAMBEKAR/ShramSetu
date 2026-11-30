@@ -506,13 +506,32 @@ class MockUserRepository implements IUserRepository {
   Future<Map<String, dynamic>?> findUserByEmail(String email) async {
     final clean = email.trim().toLowerCase();
     if (clean.isEmpty || clean.endsWith('@shramsetu.internal')) return null;
+    final matches = <Map<String, dynamic>>[];
     for (final entry in _mockUsers.entries) {
       final rowEmail = (entry.value['email'] as String? ?? '').trim().toLowerCase();
       if (rowEmail == clean) {
-        return Map<String, dynamic>.from(entry.value);
+        matches.add(Map<String, dynamic>.from(entry.value));
       }
     }
-    return null;
+    if (matches.isEmpty) return null;
+    matches.sort((a, b) {
+      int score(Map<String, dynamic> r) {
+        final hasPhone = PhoneNumberUtil.cleanIndianPhone(r['phone']?.toString() ?? '').length == 10;
+        final phoneVerified = r['phone_verified'] == true;
+        final emailVerified = r['email_verified'] == true;
+        int s = 0;
+        if (hasPhone && phoneVerified) {
+          s -= 100;
+        } else if (hasPhone) {
+          s -= 50;
+        }
+        if (emailVerified) s -= 20;
+        return s;
+      }
+
+      return score(a).compareTo(score(b));
+    });
+    return matches.first;
   }
 
   @override

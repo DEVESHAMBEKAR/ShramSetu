@@ -8,6 +8,7 @@ import '../../data/models/worker_models.dart';
 import '../../../../core/config/dependency_injection.dart';
 import 'package:file_picker/file_picker.dart';
 import '../../../../core/repositories/i_storage_repository.dart';
+import '../../../../core/services/local_storage_service.dart';
 import '../../../../shared/widgets/document_viewer/document_viewer_modal.dart';
 
 class WorkerKycScreen extends StatefulWidget {
@@ -32,7 +33,10 @@ class _WorkerKycScreenState extends State<WorkerKycScreen> {
   Future<void> _loadData() async {
     setState(() => _isLoading = true);
     final user = await DI.authRepo.getCurrentUser();
-    final userId = user?.id ?? 'mock-worker-id';
+    final userId = LocalStorageService.getString('active_user_id') ??
+        LocalStorageService.getString('active_worker_id') ??
+        user?.id ??
+        'mock-worker-id';
     _worker = await DI.workerRepo.getWorkerProfile(userId);
     _documents = await DI.workerRepo.getVerificationDocuments(_worker?.id ?? userId);
     if (mounted) setState(() => _isLoading = false);
@@ -56,7 +60,11 @@ class _WorkerKycScreenState extends State<WorkerKycScreen> {
         final ext = picked.extension?.toLowerCase() ?? 'jpg';
         final mimeType = ext == 'pdf' ? 'application/pdf' : 'image/$ext';
         final user = await DI.authRepo.getCurrentUser();
-        final workerId = _worker?.id ?? user?.id ?? 'worker';
+        final workerId = _worker?.id ??
+            LocalStorageService.getString('active_user_id') ??
+            LocalStorageService.getString('active_worker_id') ??
+            user?.id ??
+            'worker';
         final timestamp = DateTime.now().millisecondsSinceEpoch;
         final storagePath = '$workerId/$docType-$timestamp.$ext';
 

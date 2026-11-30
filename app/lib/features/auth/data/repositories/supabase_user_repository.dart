@@ -1268,9 +1268,9 @@ class SupabaseUserRepository implements IUserRepository {
     try {
       final res = await _client
           .from('users')
-          .select('id, role, full_name, phone, email, avatar_url, email_verified, phone_verified, created_at')
+          .select('id, role, full_name, phone, email, avatar_url, email_verified, phone_verified, is_active, created_at')
           .ilike('email', clean)
-          .limit(5);
+          .limit(10);
       rows = (res as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
     } catch (_) {
       try {
@@ -1278,7 +1278,7 @@ class SupabaseUserRepository implements IUserRepository {
             .from('users')
             .select('id, role, full_name, phone, email, avatar_url, created_at')
             .ilike('email', clean)
-            .limit(5);
+            .limit(10);
         rows = (res as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
       } catch (_) {}
     }
@@ -1287,10 +1287,26 @@ class SupabaseUserRepository implements IUserRepository {
         .where((r) => (r['email']?.toString() ?? '').trim().toLowerCase() == clean)
         .toList();
     if (exactMatches.isNotEmpty) {
+      int scoreRow(Map<String, dynamic> r) {
+        final hasPhone = PhoneNumberUtil.cleanIndianPhone(r['phone']?.toString() ?? '').length == 10;
+        final phoneVerified = r['phone_verified'] == true;
+        final emailVerified = r['email_verified'] == true;
+        final hasName = (r['full_name']?.toString().trim().isNotEmpty ?? false) &&
+            !r['full_name'].toString().startsWith('User ');
+        int score = 0;
+        if (hasPhone && phoneVerified) {
+          score -= 100;
+        } else if (hasPhone) {
+          score -= 50;
+        }
+        if (emailVerified) score -= 20;
+        if (hasName) score -= 5;
+        return score;
+      }
+
       exactMatches.sort((a, b) {
-        final aHasPhone = PhoneNumberUtil.cleanIndianPhone(a['phone']?.toString() ?? '').length == 10 ? 0 : 1;
-        final bHasPhone = PhoneNumberUtil.cleanIndianPhone(b['phone']?.toString() ?? '').length == 10 ? 0 : 1;
-        if (aHasPhone != bHasPhone) return aHasPhone.compareTo(bHasPhone);
+        final cmp = scoreRow(a).compareTo(scoreRow(b));
+        if (cmp != 0) return cmp;
         return (a['created_at']?.toString() ?? '').compareTo(b['created_at']?.toString() ?? '');
       });
       return exactMatches.first;
@@ -1304,24 +1320,44 @@ class SupabaseUserRepository implements IUserRepository {
     final clean = PhoneNumberUtil.cleanIndianPhone(phone);
     if (clean.isEmpty) return null;
 
+    List<Map<String, dynamic>> rows = [];
     try {
       final res = await _client
           .from('users')
-          .select('id, role, full_name, phone, email, avatar_url, email_verified, phone_verified')
+          .select('id, role, full_name, phone, email, avatar_url, email_verified, phone_verified, is_active, created_at')
           .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
-          .maybeSingle();
-      if (res != null) return Map<String, dynamic>.from(res);
+          .limit(10);
+      rows = (res as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
     } catch (_) {
       try {
         final res = await _client
             .from('users')
             .select('id, role, full_name, phone, email, avatar_url')
             .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
-            .maybeSingle();
-        if (res != null) return Map<String, dynamic>.from(res);
+            .limit(10);
+        rows = (res as List).map((e) => Map<String, dynamic>.from(e as Map)).toList();
       } catch (_) {}
     }
-    return null;
+
+    if (rows.isEmpty) return null;
+
+    // Prefer active accounts with both verified email & phone, then earliest created
+    final activeRows = rows.where((r) => r['is_active'] != false).toList();
+    final pool = activeRows.isNotEmpty ? activeRows : rows;
+    pool.sort((a, b) {
+      int score(Map<String, dynamic> r) {
+        final email = (r['email']?.toString() ?? '').trim().toLowerCase();
+        final hasRealEmail = email.isNotEmpty && !_isSyntheticBridgeEmail(email);
+        final emailVerified = r['email_verified'] == true && hasRealEmail;
+        final phoneVerified = r['phone_verified'] == true;
+        return (emailVerified ? 4 : (hasRealEmail ? 2 : 0)) + (phoneVerified ? 1 : 0);
+      }
+
+      final diff = score(b).compareTo(score(a));
+      if (diff != 0) return diff;
+      return (a['created_at']?.toString() ?? '').compareTo(b['created_at']?.toString() ?? '');
+    });
+    return pool.first;
   }
 
   @override
@@ -1373,8 +1409,8 @@ class SupabaseUserRepository implements IUserRepository {
     final cleanPhone = effectivePhone != null ? PhoneNumberUtil.cleanIndianPhone(effectivePhone) : '';
 
     final bool authEmailConfirmed = currentUser != null &&
-        currentUser.id == userId &&
         !_isSyntheticBridgeEmail(currentUser.email) &&
+        cleanEmail.isNotEmpty &&
         (currentUser.email ?? '').trim().toLowerCase() == cleanEmail &&
         (currentUser.emailConfirmedAt != null ||
             (currentUser.appMetadata['provider'] ?? '').toString().toLowerCase() == 'google');

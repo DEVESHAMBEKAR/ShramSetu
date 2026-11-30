@@ -91,15 +91,35 @@ class _IdentityVerificationScreenState
         }
       }
 
+      final cleanPhone = PhoneNumberUtil.cleanIndianPhone(status.phone ?? '');
+      final phoneOk = status.phoneVerified && status.hasValidPhone;
+      var emailOk = status.emailVerified && status.hasRealEmail;
+      if (!emailOk && status.hasRealEmail) {
+        final isGoogleSession =
+            await DI.authRepo.hasVerifiedGoogleEmailSession(status.email!);
+        if (isGoogleSession) {
+          await DI.userRepo.markEmailVerified(
+            userId: activeId,
+            email: status.email!,
+          );
+          emailOk = true;
+        }
+      }
+
       if (!mounted) return;
+      _userId = activeId;
+      _role = resolvedRole;
+      _phoneVerified = phoneOk;
+      _emailVerified = emailOk;
+
+      if (phoneOk && emailOk) {
+        await _continueAfterVerification();
+        return;
+      }
+
       setState(() {
-        _userId = activeId;
-        _role = resolvedRole;
-        final cleanPhone = PhoneNumberUtil.cleanIndianPhone(status.phone ?? '');
         _phoneController.text = cleanPhone.isNotEmpty ? cleanPhone : (status.phone ?? '');
         _emailController.text = status.hasRealEmail ? (status.email ?? '') : '';
-        _phoneVerified = status.phoneVerified && status.hasValidPhone;
-        _emailVerified = status.emailVerified && status.hasRealEmail;
         _isLoading = false;
       });
     } catch (e) {

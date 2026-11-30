@@ -15,17 +15,29 @@ class SupabaseAuthRepository implements IAuthRepository {
   final SupabaseClient _client;
   User? _cachedBridgeUser;
   String? _cachedBridgePhone;
+  User? _cachedGoogleBridgeUser;
+  String? _cachedGoogleSbUid;
+  String? _cachedGoogleEmail;
 
   SupabaseAuthRepository(this._client);
 
   @override
   Stream<AuthState> get authStateChanges => _client.auth.onAuthStateChange;
 
+  void _clearCachedBridges() {
+    _cachedBridgeUser = null;
+    _cachedBridgePhone = null;
+    _cachedGoogleBridgeUser = null;
+    _cachedGoogleSbUid = null;
+    _cachedGoogleEmail = null;
+  }
+
   void _clearLocalSessionKeys() {
     for (final k in const [
       'active_session_phone',
       'active_session_role',
       'active_session_email',
+      'active_session_method',
       'active_user_id',
       'active_customer_id',
       'active_worker_id',
@@ -45,6 +57,7 @@ class SupabaseAuthRepository implements IAuthRepository {
     String? role,
     String? fullName,
     String? email,
+    String provider = 'phone',
   }) {
     final cleanRole = role?.trim().toUpperCase();
     final cleanName = fullName?.trim();
@@ -52,7 +65,7 @@ class SupabaseAuthRepository implements IAuthRepository {
     return User(
       id: effectiveId,
       appMetadata: {
-        'provider': 'phone',
+        'provider': provider,
         if (cleanRole != null && cleanRole.isNotEmpty) 'role': cleanRole,
       },
       userMetadata: {
@@ -63,9 +76,56 @@ class SupabaseAuthRepository implements IAuthRepository {
         if (cleanEmail != null && cleanEmail.isNotEmpty) 'email': cleanEmail,
       },
       aud: 'authenticated',
+      email: (cleanEmail != null && cleanEmail.isNotEmpty) ? cleanEmail : null,
       phone: phone,
       createdAt: DateTime.now().toIso8601String(),
     );
+  }
+
+  Future<User> _resolveAuthoritativeOAuthUser(User sbUser) async {
+    final cleanEmail = (sbUser.email ?? '').trim().toLowerCase();
+    if (cleanEmail.isEmpty || _isSyntheticInternalEmail(cleanEmail)) {
+      return sbUser;
+    }
+    final pendingLinkId =
+        (LocalStorageService.getString('pending_google_link_user_id') ?? '').trim();
+    if (pendingLinkId.isNotEmpty) {
+      return sbUser;
+    }
+    if (_cachedGoogleBridgeUser != null &&
+        _cachedGoogleSbUid == sbUser.id &&
+        _cachedGoogleEmail == cleanEmail) {
+      return _cachedGoogleBridgeUser!;
+    }
+
+    try {
+      final authoritativeRow = await DI.userRepo.findUserByEmail(cleanEmail);
+      final authRowId = authoritativeRow?['id']?.toString().trim();
+      if (authoritativeRow != null && authRowId != null && authRowId.isNotEmpty) {
+        if (authRowId == sbUser.id) {
+          _cachedGoogleBridgeUser = sbUser;
+          _cachedGoogleSbUid = sbUser.id;
+          _cachedGoogleEmail = cleanEmail;
+          return sbUser;
+        }
+        final rawProvider =
+            (sbUser.appMetadata['provider']?.toString() ?? '').trim().toLowerCase();
+        final bridged = _buildBridgeUser(
+          effectiveId: authRowId,
+          phone: authoritativeRow['phone']?.toString() ?? (sbUser.phone ?? ''),
+          role: authoritativeRow['role']?.toString(),
+          fullName: authoritativeRow['full_name']?.toString(),
+          email: authoritativeRow['email']?.toString() ?? cleanEmail,
+          provider: rawProvider.isNotEmpty ? rawProvider : 'google',
+        );
+        _cachedGoogleBridgeUser = bridged;
+        _cachedGoogleSbUid = sbUser.id;
+        _cachedGoogleEmail = cleanEmail;
+        return bridged;
+      }
+    } catch (_) {}
+
+    return sbUser;
   }
 
   bool _doesSupabaseUserMatchPhone(User? sbUser, String cleanPhone) {
@@ -80,14 +140,17 @@ class SupabaseAuthRepository implements IAuthRepository {
   @override
   Future<User?> getCurrentUser() async {
     final sbUser = _client.auth.currentUser;
+    final sessionMethod = (LocalStorageService.getString('active_session_method') ?? '').trim().toLowerCase();
     final hasOAuthReturnSignal =
         (LocalStorageService.getString('pending_google_auth_role')?.isNotEmpty ?? false) ||
         (LocalStorageService.getString('pending_google_link_user_id')?.isNotEmpty ?? false) ||
         Uri.base.queryParameters.containsKey('auth_role') ||
         Uri.base.queryParameters.containsKey('code');
 
-    if (hasOAuthReturnSignal && sbUser != null && !_isSyntheticInternalEmail(sbUser.email)) {
-      return sbUser;
+    if ((hasOAuthReturnSignal || sessionMethod == 'google') &&
+        sbUser != null &&
+        !_isSyntheticInternalEmail(sbUser.email)) {
+      return await _resolveAuthoritativeOAuthUser(sbUser);
     }
 
     if (AppConfig.isFirebaseOtpEnabled && FirebasePhoneAuthService.instance.isAvailable) {
@@ -101,55 +164,59 @@ class SupabaseAuthRepository implements IAuthRepository {
           final phone = fbUser.phoneNumber ?? FirebasePhoneAuthService.instance.activePhoneNumber ?? '';
           final clean = PhoneNumberUtil.cleanIndianPhone(phone);
 
-          // If Supabase holds a stale session for a DIFFERENT user/phone, ignore sbUser!
-          if (sbUser != null && clean.isNotEmpty && _doesSupabaseUserMatchPhone(sbUser, clean)) {
+          // Resolve authoritative account from public.users strictly matching this phone BEFORE trusting synthetic bridge sbUser.id!
+          Map<String, dynamic>? authoritativeRow;
+          if (clean.isNotEmpty) {
+            try {
+              authoritativeRow = await DI.userRepo.findUserByPhone(clean);
+            } catch (_) {}
+          }
+          final authoritativeId = authoritativeRow?['id']?.toString();
+
+          // Only return sbUser directly when no other authoritative public.users row exists for this phone
+          if (sbUser != null &&
+              clean.isNotEmpty &&
+              _doesSupabaseUserMatchPhone(sbUser, clean) &&
+              (authoritativeId == null || authoritativeId.isEmpty || authoritativeId == sbUser.id)) {
             return sbUser;
           }
 
-          if (_cachedBridgeUser != null && _cachedBridgePhone == phone) {
+          if (_cachedBridgeUser != null &&
+              _cachedBridgePhone == phone &&
+              (authoritativeId == null || _cachedBridgeUser!.id == authoritativeId)) {
             return _cachedBridgeUser;
           }
 
-          String effectiveId = LocalStorageService.getString('active_user_id') ??
+          String effectiveId = authoritativeId ??
+              LocalStorageService.getString('active_user_id') ??
               UuidUtil.toDeterministicUuid(
                 clean.isNotEmpty ? 'phone_$clean' : fbUser.uid,
               );
-          String? resolvedRole = LocalStorageService.getString('active_session_role');
-          String? resolvedName;
-          String? resolvedEmail = LocalStorageService.getString('active_session_email');
+          String? resolvedRole =
+              authoritativeRow?['role']?.toString().trim().toUpperCase() ??
+              LocalStorageService.getString('active_session_role');
+          String? resolvedName = (authoritativeRow?['full_name'] as String?)?.trim();
+          String? resolvedEmail = (authoritativeRow?['email'] as String?)?.trim() ??
+              LocalStorageService.getString('active_session_email');
 
-          // Resolve Supabase user ID, role, and name from public.users strictly matching this phone
-          if (clean.isNotEmpty) {
-            try {
-              final userRow = await _client
-                  .from('users')
-                  .select('id, role, full_name, email')
-                  .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
-                  .maybeSingle();
-              if (userRow != null && userRow['id'] != null) {
-                effectiveId = userRow['id'] as String;
-                resolvedRole = userRow['role']?.toString().trim().toUpperCase();
-                resolvedName = (userRow['full_name'] as String?)?.trim();
-                resolvedEmail = (userRow['email'] as String?)?.trim();
-              }
-            } catch (_) {}
-
-            // Fallback to local persistent cache strictly keyed by THIS clean phone number
-            if (resolvedName == null || resolvedName.isEmpty || resolvedName.startsWith('User ')) {
-              final cachedJson = LocalStorageService.getString('customer_profile_$clean');
-              if (cachedJson != null && cachedJson.isNotEmpty) {
-                try {
-                  final map = jsonDecode(cachedJson) as Map<String, dynamic>;
-                  final cName = (map['full_name'] as String?)?.trim();
-                  if (cName != null && cName.isNotEmpty && !cName.startsWith('User ')) {
-                    resolvedName = cName;
-                  }
-                  resolvedEmail ??= (map['email'] as String?)?.trim();
-                  if (map['id'] != null && UuidUtil.isValidUuid(map['id'].toString())) {
-                    effectiveId = map['id'].toString();
-                  }
-                } catch (_) {}
-              }
+          // Fallback to local persistent cache strictly keyed by THIS clean phone number
+          if (clean.isNotEmpty &&
+              (resolvedName == null || resolvedName.isEmpty || resolvedName.startsWith('User '))) {
+            final cachedJson = LocalStorageService.getString('customer_profile_$clean');
+            if (cachedJson != null && cachedJson.isNotEmpty) {
+              try {
+                final map = jsonDecode(cachedJson) as Map<String, dynamic>;
+                final cName = (map['full_name'] as String?)?.trim();
+                if (cName != null && cName.isNotEmpty && !cName.startsWith('User ')) {
+                  resolvedName = cName;
+                }
+                resolvedEmail ??= (map['email'] as String?)?.trim();
+                if (authoritativeId == null &&
+                    map['id'] != null &&
+                    UuidUtil.isValidUuid(map['id'].toString())) {
+                  effectiveId = map['id'].toString();
+                }
+              } catch (_) {}
             }
           }
 
@@ -169,7 +236,12 @@ class SupabaseAuthRepository implements IAuthRepository {
       }
     }
 
-    if (sbUser != null) return sbUser;
+    if (sbUser != null) {
+      if (!_isSyntheticInternalEmail(sbUser.email)) {
+        return await _resolveAuthoritativeOAuthUser(sbUser);
+      }
+      return sbUser;
+    }
 
     // Fallback: restore saved Customer/Worker session across web page refresh when
     // Firebase IndexedDB hydration has not restored fbUser yet (never restores ADMIN without JWT).
@@ -315,8 +387,7 @@ class SupabaseAuthRepository implements IAuthRepository {
 
     if (AppConfig.isFirebaseOtpEnabled && FirebasePhoneAuthService.instance.isAvailable) {
       debugPrint('[AuthRepo] Verifying OTP via Firebase Phone Auth...');
-      _cachedBridgeUser = null;
-      _cachedBridgePhone = null;
+      _clearCachedBridges();
       _clearLocalSessionKeys();
 
       final existingSb = _client.auth.currentUser;
@@ -332,6 +403,8 @@ class SupabaseAuthRepository implements IAuthRepository {
       }
 
       // Sync verified phone with Supabase backend without inheriting a different account's session
+      LocalStorageService.setString('active_session_method', 'phone');
+      LocalStorageService.setString('active_session_phone', clean);
       try {
         await _syncFirebaseUserWithSupabase(formattedPhone, fbResult.uid);
       } catch (e) {
@@ -420,6 +493,7 @@ class SupabaseAuthRepository implements IAuthRepository {
 
   @override
   Future<bool> login(String email, String password) async {
+    _clearCachedBridges();
     final res = await _client.auth.signInWithPassword(
       email: email,
       password: password,
@@ -437,7 +511,19 @@ class SupabaseAuthRepository implements IAuthRepository {
   Future<bool> signInWithGoogle({required String role, String? loginHint}) async {
     try {
       final normalizedRole = role.toUpperCase();
+      final isFreshLoginSignIn =
+          (LocalStorageService.getString('pending_google_link_user_id') ?? '').trim().isEmpty;
+      if (isFreshLoginSignIn) {
+        // Clear any lingering prior phone/user session so logging in with Google
+        // ONLY signs into the Google email's account — never bleeding another session.
+        _clearCachedBridges();
+        _clearLocalSessionKeys();
+        try {
+          await FirebasePhoneAuthService.instance.signOut();
+        } catch (_) {}
+      }
       LocalStorageService.setString('pending_google_auth_role', normalizedRole);
+      LocalStorageService.setString('active_session_method', 'google');
       final webBasePath = Uri.base.path.startsWith('/ShramSetu') ? '/ShramSetu' : '';
       final redirectUrl = kIsWeb
           ? '${Uri.base.origin}$webBasePath/?auth_role=$normalizedRole'
@@ -509,8 +595,7 @@ class SupabaseAuthRepository implements IAuthRepository {
 
   @override
   Future<void> logout() async {
-    _cachedBridgeUser = null;
-    _cachedBridgePhone = null;
+    _clearCachedBridges();
     _clearLocalSessionKeys();
     DI.federationScopeService?.clearCache();
     try {
@@ -566,6 +651,23 @@ class SupabaseAuthRepository implements IAuthRepository {
 
     final anonKey = AppConfig.resolvedSupabaseAnonKey;
     final activeId = LocalStorageService.getString('active_user_id') ?? (await getCurrentUser())?.id;
+
+    // Never re-send Brevo/OTP email if this account has already verified this exact email
+    if (activeId != null && activeId.isNotEmpty) {
+      try {
+        final idStatus = await DI.userRepo.getIdentityVerificationStatus(activeId);
+        if (idStatus.emailVerified &&
+            idStatus.hasRealEmail &&
+            (idStatus.email ?? '').trim().toLowerCase() == cleanEmail) {
+          return EmailOtpDispatchResult(
+            sent: true,
+            alreadyVerified: true,
+            provider: 'verified',
+            message: 'Email $cleanEmail is already verified.',
+          );
+        }
+      } catch (_) {}
+    }
 
     // 1. Primary Brevo / Free OTP Edge Function (sends 6-digit OTP — never a magic link or Firebase)
     try {

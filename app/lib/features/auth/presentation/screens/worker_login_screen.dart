@@ -151,9 +151,13 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
 
         final isValid = await DI.authRepo.verifyOtp(cleanPhone, otp);
         if (isValid) {
+          final phoneRecord = await DI.userRepo.findUserByPhone(cleanPhone);
           final user = await DI.authRepo.getCurrentUser();
           final fallbackUuid = UuidUtil.toDeterministicUuid('phone_$cleanPhone');
-          final userId = user?.id ?? fallbackUuid;
+          final phoneOwnerId = phoneRecord?['id']?.toString() ?? '';
+          final userId = phoneOwnerId.isNotEmpty
+              ? phoneOwnerId
+              : (user?.id ?? fallbackUuid);
 
           // Authoritative cross-role & account-existence verification:
           final existingRole = await DI.userRepo.getUserRoleByPhone(cleanPhone) ??
@@ -187,6 +191,7 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
             );
           }
 
+          LocalStorageService.setString('active_session_method', 'phone');
           LocalStorageService.setString('active_session_phone', cleanPhone);
           LocalStorageService.setString('active_session_role', 'WORKER');
           LocalStorageService.setString('active_user_id', userId);

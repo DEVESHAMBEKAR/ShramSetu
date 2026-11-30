@@ -4,6 +4,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/services/local_storage_service.dart';
 import '../../../../shared/widgets/document_viewer/document_viewer_modal.dart';
 import '../../data/models/worker_models.dart';
 import '../../../../core/models/federation_models.dart';
@@ -55,7 +56,10 @@ class _WorkerUnderVerificationScreenState
     setState(() => _isLoading = true);
     try {
       final user = await DI.authRepo.getCurrentUser();
-      final userId = user?.id ?? 'mock-worker-id';
+      final activeId = LocalStorageService.getString('active_user_id');
+      final userId = (activeId != null && activeId.isNotEmpty)
+          ? activeId
+          : (user?.id ?? 'mock-worker-id');
       _worker = await DI.workerRepo.getWorkerProfile(userId);
       _documents = await DI.workerRepo.getVerificationDocuments(_worker?.id ?? userId);
       try {
@@ -78,7 +82,10 @@ class _WorkerUnderVerificationScreenState
 
     try {
       final user = await DI.authRepo.getCurrentUser();
-      final userId = user?.id ?? 'mock-worker-id';
+      final activeId = LocalStorageService.getString('active_user_id');
+      final userId = (activeId != null && activeId.isNotEmpty)
+          ? activeId
+          : (user?.id ?? 'mock-worker-id');
       final updatedWorker = await DI.workerRepo.getWorkerProfile(userId);
 
       // Also refresh documents so flagged docs become visible

@@ -120,6 +120,23 @@ class _VerifiedContactFieldState extends State<VerifiedContactField> {
           expectedRole: widget.role,
           currentPhone: widget.linkedPhone,
         );
+        if (widget.userId.isNotEmpty) {
+          final existingStatus =
+              await DI.userRepo.getIdentityVerificationStatus(widget.userId);
+          if (existingStatus.emailVerified &&
+              existingStatus.hasRealEmail &&
+              (existingStatus.email ?? '').trim().toLowerCase() == cleanEmail) {
+            if (!mounted) return;
+            widget.onVerifiedChanged(cleanEmail);
+            setState(() {
+              _otpSent = false;
+              _linkSent = false;
+              _rateLimited = false;
+              _statusMessage = 'Email $cleanEmail is already verified.';
+            });
+            return;
+          }
+        }
         final res = await DI.authRepo.sendEmailVerificationOtp(cleanEmail);
         if (!mounted) return;
         if (res.alreadyVerified) {

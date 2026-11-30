@@ -522,4 +522,213 @@ void main() {
       expect(find.text('ROUTE_WORKER_REGISTRATION'), findsOneWidget);
     });
   });
+
+  group('Strict Single-Account Login Isolation (Customer & Worker)', () {
+    test('Customer Google login strictly resolves own email account and never inherits prior phone session', () async {
+      // Simulate prior Customer A phone session in local storage
+      await DI.userRepo.upsertUserProfile(
+        userId: 'cust_phone_a',
+        role: 'CUSTOMER',
+        phone: '9888777666',
+        fullName: 'Customer A',
+      );
+      await DI.userRepo.markPhoneVerified(userId: 'cust_phone_a', phone: '9888777666');
+      await DI.userRepo.markEmailVerified(userId: 'cust_phone_a', email: 'cust.a@gmail.com');
+      LocalStorageService.setString('active_user_id', 'cust_phone_a');
+      LocalStorageService.setString('active_customer_id', 'cust_phone_a');
+      LocalStorageService.setString('active_session_phone', '9888777666');
+
+      // Different user B logs in with Google (no pending_google_link_user_id)
+      final custBGoogle = User.fromJson(<String, dynamic>{
+        'id': 'google_uid_cust_b',
+        'email': 'cust.b@gmail.com',
+        'phone': '9888777666', // Even if stale phone metadata is present
+        'aud': 'authenticated',
+        'email_confirmed_at': DateTime.now().toIso8601String(),
+        'app_metadata': <String, dynamic>{'provider': 'google'},
+        'user_metadata': <String, dynamic>{
+          'email': 'cust.b@gmail.com',
+          'full_name': 'Customer B',
+        },
+        'created_at': DateTime.now().toIso8601String(),
+      })!;
+
+      final resB = await AuthIdentityService.instance.resolveGoogleSignIn(
+        user: custBGoogle,
+        portalRole: 'CUSTOMER',
+      );
+
+      expect(resB.effectiveUserId, equals('google_uid_cust_b'));
+      expect(resB.effectiveUserId, isNot(equals('cust_phone_a')));
+      expect(resB.email, equals('cust.b@gmail.com'));
+      expect(resB.phone, isEmpty);
+      expect(LocalStorageService.getString('active_user_id'), equals('google_uid_cust_b'));
+      expect(LocalStorageService.getString('active_session_method'), equals('google'));
+      expect(LocalStorageService.getString('active_session_phone'), isNull);
+    });
+
+    test('Worker registered via Google + linked Phone logs into exact same Worker account via Phone or Google', () async {
+      final workerGoogle = _fakeGoogleUser(
+        id: 'google_worker_exact_01',
+        email: 'worker.exact@gmail.com',
+        fullName: 'Ramesh Exact',
+      );
+      final firstRes = await AuthIdentityService.instance.resolveGoogleSignIn(
+        user: workerGoogle,
+        portalRole: 'WORKER',
+      );
+      expect(firstRes.effectiveUserId, equals('google_worker_exact_01'));
+
+      // Link phone during registration
+      await DI.userRepo.markPhoneVerified(
+        userId: 'google_worker_exact_01',
+        phone: '9111222333',
+      );
+
+      // Simulate another unrelated worker also present
+      await DI.userRepo.upsertUserProfile(
+        userId: 'google_worker_other_02',
+        role: 'WORKER',
+        phone: '9444555666',
+        fullName: 'Other Worker',
+      );
+
+      // Now sign in via phone 9111222333
+      await DI.authRepo.logout();
+      final verified = await DI.authRepo.verifyOtp('9111222333', '123456');
+      expect(verified, isTrue);
+
+      final phoneUser = await DI.authRepo.getCurrentUser();
+      final phoneOwner = await DI.userRepo.findUserByPhone('9111222333');
+      expect(phoneOwner?['id'], equals('google_worker_exact_01'));
+      expect(phoneUser?.id, equals('google_worker_exact_01'));
+      expect(LocalStorageService.getString('active_session_method'), equals('phone'));
+
+      // Now switch back to Google login with a fresh OAuth UID for worker.exact@gmail.com
+      final reLoginGoogle = _fakeGoogleUser(
+        id: 'different_oauth_session_uid',
+        email: 'worker.exact@gmail.com',
+        fullName: 'Ramesh Exact',
+      );
+      final secondRes = await AuthIdentityService.instance.resolveGoogleSignIn(
+        user: reLoginGoogle,
+        portalRole: 'WORKER',
+      );
+      expect(secondRes.effectiveUserId, equals('google_worker_exact_01'));
+      expect(secondRes.phone, contains('9111222333'));
+    });
+
+    test('Customer registered via Phone + linked Email logs into exact same Customer account when signing in with Google', () async {
+      await DI.userRepo.upsertUserProfile(
+        userId: 'phone_cust_exact_99',
+        role: 'CUSTOMER',
+        phone: '9222333444',
+        fullName: 'Sita Exact',
+      );
+      await DI.userRepo.markPhoneVerified(userId: 'phone_cust_exact_99', phone: '9222333444');
+      await DI.userRepo.markEmailVerified(
+        userId: 'phone_cust_exact_99',
+        email: 'sita.exact@gmail.com',
+      );
+
+      // Another account was previously active locally
+      LocalStorageService.setString('active_user_id', 'unrelated_user_00');
+      LocalStorageService.setString('active_session_phone', '9000000000');
+
+      final googleRelogin = _fakeGoogleUser(
+        id: 'fresh_google_uid_sita',
+        email: 'sita.exact@gmail.com',
+        fullName: 'Sita Exact',
+      );
+      final res = await AuthIdentityService.instance.resolveGoogleSignIn(
+        user: googleRelogin,
+        portalRole: 'CUSTOMER',
+      );
+
+      expect(res.effectiveUserId, equals('phone_cust_exact_99'));
+      expect(LocalStorageService.getString('active_user_id'), equals('phone_cust_exact_99'));
+      expect(LocalStorageService.getString('active_customer_id'), equals('phone_cust_exact_99'));
+      expect(LocalStorageService.getString('active_session_phone'), contains('9222333444'));
+    });
+
+    test('Verified Worker with phone + linked email logging in via Google (even if orphan un-phoned OAuth stub exists) resolves verified Worker account', () async {
+      // Seed verified worker row in public.users + public.workers (e.g. Devesh / 8668266766 / ACTIVE)
+      await DI.userRepo.upsertUserProfile(
+        userId: 'mock_worker_01',
+        role: 'WORKER',
+        phone: '8668266766',
+        fullName: 'Devesh',
+      );
+      await DI.userRepo.markPhoneVerified(userId: 'mock_worker_01', phone: '8668266766');
+      await DI.userRepo.markEmailVerified(
+        userId: 'mock_worker_01',
+        email: 'thedeeprootstudios@gmail.com',
+      );
+
+      // Seed an orphan un-phoned row created from an earlier OAuth redirect (e.g. Deep Root Studios)
+      await DI.userRepo.upsertUserProfile(
+        userId: 'orphan_google_oauth_uid',
+        role: 'WORKER',
+        phone: '',
+        fullName: 'Deep Root Studios',
+      );
+
+      final googleOAuth = _fakeGoogleUser(
+        id: 'orphan_google_oauth_uid',
+        email: 'thedeeprootstudios@gmail.com',
+        fullName: 'Deep Root Studios',
+      );
+
+      final res = await AuthIdentityService.instance.resolveGoogleSignIn(
+        user: googleOAuth,
+        portalRole: 'WORKER',
+      );
+
+      expect(res.effectiveUserId, equals('mock_worker_01'));
+      expect(res.fullName, equals('Devesh'));
+      expect(res.phone, contains('8668266766'));
+      expect(res.emailVerified, isTrue);
+      expect(res.phoneVerified, isTrue);
+      expect(res.workerStatus, equals('ACTIVE'));
+      expect(res.isWorkerRegistered, isTrue);
+      expect(LocalStorageService.getString('active_user_id'), equals('mock_worker_01'));
+    });
+
+    testWidgets('Already verified email does not need re-verification via Brevo and auto-continues off verify screen', (tester) async {
+      await tester.runAsync(() async {
+        await DI.authRepo.verifyOtp('9860048271', '123456');
+        final user = await DI.authRepo.getCurrentUser();
+        await DI.userRepo.upsertUserProfile(
+          userId: user!.id,
+          role: 'CUSTOMER',
+          phone: '9860048271',
+          fullName: 'Sam',
+        );
+        await DI.userRepo.markPhoneVerified(userId: user.id, phone: '9860048271');
+        await DI.userRepo.markEmailVerified(
+          userId: user.id,
+          email: 'nowshorts93@gmail.com',
+        );
+        LocalStorageService.setString('active_user_id', user.id);
+        LocalStorageService.setBool('customer_is_complete_${user.id}', true);
+
+        final dispatch = await DI.authRepo.sendEmailVerificationOtp('nowshorts93@gmail.com');
+        expect(dispatch.alreadyVerified, isTrue);
+        expect(dispatch.sent, isTrue);
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: const IdentityVerificationScreen(roleOverride: 'CUSTOMER'),
+          routes: {
+            '/customer/home': (_) => const Scaffold(body: Text('ROUTE_CUSTOMER_HOME')),
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('ROUTE_CUSTOMER_HOME'), findsOneWidget);
+      expect(find.text('Continue to Account'), findsNothing);
+    });
+  });
 }

@@ -1274,7 +1274,10 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
       final cleanName = _nameController.text.trim();
       final phone = PhoneNumberUtil.cleanIndianPhone(_phoneController.text.trim());
       final effectivePhone = phone.isNotEmpty ? phone : _phoneController.text.trim();
-      final userId = user?.id ?? 'worker_$effectivePhone';
+      final activeId = LocalStorageService.getString('active_user_id');
+      final userId = (activeId != null && activeId.isNotEmpty)
+          ? activeId
+          : (user?.id ?? 'worker_$effectivePhone');
 
       // Resolve authoritative federation using identical ID from Super Admin & dynamic list
       final targetFed = (_selectedFederationId != null && _selectedFederationId!.isNotEmpty)

@@ -123,7 +123,18 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
         }
       }
 
-      String? role = await DI.userRepo.getUserRole(user.id);
+      Map<String, dynamic>? emailOwner;
+      if (isOAuthEmailSession) {
+        emailOwner = await DI.userRepo.findUserByEmail(userEmail);
+      }
+      final String authoritativeUserId =
+          (emailOwner?['id']?.toString().isNotEmpty == true)
+              ? emailOwner!['id'].toString()
+              : user.id.toString();
+
+      String? role = (emailOwner?['role']?.toString().trim().isNotEmpty == true)
+          ? emailOwner!['role'].toString().trim().toUpperCase()
+          : await DI.userRepo.getUserRole(authoritativeUserId);
       if (role == null && isOAuthEmailSession) {
         role = await DI.userRepo.getUserRoleByEmail(userEmail);
       }
@@ -135,6 +146,19 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
           .toUpperCase();
       final isRealAdmin = (user.email?.toLowerCase() == 'admin@shramsetu.in' || (user.email?.toLowerCase().contains('admin@') ?? false));
 
+      if (emailOwner != null && authoritativeUserId.isNotEmpty) {
+        LocalStorageService.setString('active_user_id', authoritativeUserId);
+        LocalStorageService.setString('active_session_method', 'google');
+        LocalStorageService.setString('active_session_email', userEmail);
+        if (role != null && role.isNotEmpty) {
+          LocalStorageService.setString('active_session_role', role);
+        }
+        final ownerPhone = emailOwner['phone']?.toString().trim() ?? '';
+        if (ownerPhone.isNotEmpty) {
+          LocalStorageService.setString('active_session_phone', ownerPhone);
+        }
+      }
+
       // If user has no database role (or is erroneously set to ADMIN for a non-admin email), provision user
       if (role == null || (role == 'ADMIN' && !isRealAdmin)) {
         final effectiveRole = incomingAuthRole ?? 'CUSTOMER';
@@ -144,7 +168,7 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
             .toString();
         try {
           await DI.userRepo.upsertUserProfile(
-            userId: user.id,
+            userId: authoritativeUserId,
             role: effectiveRole,
             phone: user.phone ?? '',
             fullName: effectiveName,
@@ -156,10 +180,10 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
       } else {
         // Verify public.users row exists even if role was cached from session
         try {
-          final profile = await DI.userRepo.getUserProfile(user.id);
+          final profile = emailOwner ?? await DI.userRepo.getUserProfile(authoritativeUserId);
           if (profile == null) {
             await DI.userRepo.upsertUserProfile(
-              userId: user.id,
+              userId: authoritativeUserId,
               role: role,
               phone: user.phone ?? '',
               fullName: user.userMetadata?['full_name'] ?? user.userMetadata?['name'],
@@ -199,7 +223,9 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
         }
 
         if (role == 'CUSTOMER') {
-          final activeId = LocalStorageService.getString('active_user_id') ?? user.id;
+          final activeId = (authoritativeUserId.isNotEmpty)
+              ? authoritativeUserId
+              : (LocalStorageService.getString('active_user_id') ?? user.id);
           final isComplete = await DI.userRepo.isProfileComplete(activeId);
           final identityStatus = await DI.userRepo.getIdentityVerificationStatus(activeId);
           if (mounted) {
@@ -212,7 +238,9 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
             }
           }
         } else if (role == 'WORKER') {
-          final activeId = LocalStorageService.getString('active_user_id') ?? user.id;
+          final activeId = (authoritativeUserId.isNotEmpty)
+              ? authoritativeUserId
+              : (LocalStorageService.getString('active_user_id') ?? user.id);
           final WorkerProfile profile = await DI.workerRepo.getWorkerProfile(activeId);
           final docs = await DI.workerRepo.getVerificationDocuments(profile.id);
           final hasCompletedRegistration = AuthIdentityService.instance.isWorkerRegistrationComplete(

@@ -43,11 +43,22 @@ class MockAuthRepository implements IAuthRepository {
 
     if (isTestOtp) {
       _isLoggedIn = true;
-      final userId = (cleanPhone == '9876543210')
-          ? 'mock_customer_01'
-          : (cleanPhone == '9823145890')
-              ? 'mock_customer_02'
-              : 'mock_user_$cleanPhone';
+      String? knownOwnerId;
+      try {
+        final owner = await DI.userRepo.findUserByPhone(cleanPhone);
+        knownOwnerId = owner?['id']?.toString();
+      } catch (_) {}
+
+      final userId = (knownOwnerId != null && knownOwnerId.isNotEmpty)
+          ? knownOwnerId
+          : (cleanPhone == '9876543210')
+              ? 'mock_customer_01'
+              : (cleanPhone == '9823145890')
+                  ? 'mock_customer_02'
+                  : 'mock_user_$cleanPhone';
+
+      LocalStorageService.setString('active_session_method', 'phone');
+      LocalStorageService.setString('active_session_phone', cleanPhone);
 
       _currentUser = User.fromJson(<String, dynamic>{
         'id': userId,
@@ -116,9 +127,31 @@ class MockAuthRepository implements IAuthRepository {
         : (isWorker ? 'ramesh.worker@gmail.com' : 'rajesh.customer@gmail.com');
     final mockName = isWorker ? 'Ramesh Kumar' : 'Rajesh Deshmukh';
     final pendingLinkId = LocalStorageService.getString('pending_google_link_user_id');
+    String? knownEmailOwnerId;
+    String? knownEmailPhone;
+    if (pendingLinkId == null || pendingLinkId.isEmpty) {
+      LocalStorageService.remove('active_user_id');
+      LocalStorageService.remove('active_customer_id');
+      LocalStorageService.remove('active_worker_id');
+      LocalStorageService.remove('worker_user_id');
+      LocalStorageService.remove('active_session_phone');
+      LocalStorageService.setString('active_session_method', 'google');
+      try {
+        final owner = await DI.userRepo.findUserByEmail(mockEmail);
+        knownEmailOwnerId = owner?['id']?.toString();
+        knownEmailPhone = owner?['phone']?.toString();
+      } catch (_) {}
+    }
+
     final userId = (pendingLinkId != null && pendingLinkId.isNotEmpty)
         ? pendingLinkId
-        : (isWorker ? 'mock_worker_01' : 'mock_customer_01');
+        : (knownEmailOwnerId != null && knownEmailOwnerId.isNotEmpty)
+            ? knownEmailOwnerId
+            : (cleanHint.isNotEmpty &&
+                    cleanHint != 'ramesh.worker@gmail.com' &&
+                    cleanHint != 'rajesh.customer@gmail.com')
+                ? 'mock_google_${cleanHint.replaceAll(RegExp(r'[^a-z0-9]'), '_')}'
+                : (isWorker ? 'mock_worker_01' : 'mock_customer_01');
 
     _currentUser = User.fromJson(<String, dynamic>{
       'id': userId,
@@ -138,7 +171,11 @@ class MockAuthRepository implements IAuthRepository {
       await DI.userRepo.upsertUserProfile(
         userId: userId,
         role: _mockRole,
-        phone: isWorker ? '+91 98765 43210' : '+91 98220 12345',
+        phone: (knownEmailPhone != null && knownEmailPhone.isNotEmpty)
+            ? knownEmailPhone
+            : (cleanHint.isEmpty
+                ? (isWorker ? '+91 98765 43210' : '+91 98220 12345')
+                : ''),
         fullName: mockName,
       );
     } catch (_) {}
@@ -176,6 +213,22 @@ class MockAuthRepository implements IAuthRepository {
         alreadyVerified: true,
         message: 'Verified directly via Google Account ($cleanEmail).',
       );
+    }
+    final activeId = LocalStorageService.getString('active_user_id') ?? (await getCurrentUser())?.id;
+    if (activeId != null && activeId.isNotEmpty) {
+      try {
+        final idStatus = await DI.userRepo.getIdentityVerificationStatus(activeId);
+        if (idStatus.emailVerified &&
+            idStatus.hasRealEmail &&
+            (idStatus.email ?? '').trim().toLowerCase() == cleanEmail) {
+          return EmailOtpDispatchResult(
+            sent: true,
+            alreadyVerified: true,
+            provider: 'verified',
+            message: 'Email $cleanEmail is already verified.',
+          );
+        }
+      } catch (_) {}
     }
     return EmailOtpDispatchResult(
       sent: true,
