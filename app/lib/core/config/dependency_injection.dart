@@ -27,6 +27,9 @@ import 'package:app/core/repositories/mock_review_repository.dart';
 import 'package:app/core/repositories/i_notification_repository.dart';
 import 'package:app/core/repositories/supabase_notification_repository.dart';
 import 'package:app/core/repositories/mock_notification_repository.dart';
+import 'package:app/core/repositories/i_communication_repository.dart';
+import 'package:app/core/repositories/supabase_communication_repository.dart';
+import 'package:app/core/repositories/mock_communication_repository.dart';
 import 'package:app/core/repositories/i_fairmatch_repository.dart';
 import 'package:app/core/repositories/supabase_fairmatch_repository.dart';
 import 'package:app/core/repositories/mock_fairmatch_repository.dart';
@@ -52,6 +55,7 @@ class DI {
   static late IPaymentRepository paymentRepo;
   static late IReviewRepository reviewRepo;
   static late INotificationRepository notificationRepo;
+  static late ICommunicationRepository communicationRepo;
   static late IFairMatchRepository fairMatchRepo;
   static late IDemandForecastRepository demandForecastRepo;
   static late IFairMatchService fairMatchService;
@@ -80,6 +84,7 @@ class DI {
       paymentRepo = MockPaymentRepository();
       reviewRepo = MockReviewRepository();
       notificationRepo = MockNotificationRepository();
+      communicationRepo = MockCommunicationRepository();
       fairMatchRepo = MockFairMatchRepository();
       demandForecastRepo = MockDemandForecastRepository(engine: demandForecastEngine);
       federationScopeService = FederationScopeService();
@@ -93,6 +98,7 @@ class DI {
       paymentRepo = SupabasePaymentRepository(AppConfig.supabaseClient);
       reviewRepo = SupabaseReviewRepository(AppConfig.supabaseClient);
       notificationRepo = SupabaseNotificationRepository(AppConfig.supabaseClient);
+      communicationRepo = SupabaseCommunicationRepository(AppConfig.supabaseClient);
       fairMatchRepo = SupabaseFairMatchRepository(AppConfig.supabaseClient);
       demandForecastRepo = SupabaseDemandForecastRepository(AppConfig.supabaseClient, engine: demandForecastEngine);
       federationScopeService = FederationScopeService(AppConfig.supabaseClient);

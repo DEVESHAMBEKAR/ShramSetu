@@ -159,8 +159,9 @@
         attribution: '© OpenStreetMap contributors'
       });
 
-      var cartoKey = params.get('cartoKey') || '';
-      if (cartoKey) {
+      var cartoKey = (params.get('cartoKey') || '').trim();
+      var hasValidCartoKey = cartoKey.length > 0 && !/^(your[_-]|placeholder|changeme|none|null)/i.test(cartoKey);
+      if (hasValidCartoKey) {
         var cartoLayer = L.tileLayer(
           'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=' + encodeURIComponent(cartoKey),
           {

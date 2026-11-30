@@ -4,9 +4,9 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
-import '../../../../core/models/federation_models.dart';
-import '../../../../shared/widgets/area_not_serviceable_screen.dart';
 import 'package:app/core/config/dependency_injection.dart';
+import '../../../../core/services/auth_identity_service.dart';
+import '../../../../core/services/local_storage_service.dart';
 import '../../../worker/data/models/worker_models.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -71,8 +71,68 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
     if (user != null) {
       DI.notificationService.registerDeviceToken(userId: user.id);
 
-      final incomingAuthRole = Uri.base.queryParameters['auth_role']?.toUpperCase();
+      final pendingGoogleRole = LocalStorageService.getString('pending_google_auth_role')?.toUpperCase();
+      final incomingAuthRole = Uri.base.queryParameters['auth_role']?.toUpperCase() ?? pendingGoogleRole;
+      final userEmail = (user.email?.toString() ?? '').trim().toLowerCase();
+      final isOAuthEmailSession = userEmail.isNotEmpty && !userEmail.endsWith('@shramsetu.internal');
+
+      if (isOAuthEmailSession && (incomingAuthRole == 'CUSTOMER' || incomingAuthRole == 'WORKER')) {
+        try {
+          final res = await AuthIdentityService.instance.resolveGoogleSignIn(
+            user: user,
+            portalRole: incomingAuthRole!,
+          );
+          if (!mounted) return;
+          if (res.role == 'CUSTOMER') {
+            if (res.needsPhoneVerification || res.needsEmailVerification) {
+              Navigator.of(context).pushReplacementNamed(
+                res.isProfileComplete ? '/verify-identity' : '/customer/onboarding',
+              );
+            } else if (res.isProfileComplete) {
+              Navigator.of(context).pushReplacementNamed('/customer/home');
+            } else {
+              Navigator.of(context).pushReplacementNamed('/customer/onboarding');
+            }
+          } else {
+            if (res.needsPhoneVerification || res.needsEmailVerification) {
+              Navigator.of(context).pushReplacementNamed(
+                res.isWorkerRegistered ? '/verify-identity' : '/worker/registration',
+              );
+            } else if (!res.isWorkerRegistered) {
+              Navigator.of(context).pushReplacementNamed('/worker/registration');
+            } else if (res.workerStatus == 'ACTIVE') {
+              Navigator.of(context).pushReplacementNamed('/worker/dashboard');
+            } else {
+              Navigator.of(context).pushReplacementNamed('/worker/under-verification');
+            }
+          }
+          return;
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(e.toString().replaceAll('Exception: ', '')),
+                backgroundColor: AppColors.error,
+              ),
+            );
+            Navigator.of(context).pushReplacementNamed(
+              incomingAuthRole == 'WORKER' ? '/login/worker' : '/login/customer',
+            );
+          }
+          return;
+        }
+      }
+
       String? role = await DI.userRepo.getUserRole(user.id);
+      if (role == null && isOAuthEmailSession) {
+        role = await DI.userRepo.getUserRoleByEmail(userEmail);
+      }
+      role ??= (user.appMetadata['role'] ??
+              user.userMetadata?['role'] ??
+              LocalStorageService.getString('active_session_role'))
+          ?.toString()
+          .trim()
+          .toUpperCase();
       final isRealAdmin = (user.email?.toLowerCase() == 'admin@shramsetu.in' || (user.email?.toLowerCase().contains('admin@') ?? false));
 
       // If user has no database role (or is erroneously set to ADMIN for a non-admin email), provision user
@@ -139,29 +199,39 @@ class _SplashScreenState extends State<SplashScreen> with TickerProviderStateMix
         }
 
         if (role == 'CUSTOMER') {
-          // Check if the customer has completed their profile.
-          final isComplete = await DI.userRepo.isProfileComplete(user.id);
+          final activeId = LocalStorageService.getString('active_user_id') ?? user.id;
+          final isComplete = await DI.userRepo.isProfileComplete(activeId);
+          final identityStatus = await DI.userRepo.getIdentityVerificationStatus(activeId);
           if (mounted) {
-            if (isComplete) {
-              Navigator.of(context).pushReplacementNamed('/customer/home');
-            } else {
+            if (!isComplete) {
               Navigator.of(context).pushReplacementNamed('/customer/onboarding');
+            } else if (!identityStatus.isDualVerified) {
+              Navigator.of(context).pushReplacementNamed('/verify-identity');
+            } else {
+              Navigator.of(context).pushReplacementNamed('/customer/home');
             }
           }
         } else if (role == 'WORKER') {
-          // Check worker profile registration and document verification
-          final WorkerProfile profile = await DI.workerRepo.getWorkerProfile(user.id);
+          final activeId = LocalStorageService.getString('active_user_id') ?? user.id;
+          final WorkerProfile profile = await DI.workerRepo.getWorkerProfile(activeId);
           final docs = await DI.workerRepo.getVerificationDocuments(profile.id);
-          final hasCompletedRegistration = profile.name.isNotEmpty &&
-              !profile.name.startsWith('Artisan (') &&
-              !profile.name.startsWith('User ') &&
-              (docs.isNotEmpty || profile.trade != null || profile.verificationStatus != VerificationStatus.notSubmitted);
+          final hasCompletedRegistration = AuthIdentityService.instance.isWorkerRegistrationComplete(
+            profile: profile,
+            docs: docs,
+            userId: activeId,
+            phone: profile.phone,
+          );
+          final identityStatus = await DI.userRepo.getIdentityVerificationStatus(activeId);
 
           if (mounted) {
             if (!hasCompletedRegistration) {
               Navigator.of(context).pushReplacementNamed('/worker/registration');
-            } else {
+            } else if (!identityStatus.isDualVerified) {
+              Navigator.of(context).pushReplacementNamed('/verify-identity');
+            } else if (profile.verificationStatus == VerificationStatus.approved) {
               Navigator.of(context).pushReplacementNamed('/worker/dashboard');
+            } else {
+              Navigator.of(context).pushReplacementNamed('/worker/under-verification');
             }
           }
         } else if (role == 'SUPER_ADMIN') {

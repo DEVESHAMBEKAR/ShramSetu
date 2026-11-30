@@ -68,6 +68,22 @@ class FirebasePhoneAuthService {
     return _auth!;
   }
 
+  /// Waits briefly on cold startup/browser refresh for Firebase Auth to hydrate
+  /// its persisted IndexedDB session before reporting null.
+  Future<User?> getOrWaitForCurrentUser() async {
+    if (!isAvailable) return null;
+    final immediate = auth.currentUser;
+    if (immediate != null) return immediate;
+    try {
+      return await auth.authStateChanges().first.timeout(
+            const Duration(milliseconds: 1200),
+            onTimeout: () => auth.currentUser,
+          );
+    } catch (_) {
+      return auth.currentUser;
+    }
+  }
+
   String _formatPhone(String phone) {
     final clean = PhoneNumberUtil.cleanIndianPhone(phone);
     if (clean.length == 10) return '+91$clean';
@@ -258,6 +274,52 @@ class FirebasePhoneAuthService {
     } catch (e) {
       debugPrint('[FirebasePhoneAuth] Unexpected verification error: $e');
       return FirebasePhoneAuthResult.failure('Failed to verify OTP: $e');
+    }
+  }
+
+  /// Sends a free email verification link using the currently signed-in Firebase user session.
+  /// Returns false gracefully if no Firebase user is signed in or if Firebase Email provider isn't enabled.
+  Future<bool> sendEmailVerificationLink(String email) async {
+    if (!isAvailable) return false;
+    final cleanEmail = email.trim().toLowerCase();
+    final user = auth.currentUser;
+    if (user == null || cleanEmail.isEmpty) return false;
+
+    try {
+      await user.reload();
+      final refreshed = auth.currentUser;
+      if (refreshed != null &&
+          refreshed.emailVerified &&
+          (refreshed.email ?? '').trim().toLowerCase() == cleanEmail) {
+        return true;
+      }
+      await user.verifyBeforeUpdateEmail(cleanEmail);
+      return true;
+    } on FirebaseAuthException catch (e) {
+      debugPrint('[FirebasePhoneAuth] Email link note: [${e.code}] ${e.message}');
+      return false;
+    } catch (e) {
+      debugPrint('[FirebasePhoneAuth] Email link unexpected note: $e');
+      return false;
+    }
+  }
+
+  /// Checks after user clicks the Firebase email verification link whether [email] is now verified.
+  Future<bool> isEmailVerifiedViaFirebase(String email) async {
+    if (!isAvailable) return false;
+    final cleanEmail = email.trim().toLowerCase();
+    final user = auth.currentUser;
+    if (user == null || cleanEmail.isEmpty) return false;
+
+    try {
+      await user.reload();
+      final refreshed = auth.currentUser;
+      return refreshed != null &&
+          refreshed.emailVerified &&
+          (refreshed.email ?? '').trim().toLowerCase() == cleanEmail;
+    } catch (e) {
+      debugPrint('[FirebasePhoneAuth] Reload check note: $e');
+      return false;
     }
   }
 

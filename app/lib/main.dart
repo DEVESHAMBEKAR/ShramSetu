@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:app/core/config/dependency_injection.dart';
 import 'package:app/core/services/notification_service.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +5,7 @@ import 'package:app/core/config/app_config.dart';
 import 'core/theme/app_theme.dart';
 import 'features/customer/presentation/screens/splash_screen.dart';
 import 'features/auth/presentation/screens/customer_login_screen.dart';
+import 'features/auth/presentation/screens/identity_verification_screen.dart';
 import 'features/customer/presentation/screens/onboarding_screen.dart';
 import 'features/customer/presentation/screens/customer_profile_onboarding_screen.dart';
 import 'features/customer/presentation/screens/customer_main_layout.dart';
@@ -24,7 +24,13 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppConfig.initialize();
   DI.setup();
-  unawaited(NotificationService.instance.initialize());
+  // Ensure Firebase initializes before runApp so Auth state hydrates from IndexedDB
+  // on page refresh instead of falling back to Splash/Onboarding.
+  try {
+    await NotificationService.instance
+        .initialize()
+        .timeout(const Duration(seconds: 4), onTimeout: () {});
+  } catch (_) {}
   runApp(const ShramSetuApp());
 }
 
@@ -48,6 +54,7 @@ class ShramSetuApp extends StatelessWidget {
         '/onboarding': (context) => const OnboardingScreen(),
         '/login/customer': (context) => const CustomerLoginScreen(),
         '/login/worker': (context) => const WorkerLoginScreen(),
+        '/verify-identity': (context) => const IdentityVerificationScreen(),
         '/customer/onboarding': (context) => const RoleGuard(
               requiredRole: 'CUSTOMER',
               fallbackRoute: '/login/customer',

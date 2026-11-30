@@ -12,6 +12,20 @@ class AppConfig {
   static String? get configurationError => _configurationError;
   static bool get hasConfigurationError => _configurationError != null;
 
+  static String get resolvedSupabaseUrl {
+    final envUrl = dotenv.isInitialized ? (dotenv.env['SUPABASE_URL'] ?? '') : '';
+    if (envUrl.isNotEmpty) return envUrl;
+    const def = String.fromEnvironment('SUPABASE_URL', defaultValue: defaultSupabaseUrl);
+    return def.isNotEmpty ? def : defaultSupabaseUrl;
+  }
+
+  static String get resolvedSupabaseAnonKey {
+    final envKey = dotenv.isInitialized ? (dotenv.env['SUPABASE_ANON_KEY'] ?? '') : '';
+    if (envKey.isNotEmpty) return envKey;
+    const def = String.fromEnvironment('SUPABASE_ANON_KEY', defaultValue: defaultSupabaseAnonKey);
+    return def.isNotEmpty ? def : defaultSupabaseAnonKey;
+  }
+
   static Future<void> initialize() async {
     _configurationError = null;
     try {
@@ -114,13 +128,32 @@ class AppConfig {
     return envVal.trim();
   }
 
+  static bool _isPlaceholderValue(String value) {
+    final lower = value.trim().toLowerCase();
+    return lower.isEmpty ||
+        lower.startsWith('your_') ||
+        lower.startsWith('your-') ||
+        lower.contains('your_carto') ||
+        lower.contains('placeholder') ||
+        lower == 'changeme' ||
+        lower == 'replace_me' ||
+        lower == 'none' ||
+        lower == 'null';
+  }
+
   /// CARTO Basemaps API key loaded from runtime .env or --dart-define.
+  /// Returns empty string when unset or placeholder so OSM tiles are used cleanly.
   static String get cartoApiKey {
-    if (dotenv.isInitialized && (dotenv.env['CARTO_API_KEY'] ?? '').trim().isNotEmpty) {
-      return dotenv.env['CARTO_API_KEY']!.trim();
+    final envKey = dotenv.isInitialized ? (dotenv.env['CARTO_API_KEY'] ?? '').trim() : '';
+    if (!_isPlaceholderValue(envKey)) {
+      return envKey;
     }
-    const envVal = String.fromEnvironment('CARTO_API_KEY', defaultValue: '');
-    return envVal.trim();
+    const defVal = String.fromEnvironment('CARTO_API_KEY', defaultValue: '');
+    final trimmedDef = defVal.trim();
+    if (!_isPlaceholderValue(trimmedDef)) {
+      return trimmedDef;
+    }
+    return '';
   }
 
   /// Returns an authenticated CARTO Voyager tile URL when configured, or falls

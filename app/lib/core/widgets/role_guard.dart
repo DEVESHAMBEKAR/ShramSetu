@@ -67,6 +67,12 @@ class _RoleGuardState extends State<RoleGuard> {
           role = 'CUSTOMER';
         }
       }
+      if (role == null && metaRole == null) {
+        final savedSessionRole = LocalStorageService.getString('active_session_role');
+        if (savedSessionRole != null && savedSessionRole.isNotEmpty) {
+          role = savedSessionRole.toUpperCase();
+        }
+      }
 
       // Normalize required role for comparison
       final required = widget.requiredRole.toUpperCase();

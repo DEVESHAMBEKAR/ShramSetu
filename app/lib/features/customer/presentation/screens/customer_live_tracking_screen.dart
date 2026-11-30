@@ -3,12 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/models/booking_status.dart';
+import '../../../../core/models/communication_models.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../widgets/review_rating_modal.dart';
 import '../../../../core/localization/locale_controller.dart';
+import '../../../../shared/widgets/booking_communication_sheet.dart';
 import '../../../../shared/widgets/booking_status_badge.dart';
 import '../../../../shared/widgets/state_views.dart';
 import '../../../../shared/widgets/live_delivery_map_widget.dart';
@@ -511,58 +513,51 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
     );
   }
 
-  void _showContactAction(String type, String workerName, String? phone) {
-    final cleanPhone = phone ?? '+91 98000 12345';
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceContainerLowest,
-        shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusXl),
-        title: Row(
-          children: [
-            Icon(type == 'Call' ? Icons.call : Icons.chat, color: AppColors.primary),
-            const SizedBox(width: 8),
-            Text('$type $workerName', style: AppTypography.titleMd.copyWith(color: AppColors.primary)),
-          ],
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Contact Number:', style: AppTypography.labelSm.copyWith(color: AppColors.onSurfaceVariant)),
-            const SizedBox(height: 4),
-            Text(cleanPhone, style: AppTypography.titleLg.copyWith(fontWeight: FontWeight.bold, color: AppColors.primary)),
-            const SizedBox(height: AppSpacing.spacingSm),
-            Text(
-              type == 'Call'
-                ? 'Cooperative direct line connected without caller ID masking for complete transparency.'
-                : 'Send direct WhatsApp message regarding booking #SS-$_orderRef.',
-              style: AppTypography.bodySm.copyWith(color: AppColors.outline),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Close'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primary,
-              foregroundColor: AppColors.onPrimary,
-              shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
-            ),
-            onPressed: () {
-              Navigator.pop(ctx);
-              Clipboard.setData(ClipboardData(text: cleanPhone));
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Number $cleanPhone copied to dialer')),
-              );
-            },
-            child: Text('Copy & Dial'),
-          ),
-        ],
-      ),
+  void _showContactAction(
+    String type,
+    String workerName,
+    String? phone, {
+    String serviceName = 'Cooperative Service',
+  }) {
+    final booking = _bookingData ?? const <String, dynamic>{};
+    final workerMap = _safeMap(booking['workers']);
+    final customerMap = _safeMap(booking['users']);
+    final workerId = workerMap?['id']?.toString() ?? booking['worker_id']?.toString();
+    final customerId = booking['customer_id']?.toString() ??
+        LocalStorageService.getString('active_customer_id');
+    final customerName = (customerMap?['full_name']?.toString().trim().isNotEmpty == true)
+        ? customerMap!['full_name'].toString().trim()
+        : (booking['customer_name']?.toString().trim().isNotEmpty == true
+            ? booking['customer_name'].toString().trim()
+            : 'Customer');
+
+    if (type == 'Call') {
+      BookingCommunicationSheet.showCallDialog(
+        context,
+        bookingId: widget.bookingId,
+        currentUserRole: CommunicationRole.customer,
+        currentUserName: customerName,
+        currentUserId: customerId,
+        counterpartName: workerName,
+        counterpartRole: CommunicationRole.worker,
+        counterpartId: workerId,
+        phoneNumber: phone,
+        serviceName: serviceName,
+      );
+      return;
+    }
+
+    BookingCommunicationSheet.show(
+      context,
+      bookingId: widget.bookingId,
+      currentUserRole: CommunicationRole.customer,
+      currentUserName: customerName,
+      currentUserId: customerId,
+      counterpartName: workerName,
+      counterpartRole: CommunicationRole.worker,
+      counterpartId: workerId,
+      counterpartPhone: phone,
+      serviceName: serviceName,
     );
   }
 
@@ -745,7 +740,7 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
                   ),
 
                   // 4. Worker Trust & Direct Communications Card
-                  _buildWorkerCard(workerName, workerAvatar, workerRating, jobsCompleted, workerPhone),
+                  _buildWorkerCard(workerName, workerAvatar, workerRating, jobsCompleted, workerPhone, serviceName: serviceName),
 
                   // 5. 4-Digit Escrow Release Security Box
                   _buildEscrowSecurityBox(otpCode, workerName, status, paymentMethod, totalEscrow),
@@ -1093,7 +1088,14 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
     );
   }
 
-  Widget _buildWorkerCard(String name, String avatarUrl, double rating, int completedJobs, String phone) {
+  Widget _buildWorkerCard(
+    String name,
+    String avatarUrl,
+    double rating,
+    int completedJobs,
+    String phone, {
+    String serviceName = 'Cooperative Service',
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.marginMobile, vertical: AppSpacing.spacingXs),
       child: Container(
@@ -1171,7 +1173,7 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
                     ),
-                    onPressed: () => _showContactAction('Call', name, phone),
+                    onPressed: () => _showContactAction('Call', name, phone, serviceName: serviceName),
                     icon: const Icon(Icons.call, size: 18),
                     label: Text('Call $name', style: AppTypography.labelLg),
                   ),
@@ -1186,7 +1188,7 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
                       padding: const EdgeInsets.symmetric(vertical: 12),
                       shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
                     ),
-                    onPressed: () => _showContactAction('WhatsApp / SMS', name, phone),
+                    onPressed: () => _showContactAction('Message', name, phone, serviceName: serviceName),
                     icon: const Icon(Icons.chat_bubble_outline, size: 18),
                     label: Text('Message', style: AppTypography.labelLg),
                   ),

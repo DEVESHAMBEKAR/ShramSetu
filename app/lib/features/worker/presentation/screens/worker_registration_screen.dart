@@ -13,7 +13,9 @@ import '../../data/models/worker_models.dart';
 import 'worker_under_verification_screen.dart';
 import '../../../../core/utils/phone_number_util.dart';
 import '../../../../core/utils/distance_calculator.dart';
+import '../../../../core/services/auth_identity_service.dart';
 import '../../../../core/services/local_storage_service.dart';
+import '../../../../shared/widgets/verified_contact_field.dart';
 
 class AreaSuggestionItem {
   final String name;
@@ -123,6 +125,9 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
   final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _bioController = TextEditingController();
+  String _resolvedUserId = '';
+  bool _phoneVerified = false;
+  bool _emailVerified = false;
 
   // 4. DOB & 5. Gender
   final TextEditingController _dobController = TextEditingController();
@@ -967,11 +972,25 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
     try {
       final user = await DI.authRepo.getCurrentUser();
       if (user != null) {
+        final effectiveId = LocalStorageService.getString('active_user_id') ?? user.id;
+        _resolvedUserId = effectiveId;
+        final idStatus = await DI.userRepo.getIdentityVerificationStatus(effectiveId);
+        final rawAuthEmail = (user.email ?? '').trim().toLowerCase();
+        final isGoogleEmail = rawAuthEmail.isNotEmpty &&
+            !rawAuthEmail.endsWith('@shramsetu.internal') &&
+            await DI.authRepo.hasVerifiedGoogleEmailSession(rawAuthEmail);
+
         setState(() {
-          final rawPhone = user.phone ?? '';
+          final rawPhone = idStatus.phone ?? user.phone ?? '';
           final cleanedPhone = PhoneNumberUtil.cleanIndianPhone(rawPhone);
           _phoneController.text = cleanedPhone.isNotEmpty ? cleanedPhone : rawPhone;
-          if (user.email != null && user.email!.isNotEmpty) {
+          _phoneVerified = idStatus.phoneVerified || (cleanedPhone.length == 10 && user.phone != null);
+          _emailVerified = idStatus.emailVerified || isGoogleEmail;
+          if (idStatus.hasRealEmail) {
+            _emailController.text = idStatus.email!;
+          } else if (user.email != null &&
+              user.email!.isNotEmpty &&
+              !user.email!.toLowerCase().endsWith('@shramsetu.internal')) {
             _emailController.text = user.email!;
           }
           final metaName = (user.userMetadata?['full_name'] ?? user.userMetadata?['name']) as String?;
@@ -999,26 +1018,31 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
 
         // Check if existing worker record exists to prefill during edit/resubmission
         try {
-          final worker = await DI.workerRepo.getWorkerProfile(user.id);
-          if (worker.id.isNotEmpty && worker.name.isNotEmpty && !worker.name.startsWith('User ') && !worker.name.startsWith('Artisan (')) {
+          final worker = await DI.workerRepo.getWorkerProfile(effectiveId);
+          final docs = await DI.workerRepo.getVerificationDocuments(worker.id);
+          final isAlreadySubmitted = AuthIdentityService.instance.isWorkerRegistrationComplete(
+            profile: worker,
+            docs: docs,
+            userId: effectiveId,
+            phone: worker.phone,
+          );
+          if (isAlreadySubmitted && !widget.isResubmission) {
             // Strict review locking: without approval cannot be changed!
-            if (!widget.isResubmission) {
-              final status = worker.verificationStatus;
-              if (status == VerificationStatus.approved) {
-                if (mounted) {
-                  Navigator.of(context).pushReplacementNamed('/worker/dashboard');
-                  return;
-                }
-              } else if (status == VerificationStatus.pending || status == VerificationStatus.underReview) {
-                setState(() => _isLockedUnderReview = true);
-                if (mounted) {
-                  Navigator.of(context).pushReplacement(
-                    MaterialPageRoute(builder: (_) => const WorkerUnderVerificationScreen()),
-                  );
-                  return;
-                }
+            final status = worker.verificationStatus;
+            if (status == VerificationStatus.approved) {
+              if (mounted) {
+                Navigator.of(context).pushReplacementNamed('/worker/dashboard');
+                return;
+              }
+            } else if (status == VerificationStatus.pending || status == VerificationStatus.underReview) {
+              setState(() => _isLockedUnderReview = true);
+              if (mounted) {
+                Navigator.of(context).pushReplacementNamed('/worker/under-verification');
+                return;
               }
             }
+          }
+          if (worker.id.isNotEmpty && worker.name.isNotEmpty && !worker.name.startsWith('User ') && !worker.name.startsWith('Artisan (')) {
 
             setState(() {
               if (worker.latitude != null && worker.longitude != null) {
@@ -1230,6 +1254,16 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
       return;
     }
 
+    if (!_isLockedUnderReview && !_phoneVerified) {
+      setState(() => _errorMessage = 'Please verify your 10-digit mobile number via OTP first.');
+      return;
+    }
+
+    if (!_isLockedUnderReview && !_emailVerified) {
+      setState(() => _errorMessage = 'Please verify your official email address via OTP (mandatory).');
+      return;
+    }
+
     setState(() {
       _isSubmitting = true;
       _errorMessage = null;
@@ -1345,12 +1379,20 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
 
       try {
         final cleanPhone = PhoneNumberUtil.cleanIndianPhone(_phoneController.text);
+        final cleanEmail = _emailController.text.trim().toLowerCase();
+        if (_phoneVerified && cleanPhone.length == 10) {
+          await DI.userRepo.markPhoneVerified(userId: userId, phone: cleanPhone);
+        }
+        if (_emailVerified && cleanEmail.isNotEmpty) {
+          await DI.userRepo.markEmailVerified(userId: userId, email: cleanEmail);
+        }
         if (cleanPhone.isNotEmpty) {
           LocalStorageService.setBool('worker_registered_$cleanPhone', true);
           LocalStorageService.setString('active_session_phone', cleanPhone);
         }
         LocalStorageService.setBool('worker_registered_$userId', true);
         LocalStorageService.setString('active_user_id', userId);
+        LocalStorageService.setString('active_session_role', 'WORKER');
       } catch (_) {}
 
       if (mounted) {
@@ -1364,9 +1406,7 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
         );
 
         // Always replace route directly to Under Verification screen (never to Coming Soon screen)
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const WorkerUnderVerificationScreen()),
-        );
+        Navigator.of(context).pushReplacementNamed('/worker/under-verification');
       }
     } catch (e) {
       setState(() {
@@ -1678,36 +1718,29 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
             },
           ),
           const SizedBox(height: 14),
-          TextFormField(
+          VerifiedContactField(
+            kind: ContactChannelKind.phone,
             controller: _phoneController,
+            userId: _resolvedUserId,
+            role: 'WORKER',
             enabled: !_isLockedUnderReview,
-            keyboardType: TextInputType.phone,
-            inputFormatters: [IndianPhoneNumberFormatter()],
-            decoration: InputDecoration(
-              labelText: '2. Registered Mobile Number *',
-              hintText: 'e.g. 9876543210',
-              prefixIcon: const Icon(Icons.phone_outlined, size: 20),
-              suffixIcon: const Icon(Icons.check_circle, color: AppColors.onTertiaryContainer, size: 20),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              filled: true,
-              fillColor: AppColors.surfaceContainerLowest,
-            ),
+            isVerified: _phoneVerified,
+            labelText: '2. Registered Mobile Number *',
+            hintText: 'e.g. 9876543210',
             validator: (val) => PhoneNumberUtil.validateIndianMobile(val),
+            onVerifiedChanged: (_) => setState(() => _phoneVerified = true),
           ),
           const SizedBox(height: 14),
-          TextFormField(
+          VerifiedContactField(
+            kind: ContactChannelKind.email,
             controller: _emailController,
+            userId: _resolvedUserId,
+            role: 'WORKER',
             enabled: !_isLockedUnderReview,
-            keyboardType: TextInputType.emailAddress,
-            decoration: InputDecoration(
-              labelText: '3. Official Email Address *',
-              hintText: 'e.g. artisan@gmail.com',
-              prefixIcon: const Icon(Icons.email_outlined, size: 20),
-              suffixIcon: const Icon(Icons.mark_email_read_outlined, color: AppColors.onTertiaryContainer, size: 20),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              filled: true,
-              fillColor: AppColors.surfaceContainerLowest,
-            ),
+            linkedPhone: _phoneController.text,
+            isVerified: _emailVerified,
+            labelText: '3. Official Email Address *',
+            hintText: 'e.g. artisan@gmail.com',
             validator: (val) {
               if (val == null || val.trim().isEmpty) {
                 return 'Official email address is required.';
@@ -1717,6 +1750,7 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
               }
               return null;
             },
+            onVerifiedChanged: (_) => setState(() => _emailVerified = true),
           ),
           const SizedBox(height: 14),
           Row(

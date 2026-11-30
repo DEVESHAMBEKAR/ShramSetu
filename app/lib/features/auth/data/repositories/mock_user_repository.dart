@@ -1,5 +1,8 @@
+import '../../../../core/models/identity_verification_models.dart';
 import '../../../../core/repositories/i_user_repository.dart';
 import '../../../../core/models/federation_models.dart';
+import '../../../../core/services/local_storage_service.dart';
+import '../../../../core/utils/phone_number_util.dart';
 import '../../../../features/customer/data/models/customer_profile.dart';
 
 class MockUserRepository implements IUserRepository {
@@ -17,6 +20,9 @@ class MockUserRepository implements IUserRepository {
       'id': 'mock_customer_01',
       'role': 'CUSTOMER',
       'phone': '9876543210',
+      'email': 'priya.sharma@shramsetu.in',
+      'email_verified': true,
+      'phone_verified': true,
       'full_name': 'Priya Sharma',
       'avatar_url': null,
       'federation_id': '11111111-0000-0000-0000-000000000001',
@@ -45,6 +51,9 @@ class MockUserRepository implements IUserRepository {
       'id': 'mock_customer_02',
       'role': 'CUSTOMER',
       'phone': '9823145890',
+      'email': 'rajesh.patil@shramsetu.in',
+      'email_verified': true,
+      'phone_verified': true,
       'full_name': 'Rajesh Patil',
       'avatar_url': null,
       'federation_id': '11111111-0000-0000-0000-000000000001',
@@ -73,6 +82,9 @@ class MockUserRepository implements IUserRepository {
       'id': 'mock_worker_01',
       'role': 'WORKER',
       'phone': '9800012345',
+      'email': 'rahul.patil@shramsetu.in',
+      'email_verified': true,
+      'phone_verified': true,
       'full_name': 'Rahul Patil',
       'avatar_url': null,
       'federation_id': '11111111-0000-0000-0000-000000000001',
@@ -317,6 +329,10 @@ class MockUserRepository implements IUserRepository {
 
   @override
   Future<bool> isProfileComplete(String userId) async {
+    if (userId.isNotEmpty &&
+        LocalStorageService.getBool('customer_is_complete_$userId') == true) {
+      return true;
+    }
     final profile = await getCustomerProfile(userId);
     return profile?.isComplete ?? false;
   }
@@ -483,6 +499,145 @@ class MockUserRepository implements IUserRepository {
         'federation_id': resolvedFed?.id,
         'federation_name': resolvedFed?.name,
       };
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>?> findUserByEmail(String email) async {
+    final clean = email.trim().toLowerCase();
+    if (clean.isEmpty || clean.endsWith('@shramsetu.internal')) return null;
+    for (final entry in _mockUsers.entries) {
+      final rowEmail = (entry.value['email'] as String? ?? '').trim().toLowerCase();
+      if (rowEmail == clean) {
+        return Map<String, dynamic>.from(entry.value);
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> findUserByPhone(String phone) async {
+    final clean = PhoneNumberUtil.cleanIndianPhone(phone);
+    if (clean.isEmpty) return null;
+    for (final entry in _mockUsers.entries) {
+      final p = PhoneNumberUtil.cleanIndianPhone(entry.value['phone'] as String? ?? '');
+      if (p.isNotEmpty && p == clean) {
+        return Map<String, dynamic>.from(entry.value);
+      }
+    }
+    return null;
+  }
+
+  @override
+  Future<String?> getUserRoleByEmail(String email) async {
+    final found = await findUserByEmail(email);
+    return found?['role']?.toString().trim().toUpperCase();
+  }
+
+  @override
+  Future<IdentityVerificationStatus> getIdentityVerificationStatus(String userId) async {
+    final user = _mockUsers[userId] ?? {};
+    final email = (user['email'] as String?)?.trim();
+    final phone = (user['phone'] as String?)?.trim();
+    final cleanPhone = phone != null ? PhoneNumberUtil.cleanIndianPhone(phone) : '';
+    final cleanEmail = (email ?? '').trim().toLowerCase();
+
+    final emailVerified = user['email_verified'] == true ||
+        (cleanEmail.isNotEmpty &&
+            LocalStorageService.getBool('verified_email_${userId}_$cleanEmail') == true);
+    final phoneVerified = user['phone_verified'] == true ||
+        (cleanPhone.length == 10 &&
+            LocalStorageService.getBool('verified_phone_${userId}_$cleanPhone') == true);
+
+    return IdentityVerificationStatus(
+      userId: userId,
+      role: user['role']?.toString(),
+      fullName: user['full_name']?.toString(),
+      email: email,
+      phone: phone,
+      emailVerified: emailVerified,
+      phoneVerified: phoneVerified,
+    );
+  }
+
+  @override
+  Future<void> releaseUnclaimedEmailStub({
+    required String stubUserId,
+    required String targetUserId,
+    required String email,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (stubUserId.trim().isEmpty || stubUserId == targetUserId || cleanEmail.isEmpty) {
+      return;
+    }
+    final stub = _mockUsers[stubUserId];
+    if (stub == null) return;
+
+    final stubPhone = PhoneNumberUtil.cleanIndianPhone(stub['phone'] as String? ?? '');
+    final targetPhone = PhoneNumberUtil.cleanIndianPhone(
+      _mockUsers[targetUserId]?['phone'] as String? ?? '',
+    );
+    if (stubPhone.length == 10 && stubPhone != targetPhone) {
+      throw Exception('This email address is already linked to another account.');
+    }
+
+    if ((stub['email']?.toString().trim().toLowerCase() ?? '') == cleanEmail) {
+      if (stubPhone.isEmpty) {
+        _mockUsers.remove(stubUserId);
+      } else {
+        _mockUsers[stubUserId] = {
+          ...stub,
+          'email': null,
+          'email_verified': false,
+        };
+      }
+    }
+  }
+
+  @override
+  Future<void> markEmailVerified({required String userId, required String email}) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final existingOwner = await findUserByEmail(cleanEmail);
+    if (existingOwner != null && existingOwner['id']?.toString() != userId) {
+      final stubId = existingOwner['id']?.toString() ?? '';
+      final stubPhone = PhoneNumberUtil.cleanIndianPhone(existingOwner['phone'] as String? ?? '');
+      final targetPhone = PhoneNumberUtil.cleanIndianPhone(
+        _mockUsers[userId]?['phone'] as String? ?? '',
+      );
+      if (stubPhone.length == 10 && stubPhone != targetPhone) {
+        throw Exception('This email address is already linked to another account.');
+      }
+      await releaseUnclaimedEmailStub(
+        stubUserId: stubId,
+        targetUserId: userId,
+        email: cleanEmail,
+      );
+    }
+    final user = _mockUsers[userId] ?? {'id': userId, 'role': 'CUSTOMER'};
+    _mockUsers[userId] = {
+      ...user,
+      'email': cleanEmail,
+      'email_verified': true,
+    };
+    LocalStorageService.setBool('verified_email_${userId}_$cleanEmail', true);
+  }
+
+  @override
+  Future<void> markPhoneVerified({required String userId, required String phone}) async {
+    final cleanPhone = PhoneNumberUtil.cleanIndianPhone(phone);
+    final effectivePhone = cleanPhone.length == 10 ? cleanPhone : phone.trim();
+    final existingOwner = await findUserByPhone(effectivePhone);
+    if (existingOwner != null && existingOwner['id']?.toString() != userId) {
+      throw Exception('This mobile number is already linked to another account.');
+    }
+    final user = _mockUsers[userId] ?? {'id': userId, 'role': 'CUSTOMER'};
+    _mockUsers[userId] = {
+      ...user,
+      'phone': effectivePhone,
+      'phone_verified': true,
+    };
+    if (cleanPhone.length == 10) {
+      LocalStorageService.setBool('verified_phone_${userId}_$cleanPhone', true);
     }
   }
 }

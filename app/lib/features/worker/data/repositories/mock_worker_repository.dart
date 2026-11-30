@@ -126,6 +126,15 @@ class MockWorkerRepository implements IWorkerRepository {
     await SharedBookingStore.instance.updateBookingStatus(bookingId, newStatus);
   }
 
+  @override
+  Future<bool> verifyCompletionOtp(String bookingId, String enteredOtp) async {
+    final cleanEntered = enteredOtp.replaceAll(RegExp(r'\D'), '');
+    if (cleanEntered.length != 4) return false;
+    final storedOtp = SharedBookingStore.instance.getBookingById(bookingId)?['otp']?.toString().trim() ?? '';
+    final expected = storedOtp.length == 4 ? storedOtp : '8492';
+    return cleanEntered == expected;
+  }
+
   final List<Map<String, dynamic>> _mockDocuments = [];
 
   @override

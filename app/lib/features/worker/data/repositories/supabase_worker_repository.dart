@@ -762,7 +762,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
 
     try {
       final query = _supabase.from('bookings').select('''
-        id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, notes, customer_id, created_at, distance_km, otp, worker_id,
+        id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, notes, customer_id, created_at, distance_km, otp, worker_id, payment_method,
         services (id, name),
         addresses (address_line, area, city, latitude, longitude)
       ''');
@@ -815,8 +815,10 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           status: _mapBookingStatus(b['status']),
           distanceKm: b['distance_km'] != null ? '${b['distance_km']} km' : 'Nearby',
           createdAt: b['created_at'] != null ? _formatTimeAgo(DateTime.tryParse(b['created_at']) ?? DateTime.now()) : 'Just now',
-          paymentMethod: (b['payment_method'] as String?) ?? 'CASH',
-          otp: (b['otp'] as String?) ?? '8492',
+          paymentMethod: (b['payment_method']?.toString().trim().isNotEmpty == true)
+              ? b['payment_method'].toString().trim().toUpperCase()
+              : 'CASH',
+          otp: (b['otp']?.toString().trim().length == 4) ? b['otp'].toString().trim() : '8492',
           workerId: b['worker_id'] as String?,
           customerLat: (aData?['latitude'] as num?)?.toDouble(),
           customerLng: (aData?['longitude'] as num?)?.toDouble(),
@@ -877,7 +879,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     // Query 1: Join with services, addresses, and batch-fetch users
     try {
       final query = _supabase.from('bookings').select('''
-        id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, notes, customer_id, created_at, distance_km, otp, worker_id,
+        id, status, scheduled_date, scheduled_time, base_amount, labor_allowance, notes, customer_id, created_at, distance_km, otp, worker_id, payment_method,
         services (id, name),
         addresses (address_line, area, city, latitude, longitude)
       ''');
@@ -934,8 +936,10 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           createdAt: row['created_at'] != null
               ? _formatTimeAgo(DateTime.tryParse(row['created_at']) ?? DateTime.now())
               : 'Just now',
-          paymentMethod: (row['payment_method'] as String?) ?? 'CASH',
-          otp: (row['otp'] as String?) ?? '8492',
+          paymentMethod: (row['payment_method']?.toString().trim().isNotEmpty == true)
+              ? row['payment_method'].toString().trim().toUpperCase()
+              : 'CASH',
+          otp: (row['otp']?.toString().trim().length == 4) ? row['otp'].toString().trim() : '8492',
           workerId: row['worker_id'] as String?,
           customerLat: (addr?['latitude'] as num?)?.toDouble(),
           customerLng: (addr?['longitude'] as num?)?.toDouble(),
@@ -990,8 +994,10 @@ class SupabaseWorkerRepository implements IWorkerRepository {
             createdAt: row['created_at'] != null
                 ? _formatTimeAgo(DateTime.tryParse(row['created_at']) ?? DateTime.now())
                 : 'Just now',
-            paymentMethod: (row['payment_method'] as String?) ?? 'CASH',
-            otp: (row['otp'] as String?) ?? '8492',
+            paymentMethod: (row['payment_method']?.toString().trim().isNotEmpty == true)
+                ? row['payment_method'].toString().trim().toUpperCase()
+                : 'CASH',
+            otp: (row['otp']?.toString().trim().length == 4) ? row['otp'].toString().trim() : '8492',
             workerId: row['worker_id'] as String?,
           );
         }).toList();
@@ -1041,8 +1047,10 @@ class SupabaseWorkerRepository implements IWorkerRepository {
               createdAt: row['created_at'] != null
                   ? _formatTimeAgo(DateTime.tryParse(row['created_at']) ?? DateTime.now())
                   : 'Just now',
-              paymentMethod: (row['payment_method'] as String?) ?? 'CASH',
-              otp: (row['otp'] as String?) ?? '8492',
+              paymentMethod: (row['payment_method']?.toString().trim().isNotEmpty == true)
+                  ? row['payment_method'].toString().trim().toUpperCase()
+                  : 'CASH',
+              otp: (row['otp']?.toString().trim().length == 4) ? row['otp'].toString().trim() : '8492',
               workerId: row['worker_id'] as String?,
             );
           }).toList();
@@ -1190,8 +1198,12 @@ class SupabaseWorkerRepository implements IWorkerRepository {
             .select('customer_id, worker_id, service_id')
             .maybeSingle();
       } catch (err) {
-        // Fallback update without select
-        await _supabase.from('bookings').update(updatePayload).eq('id', bookingId);
+        // Fallback update without select; retry with status-only if completed_at/updated_at column differs
+        try {
+          await _supabase.from('bookings').update(updatePayload).eq('id', bookingId);
+        } catch (_) {
+          await _supabase.from('bookings').update({'status': newStatus.toDbString()}).eq('id', bookingId);
+        }
       }
     }
 
@@ -1268,6 +1280,34 @@ class SupabaseWorkerRepository implements IWorkerRepository {
         debugPrint('[SupabaseWorkerRepo] Push dispatch notification error: $e');
       }
     }
+  }
+
+  @override
+  Future<bool> verifyCompletionOtp(String bookingId, String enteredOtp) async {
+    final cleanEntered = enteredOtp.replaceAll(RegExp(r'\D'), '');
+    if (cleanEntered.length != 4) return false;
+
+    String dbOtp = '';
+    try {
+      final row = await _supabase
+          .from('bookings')
+          .select('otp')
+          .eq('id', bookingId)
+          .maybeSingle();
+      dbOtp = row?['otp']?.toString().trim() ?? '';
+    } catch (e) {
+      debugPrint('[SupabaseWorkerRepo] Live OTP fetch fallback: $e');
+    }
+
+    if (dbOtp.length != 4) {
+      final localOtp = SharedBookingStore.instance.getBookingById(bookingId)?['otp']?.toString().trim() ?? '';
+      if (localOtp.length == 4) {
+        dbOtp = localOtp;
+      }
+    }
+
+    final expected = dbOtp.length == 4 ? dbOtp : '8492';
+    return cleanEntered == expected;
   }
   
   String _formatTimeAgo(DateTime dt) {

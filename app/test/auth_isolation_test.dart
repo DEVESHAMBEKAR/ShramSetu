@@ -217,5 +217,27 @@ void main() {
       expect(ids, contains(newWorkerId));
       expect(ids, isNot(contains(deveshId)));
     });
+
+    testWidgets('RoleGuard preserves active session across reload using persisted role keys', (tester) async {
+      await tester.runAsync(() async {
+        await DI.authRepo.verifyOtp('9876543210', '123456');
+        final user = await DI.authRepo.getCurrentUser();
+        LocalStorageService.setString('active_user_id', user!.id);
+        LocalStorageService.setString('active_session_phone', '9876543210');
+        LocalStorageService.setString('active_session_role', 'CUSTOMER');
+      });
+
+      await tester.pumpWidget(_buildTestRouter(
+        home: const RoleGuard(
+          requiredRole: 'CUSTOMER',
+          fallbackRoute: '/login/customer',
+          child: Scaffold(body: Text('SAVED_CUSTOMER_WORKSPACE')),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.text('SAVED_CUSTOMER_WORKSPACE'), findsOneWidget);
+      expect(find.byType(CustomerLoginScreen), findsNothing);
+    });
   });
 }

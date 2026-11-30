@@ -1,14 +1,17 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../data/models/worker_models.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/models/communication_models.dart';
 import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/utils/distance_calculator.dart';
 import '../../../customer/data/repositories/supabase_customer_repository.dart';
+import '../../../../shared/widgets/booking_communication_sheet.dart';
 import '../../../../shared/widgets/live_delivery_map_widget.dart';
 import '../../../../shared/widgets/state_views.dart';
 
@@ -23,6 +26,7 @@ class WorkerJobDetailScreen extends StatefulWidget {
 
 class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
   late Future<List<JobRequest>> _jobFuture;
+  List<JobRequest>? _cachedJobs;
   StreamSubscription<List<JobRequest>>? _jobsSub;
   StreamSubscription<LiveWorkerPosition>? _livePosSub;
   final GlobalKey _liveMapKey = GlobalKey();
@@ -33,6 +37,8 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
   final List<TextEditingController> _otpControllers = List.generate(4, (_) => TextEditingController());
   final List<FocusNode> _otpFocusNodes = List.generate(4, (_) => FocusNode());
   bool _otpVerified = false;
+  bool _isValidatingOtp = false;
+  bool _isCompletingJob = false;
   bool _hardwareBillAdded = false;
   bool _cashCollected = false;
   String? _otpErrorMessage;
@@ -40,6 +46,7 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
   @override
   void initState() {
     super.initState();
+    _otpVerified = LocalStorageService.getBool('otp_verified_booking_${widget.jobId}') == true;
     _refreshData();
     _jobsSub = DI.workerRepo.watchWorkerBookings().listen(
       (_) {
@@ -139,18 +146,42 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
     });
   }
 
-  void _validateEnteredOtp(JobRequest job) {
-    final code = _otpControllers.map((c) => c.text.trim()).join();
+  Future<bool> _validateEnteredOtp(JobRequest job) async {
+    if (_isValidatingOtp) return _otpVerified;
+    final code = _otpControllers
+        .map((c) => c.text.replaceAll(RegExp(r'\D'), ''))
+        .join();
     if (code.length < 4) {
       setState(() => _otpErrorMessage = 'Please enter all 4 OTP digits first.');
-      return;
+      return false;
     }
-    final rawOtp = job.otp?.trim() ?? '';
-    final expectedOtp = rawOtp.length == 4 ? rawOtp : '8492';
-    if (code == expectedOtp) {
+
+    final rawLocalOtp = job.otp?.trim() ?? '';
+    bool isValid = false;
+
+    // Fast path if loaded job already holds the authoritative 4-digit OTP
+    if (rawLocalOtp.length == 4 && code == rawLocalOtp) {
+      isValid = true;
+    } else {
+      // Otherwise verify directly against fresh backend DB / repository state
+      if (mounted) setState(() => _isValidatingOtp = true);
+      try {
+        isValid = await DI.workerRepo.verifyCompletionOtp(job.id, code);
+      } catch (_) {
+        final fallbackOtp = rawLocalOtp.length == 4 ? rawLocalOtp : '8492';
+        isValid = code == fallbackOtp;
+      } finally {
+        if (mounted) setState(() => _isValidatingOtp = false);
+      }
+    }
+
+    if (!mounted) return isValid;
+
+    if (isValid) {
       for (final f in _otpFocusNodes) {
         f.unfocus();
       }
+      LocalStorageService.setBool('otp_verified_booking_${job.id}', true);
       setState(() {
         _otpVerified = true;
         _otpErrorMessage = null;
@@ -161,30 +192,57 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
           backgroundColor: Color(0xFF2E7D32),
         ),
       );
+      return true;
     } else {
       setState(() {
         _otpVerified = false;
-        _otpErrorMessage = 'Invalid OTP. Ask customer for 4-digit code.';
+        _otpErrorMessage = 'Invalid OTP ($code). Ask ${job.customerName} for their 4-digit code.';
       });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Invalid OTP! Ask customer for their 4-digit Completion Code.'),
+          content: Text('Invalid OTP! Please verify the 4-digit Completion Code from customer.'),
           backgroundColor: Colors.red,
         ),
       );
-      for (var c in _otpControllers) {
-        c.clear();
-      }
-      _otpFocusNodes[0].requestFocus();
+      _otpFocusNodes[3].requestFocus();
+      return false;
     }
   }
 
   void _onOtpChanged(int index, String value, JobRequest job) {
-    if (value.isNotEmpty) {
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+    if (digits.length > 1) {
+      // Support pasting or autofilling a 4-digit OTP cleanly across boxes
+      final startBox = digits.length >= 4 ? 0 : index;
+      for (var offset = 0; offset < digits.length && (startBox + offset) < 4; offset++) {
+        _otpControllers[startBox + offset].text = digits[offset];
+      }
+      final allFilled = _otpControllers.every((c) => c.text.trim().length == 1);
+      if (allFilled) {
+        _otpFocusNodes[3].unfocus();
+        _validateEnteredOtp(job);
+      } else {
+        final nextBox = (startBox + digits.length).clamp(0, 3);
+        _otpFocusNodes[nextBox].requestFocus();
+      }
+      return;
+    }
+
+    if (digits.isNotEmpty) {
+      if (_otpControllers[index].text != digits) {
+        _otpControllers[index].text = digits;
+        _otpControllers[index].selection = const TextSelection.collapsed(offset: 1);
+      }
+      if (_otpErrorMessage != null) {
+        setState(() => _otpErrorMessage = null);
+      }
       if (index < 3) {
         _otpFocusNodes[index + 1].requestFocus();
       } else {
         _otpFocusNodes[index].unfocus();
+      }
+      final allFilled = _otpControllers.every((c) => c.text.trim().length == 1);
+      if (allFilled) {
         _validateEnteredOtp(job);
       }
     } else {
@@ -194,18 +252,69 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
     }
   }
 
+  Future<bool> _confirmCashCollectionDialog(JobRequest job) async {
+    final extraCost = _hardwareBillAdded ? 140 : 0;
+    final total = job.totalAmount.toInt() + extraCost;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surfaceContainerLowest,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Row(
+          children: [
+            Icon(Icons.payments_outlined, color: Color(0xFFE65100)),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Confirm Cash Received',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: AppColors.primary),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Have you collected ₹$total.00 in cash from ${job.customerName} to complete and settle this order?',
+          style: const TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Not Yet'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFE65100),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Confirm Cash & Complete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true && mounted) {
+      setState(() => _cashCollected = true);
+      return true;
+    }
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<List<JobRequest>>(
       future: _jobFuture,
+      initialData: _cachedJobs,
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        if (snapshot.hasData) {
+          _cachedJobs = snapshot.data;
+        }
+        if (snapshot.connectionState == ConnectionState.waiting && _cachedJobs == null) {
           return const Scaffold(
             backgroundColor: AppColors.background,
             body: AppLoadingView(message: 'Loading job assignment details...'),
           );
         }
-        if (snapshot.hasError) {
+        if (snapshot.hasError && _cachedJobs == null) {
           return Scaffold(
             backgroundColor: AppColors.background,
             body: AppErrorView(
@@ -216,7 +325,7 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
           );
         }
 
-        final jobs = snapshot.data ?? [];
+        final jobs = snapshot.data ?? _cachedJobs ?? [];
         final jobIndex = jobs.indexWhere((j) => j.id == widget.jobId);
         if (jobIndex == -1) {
           return Scaffold(
@@ -543,22 +652,71 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                 child: SizedBox(
                   height: 44,
                   child: ElevatedButton.icon(
-                    onPressed: () {},
-                    icon: const Icon(Icons.call, size: 16),
+                    onPressed: () {
+                      BookingCommunicationSheet.showCallDialog(
+                        context,
+                        bookingId: job.id,
+                        currentUserRole: CommunicationRole.worker,
+                        currentUserName: _resolvedWorkerName(job),
+                        currentUserId: _trackingWorkerId ?? _workerProfile?.id ?? job.workerId,
+                        counterpartName: job.customerName,
+                        counterpartRole: CommunicationRole.customer,
+                        counterpartId: job.customerId,
+                        phoneNumber: job.customerPhone,
+                        serviceName: job.serviceName,
+                      );
+                    },
+                    icon: const Icon(Icons.call, size: 15),
                     label: const Text(
-                      'Call Customer',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                      'Call',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                     style: ElevatedButton.styleFrom(
                       backgroundColor: AppColors.primary,
                       foregroundColor: AppColors.onPrimary,
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       elevation: 0,
                     ),
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
+              Expanded(
+                child: SizedBox(
+                  height: 44,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      BookingCommunicationSheet.show(
+                        context,
+                        bookingId: job.id,
+                        currentUserRole: CommunicationRole.worker,
+                        currentUserName: _resolvedWorkerName(job),
+                        currentUserId: _trackingWorkerId ?? _workerProfile?.id ?? job.workerId,
+                        counterpartName: job.customerName,
+                        counterpartRole: CommunicationRole.customer,
+                        counterpartId: job.customerId,
+                        counterpartPhone: job.customerPhone,
+                        serviceName: job.serviceName,
+                      );
+                    },
+                    icon: const Icon(Icons.chat_bubble_outline, size: 15, color: AppColors.primary),
+                    label: const Text(
+                      'Message',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: AppColors.outlineVariant),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      backgroundColor: AppColors.surfaceContainerLow,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
               Expanded(
                 child: SizedBox(
                   height: 44,
@@ -579,13 +737,15 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                         );
                       }
                     },
-                    icon: const Icon(Icons.navigation, size: 16, color: AppColors.primary),
+                    icon: const Icon(Icons.navigation, size: 15, color: AppColors.primary),
                     label: const Text(
-                      'Open in Maps',
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.primary),
+                      'Maps',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: AppColors.primary),
                     ),
                     style: OutlinedButton.styleFrom(
                       side: const BorderSide(color: AppColors.outlineVariant),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       backgroundColor: Colors.white,
                     ),
@@ -600,16 +760,19 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
   }
 
   String _resolvedWorkerName(JobRequest job) {
+    final jobWName = job.workerName?.trim();
+    if (jobWName != null &&
+        jobWName.isNotEmpty &&
+        !jobWName.startsWith('User ') &&
+        !jobWName.startsWith('Artisan')) {
+      return jobWName;
+    }
     final profileName = _workerProfile?.name.trim();
     if (profileName != null &&
         profileName.isNotEmpty &&
         !profileName.startsWith('User ') &&
         !profileName.startsWith('Artisan')) {
       return profileName;
-    }
-    final jobWName = job.workerName?.trim();
-    if (jobWName != null && jobWName.isNotEmpty && !jobWName.startsWith('User ')) {
-      return jobWName;
     }
     return 'Partner';
   }
@@ -1053,50 +1216,66 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
               width: double.infinity,
               height: 48,
               child: ElevatedButton.icon(
-                onPressed: () async {
-                  if (job.status == BookingStatus.inProgress) {
-                    if (!_otpVerified) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Please verify customer OTP first before completing job.')),
-                      );
-                      return;
-                    }
-                    if (job.isCash && !_cashCollected) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Please confirm that you have collected ₹${job.totalAmount.toInt()} cash from customer.')),
-                      );
-                      return;
-                    }
-                  }
-                  try {
-                    await DI.workerRepo.updateBookingStatus(job.id, nextStatus);
-                    if (nextStatus == BookingStatus.onTheWay ||
-                        nextStatus == BookingStatus.arrived ||
-                        nextStatus == BookingStatus.inProgress) {
-                      await _pushLiveWorkerGpsIfAvailable(job.workerId);
-                    }
-                    if (mounted) _refreshData();
-                    if (nextStatus == BookingStatus.completed) {
-                      await LiveLocationTrackingService.instance.stopWorkerTracking();
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(job.isCash 
-                                ? 'Job completed and ₹${job.totalAmount.toInt()} cash payment settled!'
-                                : 'Job successfully completed! Payout queued to Bank account.'),
-                          ),
-                        );
-                        Navigator.of(context).pop();
-                      }
-                    }
-                  } catch (e) {
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Failed to update job status: $e')),
-                      );
-                    }
-                  }
-                },
+                onPressed: _isCompletingJob
+                    ? null
+                    : () async {
+                        if (job.status == BookingStatus.inProgress) {
+                          if (!_otpVerified) {
+                            final enteredDigits = _otpControllers
+                                .map((c) => c.text.replaceAll(RegExp(r'\D'), ''))
+                                .join();
+                            if (enteredDigits.length == 4) {
+                              await _validateEnteredOtp(job);
+                            }
+                            if (!_otpVerified) {
+                              if (mounted) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Please verify the 4-digit Customer Completion OTP first.'),
+                                  ),
+                                );
+                              }
+                              return;
+                            }
+                          }
+                          if (job.isCash && !_cashCollected) {
+                            final confirmed = await _confirmCashCollectionDialog(job);
+                            if (!confirmed) return;
+                          }
+                        }
+                        if (mounted) setState(() => _isCompletingJob = true);
+                        try {
+                          await DI.workerRepo.updateBookingStatus(job.id, nextStatus);
+                          if (nextStatus == BookingStatus.onTheWay ||
+                              nextStatus == BookingStatus.arrived ||
+                              nextStatus == BookingStatus.inProgress) {
+                            await _pushLiveWorkerGpsIfAvailable(job.workerId);
+                          }
+                          if (mounted) _refreshData();
+                          if (nextStatus == BookingStatus.completed) {
+                            await LiveLocationTrackingService.instance.stopWorkerTracking();
+                            LocalStorageService.remove('otp_verified_booking_${job.id}');
+                            if (mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(job.isCash
+                                      ? 'Job completed and ₹${job.totalAmount.toInt()} cash payment settled!'
+                                      : 'Job successfully completed! Payout queued to Bank account.'),
+                                ),
+                              );
+                              Navigator.of(context).pop();
+                            }
+                          }
+                        } catch (e) {
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text('Failed to update job status: $e')),
+                            );
+                          }
+                        } finally {
+                          if (mounted) setState(() => _isCompletingJob = false);
+                        }
+                      },
                 icon: Icon(
                   job.status == BookingStatus.inProgress ? Icons.check_circle : Icons.play_circle_outline,
                   size: 18,
@@ -1217,7 +1396,7 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                               focusNode: _otpFocusNodes[i],
                               textAlign: TextAlign.center,
                               keyboardType: TextInputType.number,
-                              maxLength: 1,
+                              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                               style: const TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.w800,
@@ -1246,11 +1425,17 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                       SizedBox(
                         width: double.infinity,
                         child: OutlinedButton.icon(
-                          onPressed: () => _validateEnteredOtp(job),
-                          icon: const Icon(Icons.verified_outlined, size: 16, color: AppColors.primary),
-                          label: const Text(
-                            'Validate Customer OTP',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.primary),
+                          onPressed: _isValidatingOtp ? null : () => _validateEnteredOtp(job),
+                          icon: _isValidatingOtp
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.verified_outlined, size: 16, color: AppColors.primary),
+                          label: Text(
+                            _isValidatingOtp ? 'Verifying OTP...' : 'Validate Customer OTP',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.primary),
                           ),
                           style: OutlinedButton.styleFrom(
                             side: const BorderSide(color: AppColors.primary),

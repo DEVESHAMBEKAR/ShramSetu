@@ -5,6 +5,7 @@ import 'package:app/core/config/app_config.dart';
 import 'package:app/core/config/dependency_injection.dart';
 import 'package:app/core/models/fairmatch_models.dart';
 import 'package:app/core/services/live_location_tracking_service.dart';
+import 'package:app/core/services/local_storage_service.dart';
 import 'package:app/core/services/shared_booking_store.dart';
 import 'package:app/features/customer/presentation/screens/customer_live_tracking_screen.dart';
 import 'package:app/features/worker/data/models/worker_models.dart';
@@ -17,6 +18,7 @@ import 'package:app/shared/widgets/map_location_picker_screen.dart';
 
 void main() {
   setUp(() {
+    LocalStorageService.clear();
     DI.setup();
     SharedBookingStore.instance.resetDemoData();
   });
@@ -828,6 +830,89 @@ void main() {
       expect(find.textContaining('Waiting for sahil to start journey'), findsNothing);
       expect(find.textContaining('Live GPS from'), findsOneWidget);
       expect(find.text('10:05 PM'), findsOneWidget);
+    });
+  });
+
+  group('Worker OTP Validation & Cash Completion Flow', () {
+    testWidgets('WorkerJobDetailScreen validates pasted 4-digit OTP and completes Cash on Service job via confirmation modal', (tester) async {
+      const bookingId = 'booking_worker_otp_cash_test';
+      const workerId = 'worker_abdus_test';
+      SharedBookingStore.instance.addExternalBooking({
+        'id': bookingId,
+        'worker_id': workerId,
+        'worker_name': 'Abdus',
+        'customer_id': 'cust_otp_test',
+        'customer_name': 'Suryakant',
+        'customer_location': 'Narhe Gaon Road, Dhayari',
+        'customer_phone': '+91 98222 11100',
+        'service_name': 'General Service',
+        'status': 'inProgress',
+        'base_amount': 358,
+        'labor_allowance': 35,
+        'payment_method': 'CASH',
+        'otp': '9776',
+      }, notify: false);
+
+      tester.view.physicalSize = const Size(900, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: WorkerJobDetailScreen(jobId: bookingId),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final otpFields = find.byType(TextField);
+      expect(otpFields, findsNWidgets(4));
+
+      // First enter wrong OTP -> shows error without wiping fields
+      await tester.enterText(otpFields.at(0), '1234');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.textContaining('Invalid OTP (1234)'), findsOneWidget);
+      expect(find.byType(TextField), findsNWidgets(4));
+
+      // Now paste the actual 4-digit OTP '9776' into box 0 -> auto-distributes & validates
+      await tester.enterText(otpFields.at(0), '9776');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.byType(TextField), findsNothing);
+      expect(find.textContaining('OTP Verified! Handover receipt & collect ₹393 cash.'), findsOneWidget);
+
+      // Tap Complete Work -> opens Confirm Cash Received modal -> Confirm Cash & Complete
+      final completeBtn = find.text('Complete Work (Req. Customer OTP)');
+      await tester.ensureVisible(completeBtn);
+      await tester.tap(completeBtn);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Confirm Cash Received'), findsOneWidget);
+      await tester.tap(find.text('Confirm Cash & Complete'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      final updated = SharedBookingStore.instance.getBookingById(bookingId);
+      expect(updated?['status'], BookingStatus.completed.toDbString());
+    });
+
+    test('MockWorkerRepository verifyCompletionOtp validates stored booking OTP accurately', () async {
+      const bookingId = 'repo_otp_verify_1';
+      SharedBookingStore.instance.addExternalBooking({
+        'id': bookingId,
+        'worker_id': 'w1',
+        'status': 'inProgress',
+        'otp': '9776',
+      }, notify: false);
+
+      expect(await DI.workerRepo.verifyCompletionOtp(bookingId, '9776'), isTrue);
+      expect(await DI.workerRepo.verifyCompletionOtp(bookingId, '97-76'), isTrue);
+      expect(await DI.workerRepo.verifyCompletionOtp(bookingId, '8492'), isFalse);
+      expect(await DI.workerRepo.verifyCompletionOtp(bookingId, '123'), isFalse);
     });
   });
 }

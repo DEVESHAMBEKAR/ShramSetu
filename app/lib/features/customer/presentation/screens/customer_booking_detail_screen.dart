@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/models/communication_models.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
+import '../../../../shared/widgets/booking_communication_sheet.dart';
 import 'customer_live_tracking_screen.dart';
 import '../widgets/review_rating_modal.dart';
 import '../../../../core/models/invoice_models.dart';
@@ -686,6 +688,31 @@ class _CustomerBookingDetailScreenState
                 label: const Text('Track Live Location & ETA', style: TextStyle(fontWeight: FontWeight.bold)),
               ),
             ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.primary,
+                  side: const BorderSide(color: AppColors.outlineVariant),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: () => BookingCommunicationSheet.show(
+                  context,
+                  bookingId: bookingId,
+                  currentUserRole: CommunicationRole.customer,
+                  currentUserName: _booking['customer_name']?.toString() ?? 'Customer',
+                  currentUserId: _booking['customer_id']?.toString(),
+                  counterpartName: workerName,
+                  counterpartRole: CommunicationRole.worker,
+                  counterpartId: _booking['worker_id']?.toString(),
+                  counterpartPhone: workerPhone,
+                  serviceName: serviceName,
+                ),
+                icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                label: Text('Message $workerName'),
+              ),
+            ),
           ] else if (isInProgress) ...[
             Container(
               width: double.infinity,
@@ -705,6 +732,31 @@ class _CustomerBookingDetailScreenState
                     ),
                   ),
                 ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.primary,
+                  side: const BorderSide(color: AppColors.outlineVariant),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                ),
+                onPressed: () => BookingCommunicationSheet.show(
+                  context,
+                  bookingId: bookingId,
+                  currentUserRole: CommunicationRole.customer,
+                  currentUserName: _booking['customer_name']?.toString() ?? 'Customer',
+                  currentUserId: _booking['customer_id']?.toString(),
+                  counterpartName: workerName,
+                  counterpartRole: CommunicationRole.worker,
+                  counterpartId: _booking['worker_id']?.toString(),
+                  counterpartPhone: workerPhone,
+                  serviceName: serviceName,
+                ),
+                icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                label: Text('Message $workerName'),
               ),
             ),
           ] else if (isCompleted) ...[

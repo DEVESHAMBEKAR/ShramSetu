@@ -83,6 +83,9 @@ abstract class IWorkerRepository {
   /// Update the status of a specific booking (e.g. pending -> confirmed -> completed)
   Future<void> updateBookingStatus(String bookingId, BookingStatus newStatus);
 
+  /// Verifies the customer-provided 4-digit completion OTP for [bookingId].
+  Future<bool> verifyCompletionOtp(String bookingId, String enteredOtp);
+
   /// Fetch the worker's cooperative group insurance & welfare fund record
   Future<WorkerInsuranceModel?> getWorkerInsurance(String workerId);
 

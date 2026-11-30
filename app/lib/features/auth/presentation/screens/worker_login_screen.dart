@@ -8,6 +8,7 @@ import '../../../worker/data/models/worker_models.dart';
 import '../../../worker/presentation/screens/worker_registration_screen.dart';
 import '../../../../core/utils/phone_number_util.dart';
 import '../../../../core/utils/uuid_util.dart';
+import '../../../../core/services/auth_identity_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../shared/widgets/google_sign_in_button.dart';
 import '../../data/repositories/mock_auth_repository.dart';
@@ -187,6 +188,7 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
           }
 
           LocalStorageService.setString('active_session_phone', cleanPhone);
+          LocalStorageService.setString('active_session_role', 'WORKER');
           LocalStorageService.setString('active_user_id', userId);
           LocalStorageService.setString('active_worker_id', userId);
           LocalStorageService.setString('user_role_$cleanPhone', 'WORKER');
@@ -201,11 +203,15 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
             debugPrint('[WorkerLogin] Upsert non-critical: $e');
           }
 
-          // Check worker profile registration and document verification status
+          // Enforce verified phone tracking & route cleanly
+          try {
+            await DI.userRepo.markPhoneVerified(userId: userId, phone: cleanPhone);
+          } catch (_) {}
           final WorkerProfile profile = await DI.workerRepo.getWorkerProfile(userId);
           final docs = await DI.workerRepo.getVerificationDocuments(profile.id);
+          final identityStatus = await DI.userRepo.getIdentityVerificationStatus(userId);
 
-          _routeWorkerAfterAuth(profile, docs, cleanPhone);
+          _routeWorkerAfterAuth(profile, docs, cleanPhone: cleanPhone, isDualVerified: identityStatus.isDualVerified);
         } else {
           throw Exception('Invalid OTP. Please check the code sent to your number.');
         }
@@ -218,21 +224,26 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
     }
   }
 
-  void _routeWorkerAfterAuth(WorkerProfile profile, List<dynamic> docs, [String? cleanPhone]) {
+  void _routeWorkerAfterAuth(
+    WorkerProfile profile,
+    List<dynamic> docs, {
+    String? cleanPhone,
+    bool isDualVerified = true,
+  }) {
     if (!mounted) return;
 
     final phone = cleanPhone ?? PhoneNumberUtil.cleanIndianPhone(profile.phone);
-    final hasCompletedRegistration = (profile.name.isNotEmpty &&
-        !profile.name.startsWith('Artisan') &&
-        !profile.name.startsWith('User ') &&
-        (docs.isNotEmpty ||
-            (profile.trade != null && profile.trade!.isNotEmpty) ||
-            profile.verificationStatus != VerificationStatus.notSubmitted)) ||
-        (phone.isNotEmpty && LocalStorageService.getBool('worker_registered_$phone') == true) ||
-        (profile.id.isNotEmpty && LocalStorageService.getBool('worker_registered_${profile.id}') == true);
+    final hasCompletedRegistration = AuthIdentityService.instance.isWorkerRegistrationComplete(
+      profile: profile,
+      docs: docs,
+      userId: profile.id,
+      phone: phone,
+    );
 
     if (!hasCompletedRegistration) {
       Navigator.of(context).pushNamedAndRemoveUntil('/worker/registration', (route) => false);
+    } else if (!isDualVerified) {
+      Navigator.of(context).pushNamedAndRemoveUntil('/verify-identity', (route) => false);
     } else if (profile.verificationStatus == VerificationStatus.approved) {
       Navigator.of(context).pushNamedAndRemoveUntil('/worker/dashboard', (route) => false);
     } else if (profile.verificationStatus == VerificationStatus.changesRequired) {
@@ -276,46 +287,21 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
 
       final user = await DI.authRepo.getCurrentUser();
       if (user != null) {
-        final userId = user.id;
+        final resolution = await AuthIdentityService.instance.resolveGoogleSignIn(
+          user: user,
+          portalRole: 'WORKER',
+        );
+        if (!mounted) return;
 
-        // Authoritative cross-role & account-existence protection:
-        final existingRole = await DI.userRepo.getUserRole(userId) ??
-            (user.phone != null && user.phone!.isNotEmpty
-                ? await DI.userRepo.getUserRoleByPhone(user.phone!)
-                : null);
-        if (existingRole != null && existingRole.toUpperCase() != 'WORKER') {
-          await DI.authRepo.logout();
-          final roleName = existingRole.toUpperCase() == 'CUSTOMER' ? 'Customer' : 'Cooperative Administrator';
-          throw Exception('Access denied: This Google account is registered as a $roleName. Please use the Customer portal to sign in.');
-        }
-        if (!_isCreateAccountMode && existingRole == null) {
-          await DI.authRepo.logout();
-          throw Exception('No Worker Partner account found for this Google account. Please tap Create Account to register first.');
-        }
-        if (_isCreateAccountMode && existingRole?.toUpperCase() == 'WORKER') {
-          await DI.authRepo.logout();
-          throw Exception('A Worker Partner account already exists for this Google account. Please switch to Sign In.');
-        }
-
-        final googleName = (user.userMetadata?['full_name'] ?? user.userMetadata?['name'] ?? '').toString().trim();
-        final effectiveName = googleName.isNotEmpty ? googleName : 'Worker ${userId.length >= 4 ? userId.substring(0, 4) : userId}';
-
-        try {
-          await DI.userRepo.upsertUserProfile(
-            userId: userId,
-            role: 'WORKER',
-            phone: user.phone ?? '',
-            fullName: effectiveName,
-          );
-        } catch (e) {
-          debugPrint('[WorkerLogin] Google upsert non-critical: $e');
-        }
-
-        // Check worker profile registration and document verification status
-        final WorkerProfile worker = await DI.workerRepo.getWorkerProfile(userId);
+        final WorkerProfile worker = await DI.workerRepo.getWorkerProfile(resolution.effectiveUserId);
         final docs = await DI.workerRepo.getVerificationDocuments(worker.id);
-
-        _routeWorkerAfterAuth(worker, docs);
+        final dualOk = !resolution.needsPhoneVerification && !resolution.needsEmailVerification;
+        _routeWorkerAfterAuth(
+          worker,
+          docs,
+          cleanPhone: PhoneNumberUtil.cleanIndianPhone(resolution.phone),
+          isDualVerified: dualOk,
+        );
       }
     } catch (e) {
       if (mounted) {

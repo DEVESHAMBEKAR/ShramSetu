@@ -5,6 +5,8 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/models/communication_models.dart';
+import '../../../../shared/widgets/booking_communication_sheet.dart';
 import '../../../../shared/widgets/live_delivery_map_widget.dart';
 import '../../../customer/data/repositories/supabase_customer_repository.dart';
 import '../../../worker/data/models/worker_models.dart';
@@ -190,17 +192,22 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> {
               ],
             ),
             const SizedBox(height: 10),
-            LiveDeliveryMapWidget(
-              workerLat: workCoords.$1,
-              workerLng: workCoords.$2,
-              customerLat: custCoords.$1,
-              customerLng: custCoords.$2,
-              workerName: booking.workerName ?? 'Artisan',
-              customerLabel: booking.customerName,
-              status: booking.status,
-              height: 240,
-            ),
-            const SizedBox(height: 14),
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    LiveDeliveryMapWidget(
+                      workerLat: workCoords.$1,
+                      workerLng: workCoords.$2,
+                      customerLat: custCoords.$1,
+                      customerLng: custCoords.$2,
+                      workerName: booking.workerName ?? 'Artisan',
+                      customerLabel: booking.customerName,
+                      status: booking.status,
+                      height: 240,
+                    ),
+                    const SizedBox(height: 14),
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
@@ -234,6 +241,56 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> {
                     ],
                   ),
                 ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => BookingCommunicationSheet.show(
+                      context,
+                      bookingId: booking.id,
+                      currentUserRole: CommunicationRole.admin,
+                      currentUserName: _scopedFederationName.isNotEmpty
+                          ? '$_scopedFederationName Support'
+                          : 'Federation Desk',
+                      counterpartName: booking.customerName,
+                      counterpartRole: CommunicationRole.customer,
+                      counterpartId: booking.customerId,
+                      counterpartPhone: booking.customerPhone,
+                      serviceName: booking.serviceName,
+                    ),
+                    icon: const Icon(Icons.chat_bubble_outline, size: 15),
+                    label: const Text('Message Customer', overflow: TextOverflow.ellipsis),
+                    style: OutlinedButton.styleFrom(foregroundColor: AppColors.primary),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => BookingCommunicationSheet.show(
+                      context,
+                      bookingId: booking.id,
+                      currentUserRole: CommunicationRole.admin,
+                      currentUserName: _scopedFederationName.isNotEmpty
+                          ? '$_scopedFederationName Support'
+                          : 'Federation Desk',
+                      counterpartName: booking.workerName ?? 'Assigned Rider / Worker',
+                      counterpartRole: CommunicationRole.worker,
+                      counterpartId: booking.workerId,
+                      counterpartPhone: booking.workerPhone,
+                      serviceName: booking.serviceName,
+                    ),
+                    icon: const Icon(Icons.engineering_outlined, size: 15),
+                    label: const Text('Message Rider', overflow: TextOverflow.ellipsis),
+                    style: OutlinedButton.styleFrom(foregroundColor: AppColors.primary),
+                  ),
+                ),
+              ],
+            ),
+                  ],
+                ),
               ),
             ),
           ],

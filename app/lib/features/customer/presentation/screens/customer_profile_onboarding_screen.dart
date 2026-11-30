@@ -16,6 +16,7 @@ import '../../../../core/utils/phone_number_util.dart';
 import '../../data/models/customer_profile.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
 import '../../../../core/services/local_storage_service.dart';
+import '../../../../shared/widgets/verified_contact_field.dart';
 
 class CustomerProfileOnboardingScreen extends StatefulWidget {
   const CustomerProfileOnboardingScreen({super.key});
@@ -61,6 +62,9 @@ class _CustomerProfileOnboardingScreenState
   Uint8List? _selectedImageBytes;
   bool _isSaving = false;
   String? _errorMessage;
+  String _resolvedUserId = '';
+  bool _phoneVerified = false;
+  bool _emailVerified = false;
 
   @override
   void initState() {
@@ -165,14 +169,44 @@ class _CustomerProfileOnboardingScreenState
         });
       }
 
-      // Fast-path: Check if user has already completed onboarding
-      if (cleanedPhone.isNotEmpty && LocalStorageService.getBool('customer_is_complete_$cleanedPhone') == true) {
+      final effectiveUserId = sessionUserId ?? user?.id ?? (AppConfig.useMockData ? 'mock_customer_01' : null);
+      if (effectiveUserId != null && effectiveUserId.isNotEmpty) {
+        _resolvedUserId = effectiveUserId;
+        final idStatus = await DI.userRepo.getIdentityVerificationStatus(effectiveUserId);
+        final rawAuthEmail = (user?.email ?? '').trim().toLowerCase();
+        final isGoogleEmail = rawAuthEmail.isNotEmpty &&
+            !rawAuthEmail.endsWith('@shramsetu.internal') &&
+            await DI.authRepo.hasVerifiedGoogleEmailSession(rawAuthEmail);
+        if (mounted) {
+          setState(() {
+            _phoneVerified = idStatus.phoneVerified || (cleanedPhone.length == 10 && user?.phone != null);
+            _emailVerified = idStatus.emailVerified || isGoogleEmail;
+            if (_emailController.text.isEmpty) {
+              if (idStatus.hasRealEmail) {
+                _emailController.text = idStatus.email!;
+              } else if (isGoogleEmail) {
+                _emailController.text = rawAuthEmail;
+              }
+            }
+          });
+        }
+      }
+
+      // Fast-path: Check if user has already completed onboarding AND verified dual identity
+      if (cleanedPhone.isNotEmpty &&
+          LocalStorageService.getBool('customer_is_complete_$cleanedPhone') == true &&
+          _phoneVerified &&
+          _emailVerified) {
         if (mounted) {
           Navigator.of(context).pushReplacementNamed('/customer/home');
           return;
         }
       }
-      if (sessionUserId != null && sessionUserId.isNotEmpty && LocalStorageService.getBool('customer_is_complete_$sessionUserId') == true) {
+      if (sessionUserId != null &&
+          sessionUserId.isNotEmpty &&
+          LocalStorageService.getBool('customer_is_complete_$sessionUserId') == true &&
+          _phoneVerified &&
+          _emailVerified) {
         if (mounted) {
           Navigator.of(context).pushReplacementNamed('/customer/home');
           return;
@@ -188,7 +222,6 @@ class _CustomerProfileOnboardingScreenState
       }
 
       // 3. Resolve profile from user repository (first by ID, then by phone)
-      final effectiveUserId = sessionUserId ?? user?.id ?? (AppConfig.useMockData ? 'mock_customer_01' : null);
       CustomerProfile? profile;
       if (effectiveUserId != null) {
         profile = await DI.userRepo.getCustomerProfile(effectiveUserId);
@@ -198,7 +231,11 @@ class _CustomerProfileOnboardingScreenState
       }
 
       final resolvedProfile = profile;
-      if (resolvedProfile != null && resolvedProfile.isComplete && mounted) {
+      if (resolvedProfile != null &&
+          resolvedProfile.isComplete &&
+          _phoneVerified &&
+          _emailVerified &&
+          mounted) {
         if (cleanedPhone.isNotEmpty) LocalStorageService.setBool('customer_is_complete_$cleanedPhone', true);
         if (effectiveUserId != null) LocalStorageService.setBool('customer_is_complete_$effectiveUserId', true);
         Navigator.of(context).pushReplacementNamed('/customer/home');
@@ -414,6 +451,18 @@ class _CustomerProfileOnboardingScreenState
 
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
+    if (!_phoneVerified) {
+      setState(() {
+        _errorMessage = 'Please verify your 10-digit mobile number via OTP before continuing.';
+      });
+      return;
+    }
+    if (!_emailVerified) {
+      setState(() {
+        _errorMessage = 'Please verify your email address via OTP (mandatory for your primary identity).';
+      });
+      return;
+    }
     setState(() {
       _isSaving = true;
       _errorMessage = null;
@@ -512,12 +561,24 @@ class _CustomerProfileOnboardingScreenState
       if (!mounted) return;
 
       final cleanPhone = PhoneNumberUtil.cleanIndianPhone(_phoneController.text.trim());
+      final cleanEmail = _emailController.text.trim().toLowerCase();
+      if (_phoneVerified && cleanPhone.length == 10) {
+        try {
+          await DI.userRepo.markPhoneVerified(userId: userId, phone: cleanPhone);
+        } catch (_) {}
+      }
+      if (_emailVerified && cleanEmail.isNotEmpty) {
+        try {
+          await DI.userRepo.markEmailVerified(userId: userId, email: cleanEmail);
+        } catch (_) {}
+      }
       if (cleanPhone.isNotEmpty) {
         LocalStorageService.setBool('customer_is_complete_$cleanPhone', true);
         LocalStorageService.setString('active_session_phone', cleanPhone);
       }
       LocalStorageService.setBool('customer_is_complete_$userId', true);
       LocalStorageService.setString('active_user_id', userId);
+      LocalStorageService.setString('active_session_role', 'CUSTOMER');
 
       // Profile and address successfully saved — navigate customer directly to their dashboard
       Navigator.of(context).pushReplacementNamed('/customer/home');
@@ -667,23 +728,29 @@ class _CustomerProfileOnboardingScreenState
                       textCapitalization: TextCapitalization.words,
                     ),
                     const SizedBox(height: AppSpacing.spacingMd),
-                    _buildTextField(
+                    VerifiedContactField(
+                      kind: ContactChannelKind.phone,
                       controller: _phoneController,
-                      label: 'Mobile Number *',
-                      hint: 'e.g. 9876543210',
-                      icon: Icons.phone_android_outlined,
-                      keyboardType: TextInputType.phone,
-                      inputFormatters: [IndianPhoneNumberFormatter()],
+                      userId: _resolvedUserId,
+                      role: 'CUSTOMER',
+                      isVerified: _phoneVerified,
+                      labelText: 'Mobile Number *',
+                      hintText: 'e.g. 9876543210',
                       validator: _validatePhone,
+                      onVerifiedChanged: (_) => setState(() => _phoneVerified = true),
                     ),
                     const SizedBox(height: AppSpacing.spacingMd),
-                    _buildTextField(
+                    VerifiedContactField(
+                      kind: ContactChannelKind.email,
                       controller: _emailController,
-                      label: 'Email Address *',
-                      hint: 'e.g. rajesh.patil@example.com',
-                      icon: Icons.email_outlined,
-                      keyboardType: TextInputType.emailAddress,
+                      userId: _resolvedUserId,
+                      role: 'CUSTOMER',
+                      linkedPhone: _phoneController.text,
+                      isVerified: _emailVerified,
+                      labelText: 'Email Address *',
+                      hintText: 'e.g. rajesh.patil@example.com',
                       validator: _validateEmail,
+                      onVerifiedChanged: (_) => setState(() => _emailVerified = true),
                     ),
                   ],
                 ),

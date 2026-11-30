@@ -7,6 +7,7 @@ import '../../../../core/config/dependency_injection.dart';
 import '../../../../features/customer/data/models/customer_profile.dart';
 import '../../../../core/utils/phone_number_util.dart';
 import '../../../../core/utils/uuid_util.dart';
+import '../../../../core/services/auth_identity_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../shared/widgets/google_sign_in_button.dart';
 import '../../data/repositories/mock_auth_repository.dart';
@@ -194,6 +195,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
 
           final effectiveUserId = profile?.id ?? userId;
           LocalStorageService.setString('active_session_phone', phone);
+          LocalStorageService.setString('active_session_role', 'CUSTOMER');
           LocalStorageService.setString('active_user_id', effectiveUserId);
           LocalStorageService.setString('active_customer_id', effectiveUserId);
           LocalStorageService.setString('user_role_$phone', 'CUSTOMER');
@@ -210,19 +212,26 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
               phone: phone,
               fullName: existingRealName,
             );
+            await DI.userRepo.markPhoneVerified(
+              userId: effectiveUserId,
+              phone: phone,
+            );
           } catch (e) {
             debugPrint('[CustomerLogin] Upsert non-critical: $e');
           }
 
-          // 3. Route: new created account -> onboarding; returning complete account -> home
+          // 3. Enforce verified email + complete profile before Home access
           final isComplete = !_isCreateAccountMode &&
               ((profile?.isComplete == true) || await DI.userRepo.isProfileComplete(effectiveUserId));
+          final identityStatus = await DI.userRepo.getIdentityVerificationStatus(effectiveUserId);
 
           if (mounted) {
-            if (isComplete) {
-              Navigator.of(context).pushReplacementNamed('/customer/home');
-            } else {
+            if (!isComplete) {
               Navigator.of(context).pushReplacementNamed('/customer/onboarding');
+            } else if (!identityStatus.isDualVerified) {
+              Navigator.of(context).pushReplacementNamed('/verify-identity');
+            } else {
+              Navigator.of(context).pushReplacementNamed('/customer/home');
             }
           }
         } else {
@@ -261,62 +270,19 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
 
       final user = await DI.authRepo.getCurrentUser();
       if (user != null) {
-        final userId = user.id;
-
-        // Authoritative cross-role & account-existence protection:
-        final existingRole = await DI.userRepo.getUserRole(userId) ??
-            (user.phone != null && user.phone!.isNotEmpty
-                ? await DI.userRepo.getUserRoleByPhone(user.phone!)
-                : null);
-        if (existingRole != null && existingRole.toUpperCase() != 'CUSTOMER') {
-          await DI.authRepo.logout();
-          final roleName = existingRole.toUpperCase() == 'WORKER' ? 'Worker Partner' : 'Cooperative Administrator';
-          throw Exception('Access denied: This Google account is registered as a $roleName. Please use the corresponding portal to sign in.');
-        }
-        if (!_isCreateAccountMode && existingRole == null) {
-          await DI.authRepo.logout();
-          throw Exception('No Customer account found for this Google account. Please tap Create Account to register first.');
-        }
-        if (_isCreateAccountMode && existingRole?.toUpperCase() == 'CUSTOMER') {
-          await DI.authRepo.logout();
-          throw Exception('A Customer account already exists for this Google account. Please switch to Sign In.');
-        }
-
-        CustomerProfile? profile = await DI.userRepo.getCustomerProfile(userId);
-        final effectiveUserId = profile?.id ?? userId;
-        final googleName = (user.userMetadata?['full_name'] ?? user.userMetadata?['name'] ?? '').toString().trim();
-        final effectiveName = profile?.fullName ?? (googleName.isNotEmpty ? googleName : 'Customer ${userId.length >= 4 ? userId.substring(0, 4) : userId}');
-        final email = user.email ?? profile?.email;
-        final effectivePhone = profile?.phone ?? user.phone ?? '';
-
-        try {
-          await DI.userRepo.upsertUserProfile(
-            userId: effectiveUserId,
-            role: 'CUSTOMER',
-            phone: profile?.phone ?? user.phone ?? '',
-            fullName: effectiveName,
-          );
-          if (email != null || user.userMetadata?['avatar_url'] != null || user.userMetadata?['picture'] != null) {
-            await DI.userRepo.updateCustomerProfile(
-              userId: effectiveUserId,
-              fullName: effectiveName,
-              phone: profile?.phone ?? user.phone ?? '',
-              email: email,
-              avatarUrl: user.userMetadata?['avatar_url'] ?? user.userMetadata?['picture'] ?? profile?.avatarUrl,
-            );
-          }
-        } catch (e) {
-          debugPrint('[CustomerLogin] Google upsertUserProfile note: $e');
-        }
-
-        if (effectivePhone.isNotEmpty) {
-          LocalStorageService.setString('active_session_phone', effectivePhone);
-        }
-        LocalStorageService.setString('active_user_id', effectiveUserId);
-        final isProfileComplete = await DI.userRepo.isProfileComplete(effectiveUserId);
+        final resolution = await AuthIdentityService.instance.resolveGoogleSignIn(
+          user: user,
+          portalRole: 'CUSTOMER',
+        );
         if (!mounted) return;
 
-        if (isProfileComplete) {
+        if (resolution.needsPhoneVerification || resolution.needsEmailVerification) {
+          if (resolution.isProfileComplete) {
+            Navigator.of(context).pushNamedAndRemoveUntil('/verify-identity', (route) => false);
+          } else {
+            Navigator.of(context).pushNamedAndRemoveUntil('/customer/onboarding', (route) => false);
+          }
+        } else if (resolution.isProfileComplete) {
           Navigator.of(context).pushNamedAndRemoveUntil('/customer/home', (route) => false);
         } else {
           Navigator.of(context).pushNamedAndRemoveUntil('/customer/onboarding', (route) => false);

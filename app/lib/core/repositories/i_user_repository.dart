@@ -1,4 +1,5 @@
 import '../../features/customer/data/models/customer_profile.dart';
+import '../models/identity_verification_models.dart';
 
 abstract class IUserRepository {
   /// Create or update a user profile when they login for the first time.
@@ -16,6 +17,31 @@ abstract class IUserRepository {
 
   /// Get the role of a user by their phone number (authoritative cross-role protection).
   Future<String?> getUserRoleByPhone(String phone);
+
+  /// Finds an authoritative user record by email address (case-insensitive, ignoring synthetic internal emails).
+  Future<Map<String, dynamic>?> findUserByEmail(String email);
+
+  /// Finds an authoritative user record by 10-digit Indian phone number.
+  Future<Map<String, dynamic>?> findUserByPhone(String phone);
+
+  /// Gets the registered role for an account matching [email].
+  Future<String?> getUserRoleByEmail(String email);
+
+  /// Returns current email & phone verification status for [userId].
+  Future<IdentityVerificationStatus> getIdentityVerificationStatus(String userId);
+
+  /// Persists [email] as verified on the primary user record, safely reclaiming any un-phoned stub row.
+  Future<void> markEmailVerified({required String userId, required String email});
+
+  /// Releases [email] from an incomplete/un-phoned stub account so it can be linked cleanly onto [targetUserId].
+  Future<void> releaseUnclaimedEmailStub({
+    required String stubUserId,
+    required String targetUserId,
+    required String email,
+  });
+
+  /// Persists [phone] as verified on the primary user record.
+  Future<void> markPhoneVerified({required String userId, required String phone});
 
   /// Get the user profile record from the users table.
   Future<Map<String, dynamic>?> getUserProfile(String userId);

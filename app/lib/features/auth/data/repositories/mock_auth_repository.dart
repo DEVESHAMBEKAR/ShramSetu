@@ -1,6 +1,8 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../../core/models/identity_verification_models.dart';
 import '../../../../core/repositories/i_auth_repository.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/services/local_storage_service.dart';
 
 class MockAuthRepository implements IAuthRepository {
   bool _isLoggedIn = false;
@@ -103,14 +105,20 @@ class MockAuthRepository implements IAuthRepository {
   }
 
   @override
-  Future<bool> signInWithGoogle({required String role}) async {
+  Future<bool> signInWithGoogle({required String role, String? loginHint}) async {
     await Future.delayed(const Duration(milliseconds: 300));
     _isLoggedIn = true;
     _mockRole = role.toUpperCase();
     final isWorker = role.toUpperCase() == 'WORKER';
-    final mockEmail = isWorker ? 'ramesh.worker@gmail.com' : 'rajesh.customer@gmail.com';
+    final cleanHint = (loginHint ?? '').trim().toLowerCase();
+    final mockEmail = cleanHint.isNotEmpty
+        ? cleanHint
+        : (isWorker ? 'ramesh.worker@gmail.com' : 'rajesh.customer@gmail.com');
     final mockName = isWorker ? 'Ramesh Kumar' : 'Rajesh Deshmukh';
-    final userId = isWorker ? 'mock_worker_01' : 'mock_customer_01';
+    final pendingLinkId = LocalStorageService.getString('pending_google_link_user_id');
+    final userId = (pendingLinkId != null && pendingLinkId.isNotEmpty)
+        ? pendingLinkId
+        : (isWorker ? 'mock_worker_01' : 'mock_customer_01');
 
     _currentUser = User.fromJson(<String, dynamic>{
       'id': userId,
@@ -154,6 +162,81 @@ class MockAuthRepository implements IAuthRepository {
     try {
       await DI.notificationService.deactivateCurrentToken();
     } catch (_) {}
+  }
+
+  @override
+  Future<EmailOtpDispatchResult> sendEmailVerificationOtp(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (!RegExp(r'^[\w\.-]+@[\w-]+\.\w{2,}$').hasMatch(cleanEmail)) {
+      throw Exception('Please enter a valid email address.');
+    }
+    if (await hasVerifiedGoogleEmailSession(cleanEmail)) {
+      return EmailOtpDispatchResult(
+        sent: true,
+        alreadyVerified: true,
+        message: 'Verified directly via Google Account ($cleanEmail).',
+      );
+    }
+    return EmailOtpDispatchResult(
+      sent: true,
+      alreadyVerified: false,
+      message: 'Verification OTP sent to $cleanEmail (Demo code: 123456).',
+    );
+  }
+
+  @override
+  Future<bool> verifyEmailVerificationOtp({
+    required String email,
+    required String otp,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (!RegExp(r'^[\w\.-]+@[\w-]+\.\w{2,}$').hasMatch(cleanEmail)) {
+      throw Exception('Please enter a valid email address.');
+    }
+    final cleanOtp = otp.replaceAll(RegExp(r'\D'), '');
+    final isValid = cleanOtp == '123456' || RegExp(r'^(\d)\1{5}$').hasMatch(cleanOtp);
+    if (!isValid) return false;
+    final current = await getCurrentUser();
+    if (current != null) {
+      await DI.userRepo.markEmailVerified(userId: current.id, email: cleanEmail);
+    }
+    return true;
+  }
+
+  @override
+  Future<bool> checkEmailVerificationStatus(String email) async {
+    return hasVerifiedGoogleEmailSession(email);
+  }
+
+  @override
+  Future<void> sendLinkPhoneOtp(String phone) async {
+    await Future.delayed(const Duration(milliseconds: 200));
+  }
+
+  @override
+  Future<bool> verifyLinkPhoneOtp({
+    required String phone,
+    required String otp,
+  }) async {
+    await Future.delayed(const Duration(milliseconds: 200));
+    final cleanOtp = otp.replaceAll(RegExp(r'\D'), '');
+    final isValid = cleanOtp == '123456' || RegExp(r'^(\d)\1{5}$').hasMatch(cleanOtp);
+    if (!isValid) return false;
+    final current = await getCurrentUser();
+    if (current != null) {
+      await DI.userRepo.markPhoneVerified(userId: current.id, phone: phone);
+    }
+    return true;
+  }
+
+  @override
+  Future<bool> hasVerifiedGoogleEmailSession(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return false;
+    final user = _currentUser;
+    if (user == null) return false;
+    final provider = (user.appMetadata['provider'] ?? '').toString().toLowerCase();
+    return provider == 'google' && (user.email ?? '').trim().toLowerCase() == cleanEmail;
   }
 
   void setMockRole(String role) {

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/config/app_config.dart';
+import '../../../../core/models/identity_verification_models.dart';
 import '../../../../core/repositories/i_auth_repository.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
@@ -23,14 +24,48 @@ class SupabaseAuthRepository implements IAuthRepository {
   void _clearLocalSessionKeys() {
     for (final k in const [
       'active_session_phone',
+      'active_session_role',
+      'active_session_email',
       'active_user_id',
       'active_customer_id',
       'active_worker_id',
       'customer_user_id',
       'worker_user_id',
+      'pending_google_auth_role',
+      'pending_google_link_user_id',
+      'pending_google_link_phone',
     ]) {
       LocalStorageService.remove(k);
     }
+  }
+
+  User _buildBridgeUser({
+    required String effectiveId,
+    required String phone,
+    String? role,
+    String? fullName,
+    String? email,
+  }) {
+    final cleanRole = role?.trim().toUpperCase();
+    final cleanName = fullName?.trim();
+    final cleanEmail = email?.trim();
+    return User(
+      id: effectiveId,
+      appMetadata: {
+        'provider': 'phone',
+        if (cleanRole != null && cleanRole.isNotEmpty) 'role': cleanRole,
+      },
+      userMetadata: {
+        'phone': phone,
+        if (cleanRole != null && cleanRole.isNotEmpty) 'role': cleanRole,
+        if (cleanName != null && cleanName.isNotEmpty) 'full_name': cleanName,
+        if (cleanName != null && cleanName.isNotEmpty) 'name': cleanName,
+        if (cleanEmail != null && cleanEmail.isNotEmpty) 'email': cleanEmail,
+      },
+      aud: 'authenticated',
+      phone: phone,
+      createdAt: DateTime.now().toIso8601String(),
+    );
   }
 
   bool _doesSupabaseUserMatchPhone(User? sbUser, String cleanPhone) {
@@ -45,10 +80,23 @@ class SupabaseAuthRepository implements IAuthRepository {
   @override
   Future<User?> getCurrentUser() async {
     final sbUser = _client.auth.currentUser;
+    final hasOAuthReturnSignal =
+        (LocalStorageService.getString('pending_google_auth_role')?.isNotEmpty ?? false) ||
+        (LocalStorageService.getString('pending_google_link_user_id')?.isNotEmpty ?? false) ||
+        Uri.base.queryParameters.containsKey('auth_role') ||
+        Uri.base.queryParameters.containsKey('code');
+
+    if (hasOAuthReturnSignal && sbUser != null && !_isSyntheticInternalEmail(sbUser.email)) {
+      return sbUser;
+    }
 
     if (AppConfig.isFirebaseOtpEnabled && FirebasePhoneAuthService.instance.isAvailable) {
       try {
-        final fbUser = FirebasePhoneAuthService.instance.auth.currentUser;
+        var fbUser = FirebasePhoneAuthService.instance.auth.currentUser;
+        if (fbUser == null &&
+            (LocalStorageService.getString('active_user_id')?.isNotEmpty ?? false)) {
+          fbUser = await FirebasePhoneAuthService.instance.getOrWaitForCurrentUser();
+        }
         if (fbUser != null) {
           final phone = fbUser.phoneNumber ?? FirebasePhoneAuthService.instance.activePhoneNumber ?? '';
           final clean = PhoneNumberUtil.cleanIndianPhone(phone);
@@ -62,12 +110,13 @@ class SupabaseAuthRepository implements IAuthRepository {
             return _cachedBridgeUser;
           }
 
-          String effectiveId = UuidUtil.toDeterministicUuid(
-            clean.isNotEmpty ? 'phone_$clean' : fbUser.uid,
-          );
-          String? resolvedRole;
+          String effectiveId = LocalStorageService.getString('active_user_id') ??
+              UuidUtil.toDeterministicUuid(
+                clean.isNotEmpty ? 'phone_$clean' : fbUser.uid,
+              );
+          String? resolvedRole = LocalStorageService.getString('active_session_role');
           String? resolvedName;
-          String? resolvedEmail;
+          String? resolvedEmail = LocalStorageService.getString('active_session_email');
 
           // Resolve Supabase user ID, role, and name from public.users strictly matching this phone
           if (clean.isNotEmpty) {
@@ -104,22 +153,12 @@ class SupabaseAuthRepository implements IAuthRepository {
             }
           }
 
-          final bridgeUser = User(
-            id: effectiveId,
-            appMetadata: {
-              'provider': 'phone',
-              if (resolvedRole != null && resolvedRole.isNotEmpty) 'role': resolvedRole,
-            },
-            userMetadata: {
-              'phone': phone,
-              if (resolvedRole != null && resolvedRole.isNotEmpty) 'role': resolvedRole,
-              if (resolvedName != null && resolvedName.isNotEmpty) 'full_name': resolvedName,
-              if (resolvedName != null && resolvedName.isNotEmpty) 'name': resolvedName,
-              if (resolvedEmail != null && resolvedEmail.isNotEmpty) 'email': resolvedEmail,
-            },
-            aud: 'authenticated',
+          final bridgeUser = _buildBridgeUser(
+            effectiveId: effectiveId,
             phone: phone,
-            createdAt: DateTime.now().toIso8601String(),
+            role: resolvedRole,
+            fullName: resolvedName,
+            email: resolvedEmail,
           );
           _cachedBridgeUser = bridgeUser;
           _cachedBridgePhone = phone;
@@ -130,7 +169,61 @@ class SupabaseAuthRepository implements IAuthRepository {
       }
     }
 
-    return sbUser;
+    if (sbUser != null) return sbUser;
+
+    // Fallback: restore saved Customer/Worker session across web page refresh when
+    // Firebase IndexedDB hydration has not restored fbUser yet (never restores ADMIN without JWT).
+    final savedId = (LocalStorageService.getString('active_user_id') ?? '').trim();
+    final savedPhone = PhoneNumberUtil.cleanIndianPhone(
+      LocalStorageService.getString('active_session_phone') ?? '',
+    );
+    final savedRole =
+        (LocalStorageService.getString('active_session_role') ?? '').trim().toUpperCase();
+    final isNonAdminSavedSession =
+        savedId.isNotEmpty &&
+        (savedRole == 'CUSTOMER' || savedRole == 'WORKER' || savedPhone.length == 10);
+
+    if (isNonAdminSavedSession) {
+      if (_cachedBridgeUser != null && _cachedBridgeUser!.id == savedId) {
+        return _cachedBridgeUser;
+      }
+      String effectiveId = savedId;
+      String? resolvedRole = savedRole.isNotEmpty ? savedRole : null;
+      String? resolvedName;
+      String? resolvedEmail = LocalStorageService.getString('active_session_email');
+      String resolvedPhone = savedPhone;
+
+      try {
+        final userRow = await _client
+            .from('users')
+            .select('id, role, full_name, email, phone')
+            .eq('id', savedId)
+            .maybeSingle();
+        if (userRow != null && userRow['id'] != null) {
+          effectiveId = userRow['id'].toString();
+          resolvedRole = userRow['role']?.toString().trim().toUpperCase() ?? resolvedRole;
+          resolvedName = userRow['full_name']?.toString().trim();
+          resolvedEmail = userRow['email']?.toString().trim() ?? resolvedEmail;
+          resolvedPhone = userRow['phone']?.toString().trim() ?? resolvedPhone;
+        }
+      } catch (_) {}
+
+      final effectiveRole = resolvedRole?.toUpperCase();
+      if (effectiveRole == 'CUSTOMER' || effectiveRole == 'WORKER') {
+        final bridgeUser = _buildBridgeUser(
+          effectiveId: effectiveId,
+          phone: resolvedPhone,
+          role: effectiveRole,
+          fullName: resolvedName,
+          email: resolvedEmail,
+        );
+        _cachedBridgeUser = bridgeUser;
+        _cachedBridgePhone = resolvedPhone;
+        return bridgeUser;
+      }
+    }
+
+    return null;
   }
 
   @override
@@ -341,11 +434,13 @@ class SupabaseAuthRepository implements IAuthRepository {
   }
 
   @override
-  Future<bool> signInWithGoogle({required String role}) async {
+  Future<bool> signInWithGoogle({required String role, String? loginHint}) async {
     try {
       final normalizedRole = role.toUpperCase();
+      LocalStorageService.setString('pending_google_auth_role', normalizedRole);
+      final webBasePath = Uri.base.path.startsWith('/ShramSetu') ? '/ShramSetu' : '';
       final redirectUrl = kIsWeb
-          ? '${Uri.base.origin}/?auth_role=$normalizedRole'
+          ? '${Uri.base.origin}$webBasePath/?auth_role=$normalizedRole'
           : 'io.supabase.shramsetu://login-callback/?auth_role=$normalizedRole';
       final authUrlRes = await _client.auth.getOAuthSignInUrl(
         provider: OAuthProvider.google,
@@ -376,10 +471,14 @@ class SupabaseAuthRepository implements IAuthRepository {
         }
       }
 
+      final cleanHint = (loginHint ?? '').trim();
       final success = await _client.auth.signInWithOAuth(
         OAuthProvider.google,
         redirectTo: redirectUrl,
-        queryParams: {'prompt': 'select_account'},
+        queryParams: {
+          'prompt': 'select_account',
+          if (cleanHint.isNotEmpty) 'login_hint': cleanHint,
+        },
       );
       DI.federationScopeService?.clearCache();
       return success;
@@ -419,5 +518,370 @@ class SupabaseAuthRepository implements IAuthRepository {
     } catch (_) {}
     await FirebasePhoneAuthService.instance.signOut();
     await _client.auth.signOut();
+  }
+
+  bool _isSyntheticInternalEmail(String? email) {
+    final clean = (email ?? '').trim().toLowerCase();
+    return clean.isEmpty || clean.endsWith('@shramsetu.internal');
+  }
+
+  @override
+  Future<bool> hasVerifiedGoogleEmailSession(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return false;
+    final candidates = [
+      _client.auth.currentUser,
+      await getCurrentUser(),
+    ];
+    for (final user in candidates) {
+      if (user == null || _isSyntheticInternalEmail(user.email)) continue;
+      final provider = (user.appMetadata['provider'] ?? '').toString().toLowerCase();
+      final providers = (user.appMetadata['providers'] is List)
+          ? (user.appMetadata['providers'] as List).map((e) => e.toString().toLowerCase()).toSet()
+          : <String>{};
+      final isGoogle = provider == 'google' || providers.contains('google');
+      final isConfirmed = user.emailConfirmedAt != null || isGoogle;
+      if (isConfirmed && (user.email ?? '').trim().toLowerCase() == cleanEmail) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  @override
+  Future<EmailOtpDispatchResult> sendEmailVerificationOtp(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (!RegExp(r'^[\w\.-]+@[\w-]+\.\w{2,}$').hasMatch(cleanEmail)) {
+      throw Exception('Please enter a valid email address.');
+    }
+
+    if (await hasVerifiedGoogleEmailSession(cleanEmail)) {
+      return EmailOtpDispatchResult(
+        sent: true,
+        alreadyVerified: true,
+        provider: 'google',
+        message: 'Email $cleanEmail is already verified via your Google Account.',
+      );
+    }
+
+    final anonKey = AppConfig.resolvedSupabaseAnonKey;
+    final activeId = LocalStorageService.getString('active_user_id') ?? (await getCurrentUser())?.id;
+
+    // 1. Primary Brevo / Free OTP Edge Function (sends 6-digit OTP — never a magic link or Firebase)
+    try {
+      final edgeRes = await http.post(
+        Uri.parse('${AppConfig.resolvedSupabaseUrl}/functions/v1/send-email-otp'),
+        headers: {
+          'apikey': anonKey,
+          'Authorization': 'Bearer $anonKey',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'email': cleanEmail,
+          if (activeId != null && activeId.isNotEmpty) 'userId': activeId,
+        }),
+      );
+      if (edgeRes.statusCode >= 200 && edgeRes.statusCode < 300) {
+        final decoded = jsonDecode(edgeRes.body);
+        if (decoded is Map && decoded['sent'] == true) {
+          return EmailOtpDispatchResult(
+            sent: true,
+            provider: decoded['provider']?.toString() ?? 'edge',
+            message: decoded['message']?.toString() ??
+                'Verification OTP sent to $cleanEmail. Check your inbox and spam folder.',
+          );
+        }
+      } else if (edgeRes.statusCode != 404) {
+        // Surface explicit Brevo / Edge configuration errors cleanly instead of silently masking them
+        try {
+          final decoded = jsonDecode(edgeRes.body);
+          if (decoded is Map && decoded['configured'] == true) {
+            if (decoded['rateLimited'] == true) {
+              return EmailOtpDispatchResult(
+                sent: false,
+                rateLimited: true,
+                message: decoded['error']?.toString() ??
+                    'Too many OTP attempts for this email. Please wait a few minutes or verify with Google.',
+              );
+            }
+            if (decoded['error'] != null) {
+              throw Exception(decoded['error'].toString());
+            }
+          }
+        } catch (innerErr) {
+          if (innerErr.toString().contains('Brevo') ||
+              innerErr.toString().contains('OTP') ||
+              innerErr.toString().contains('Apps Script') ||
+              innerErr.toString().contains('Resend')) {
+            rethrow;
+          }
+        }
+      }
+    } catch (e) {
+      if (e.toString().contains('Brevo') ||
+          e.toString().contains('Apps Script') ||
+          e.toString().contains('Resend')) {
+        rethrow;
+      }
+      debugPrint('[AuthRepo] send-email-otp Edge fallback note: $e');
+    }
+
+    // 2. Supabase Auth OTP (routes via Custom Brevo SMTP configured in Supabase Dashboard)
+    final url = '${AppConfig.resolvedSupabaseUrl}/auth/v1/otp';
+    final response = await http.post(
+      Uri.parse(url),
+      headers: {
+        'apikey': anonKey,
+        'Authorization': 'Bearer $anonKey',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'email': cleanEmail,
+        'create_user': true,
+      }),
+    );
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return EmailOtpDispatchResult(
+        sent: true,
+        alreadyVerified: false,
+        provider: 'supabase',
+        message: 'Verification OTP sent to $cleanEmail. Check your inbox and spam folder.',
+      );
+    }
+
+    String errMsg = 'Could not send email verification code (${response.statusCode}).';
+    String errorCode = '';
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map) {
+        errorCode = (decoded['error_code'] ?? decoded['code'] ?? '').toString().toLowerCase();
+        errMsg = (decoded['msg'] ?? decoded['error_description'] ?? decoded['message'] ?? errMsg).toString();
+      }
+    } catch (_) {}
+
+    final lowerErr = errMsg.toLowerCase();
+    final isRateLimited = response.statusCode == 429 ||
+        errorCode.contains('rate_limit') ||
+        lowerErr.contains('rate limit');
+    final isSmtpFailure = response.statusCode >= 500 ||
+        lowerErr.contains('magic link') ||
+        lowerErr.contains('confirmation email') ||
+        lowerErr.contains('smtp');
+
+    if (isRateLimited) {
+      return const EmailOtpDispatchResult(
+        sent: false,
+        rateLimited: true,
+        message:
+            'Supabase email rate limit reached. Increase Rate Limits in Supabase or verify instantly with Google below.',
+      );
+    }
+
+    if (isSmtpFailure) {
+      throw Exception(
+        'Brevo SMTP error ($errMsg). Check Supabase SMTP Login (use @smtp-brevo.com, not Gmail), SMTP Key (xsmtpsib-..., not xkeysib- API key), Port 587 & verified Sender Email — or deploy send-email-otp Edge Function.',
+      );
+    }
+
+    throw Exception(errMsg);
+  }
+
+  @override
+  Future<bool> checkEmailVerificationStatus(String email) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty) return false;
+    final current = await getCurrentUser();
+    final activeId = LocalStorageService.getString('active_user_id') ?? current?.id;
+
+    if (await hasVerifiedGoogleEmailSession(cleanEmail) ||
+        await FirebasePhoneAuthService.instance.isEmailVerifiedViaFirebase(cleanEmail)) {
+      if (activeId != null && activeId.isNotEmpty) {
+        await DI.userRepo.markEmailVerified(userId: activeId, email: cleanEmail);
+      }
+      return true;
+    }
+    return false;
+  }
+
+  @override
+  Future<bool> verifyEmailVerificationOtp({
+    required String email,
+    required String otp,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    final cleanOtp = otp.trim();
+    if (cleanEmail.isEmpty || cleanOtp.length < 6) {
+      return false;
+    }
+
+    final anonKey = AppConfig.resolvedSupabaseAnonKey;
+    final current = await getCurrentUser();
+    final activeId = LocalStorageService.getString('active_user_id') ?? current?.id;
+
+    // 1. Check custom Edge Function OTP first
+    try {
+      final edgeRes = await http.post(
+        Uri.parse('${AppConfig.resolvedSupabaseUrl}/functions/v1/verify-email-otp'),
+        headers: {
+          'apikey': anonKey,
+          'Authorization': 'Bearer $anonKey',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode({
+          'email': cleanEmail,
+          'otp': cleanOtp,
+          if (activeId != null && activeId.isNotEmpty) 'userId': activeId,
+        }),
+      );
+      if (edgeRes.statusCode >= 200 && edgeRes.statusCode < 300) {
+        final decoded = jsonDecode(edgeRes.body);
+        if (decoded is Map && decoded['verified'] == true) {
+          if (activeId != null && activeId.isNotEmpty) {
+            await DI.userRepo.markEmailVerified(userId: activeId, email: cleanEmail);
+          }
+          return true;
+        }
+      }
+    } catch (_) {}
+
+    // 2. Supabase Auth OTP verify fallback
+    final url = '${AppConfig.resolvedSupabaseUrl}/auth/v1/verify';
+
+    for (final otpType in const ['email', 'magiclink', 'signup', 'email_change']) {
+      try {
+        final response = await http.post(
+          Uri.parse(url),
+          headers: {
+            'apikey': anonKey,
+            'Authorization': 'Bearer $anonKey',
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({
+            'email': cleanEmail,
+            'token': cleanOtp,
+            'type': otpType,
+          }),
+        );
+        if (response.statusCode >= 200 && response.statusCode < 300) {
+          String? verifiedStubUserId;
+          try {
+            final decoded = jsonDecode(response.body);
+            if (decoded is Map && decoded['user'] is Map) {
+              verifiedStubUserId = decoded['user']['id']?.toString();
+            }
+          } catch (_) {}
+
+          if (activeId != null && activeId.isNotEmpty) {
+            if (verifiedStubUserId != null &&
+                verifiedStubUserId.isNotEmpty &&
+                verifiedStubUserId != activeId) {
+              try {
+                await DI.userRepo.releaseUnclaimedEmailStub(
+                  stubUserId: verifiedStubUserId,
+                  targetUserId: activeId,
+                  email: cleanEmail,
+                );
+              } catch (_) {}
+            }
+            await DI.userRepo.markEmailVerified(
+              userId: activeId,
+              email: cleanEmail,
+            );
+          }
+          return true;
+        }
+      } catch (_) {}
+    }
+
+    return false;
+  }
+
+  @override
+  Future<void> sendLinkPhoneOtp(String phone) async {
+    final formattedPhone = _normalizePhone(phone);
+    if (AppConfig.isFirebaseOtpEnabled && FirebasePhoneAuthService.instance.isAvailable) {
+      await FirebasePhoneAuthService.instance.sendOtp(formattedPhone);
+      return;
+    }
+
+    final url = '${AppConfig.resolvedSupabaseUrl}/auth/v1/otp';
+    final anonKey = AppConfig.resolvedSupabaseAnonKey;
+    final res = await http.post(
+      Uri.parse(url),
+      headers: {
+        'apikey': anonKey,
+        'Authorization': 'Bearer $anonKey',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'phone': formattedPhone,
+        'create_user': true,
+      }),
+    );
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw Exception('Failed to send mobile OTP (${res.statusCode}).');
+    }
+  }
+
+  @override
+  Future<bool> verifyLinkPhoneOtp({
+    required String phone,
+    required String otp,
+  }) async {
+    final formattedPhone = _normalizePhone(phone);
+    final cleanPhone = PhoneNumberUtil.cleanIndianPhone(phone);
+
+    if (AppConfig.isFirebaseOtpEnabled && FirebasePhoneAuthService.instance.isAvailable) {
+      final fbResult = await FirebasePhoneAuthService.instance.verifyOtp(formattedPhone, otp);
+      if (!fbResult.isSuccess) {
+        throw Exception(fbResult.errorMessage ?? 'Invalid OTP code.');
+      }
+
+      // If primary session is a Google/Email Supabase user, sign out transient Firebase
+      // handle cleanly so Firebase bridge never shadows the primary Google email session.
+      final sbUser = _client.auth.currentUser;
+      if (sbUser != null && !_isSyntheticInternalEmail(sbUser.email)) {
+        try {
+          await FirebasePhoneAuthService.instance.signOut();
+        } catch (_) {}
+      }
+
+      final activeId = LocalStorageService.getString('active_user_id') ?? sbUser?.id;
+      if (activeId != null && activeId.isNotEmpty) {
+        await DI.userRepo.markPhoneVerified(
+          userId: activeId,
+          phone: cleanPhone.isNotEmpty ? cleanPhone : formattedPhone,
+        );
+      }
+      return true;
+    }
+
+    final url = '${AppConfig.resolvedSupabaseUrl}/auth/v1/verify';
+    final anonKey = AppConfig.resolvedSupabaseAnonKey;
+    final res = await http.post(
+      Uri.parse(url),
+      headers: {
+        'apikey': anonKey,
+        'Authorization': 'Bearer $anonKey',
+        'Content-Type': 'application/json',
+      },
+      body: jsonEncode({
+        'phone': formattedPhone,
+        'token': otp.trim(),
+        'type': 'sms',
+      }),
+    );
+    if (res.statusCode >= 200 && res.statusCode < 300) {
+      final activeId = LocalStorageService.getString('active_user_id') ?? _client.auth.currentUser?.id;
+      if (activeId != null && activeId.isNotEmpty) {
+        await DI.userRepo.markPhoneVerified(
+          userId: activeId,
+          phone: cleanPhone.isNotEmpty ? cleanPhone : formattedPhone,
+        );
+      }
+      return true;
+    }
+    return false;
   }
 }

@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/repositories/i_user_repository.dart';
 import '../../../../core/models/federation_models.dart';
+import '../../../../core/models/identity_verification_models.dart';
 import '../../../../features/customer/data/models/customer_profile.dart';
 import '../../../../core/utils/phone_number_util.dart';
 import '../../../../core/utils/uuid_util.dart';
@@ -664,8 +665,18 @@ class SupabaseUserRepository implements IUserRepository {
     String? federationId,
   }) async {
     final cleanName = fullName.trim();
-    final cleanEmail = (email != null && email.trim().isNotEmpty) ? email.trim() : null;
+    final cleanEmail = (email != null && email.trim().isNotEmpty) ? email.trim().toLowerCase() : null;
     final cleanPhoneArg = phone != null ? PhoneNumberUtil.cleanIndianPhone(phone.trim()) : '';
+
+    if (cleanEmail != null && !_isSyntheticBridgeEmail(cleanEmail)) {
+      final owner = await findUserByEmail(cleanEmail);
+      if (owner != null && owner['id']?.toString() != userId.trim()) {
+        final rawOwnerPhone = PhoneNumberUtil.cleanIndianPhone(owner['phone']?.toString() ?? '');
+        if (cleanPhoneArg.isEmpty || (rawOwnerPhone.isNotEmpty && rawOwnerPhone != cleanPhoneArg)) {
+          throw Exception('This email address is already registered to another account. Please sign in with Google or use a different email.');
+        }
+      }
+    }
 
     // 1. Synchronize Supabase Auth user metadata & email ONLY when session user matches target
     try {
@@ -686,13 +697,6 @@ class SupabaseUserRepository implements IUserRepository {
             },
           ),
         );
-        if (cleanEmail != null && cleanEmail.isNotEmpty && cleanEmail != currentUser.email) {
-          try {
-            await _client.auth.updateUser(UserAttributes(email: cleanEmail));
-          } catch (eAuthEmail) {
-            debugPrint('[SupabaseUserRepo] auth.updateUser email note: $eAuthEmail');
-          }
-        }
       }
     } catch (e) {
       debugPrint('[SupabaseUserRepo] updateCustomerProfile auth.updateUser note: $e');
@@ -1253,5 +1257,296 @@ class SupabaseUserRepository implements IUserRepository {
         }).eq('id', userId);
       }
     } catch (_) {}
+  }
+
+  @override
+  Future<Map<String, dynamic>?> findUserByEmail(String email) async {
+    final clean = email.trim().toLowerCase();
+    if (clean.isEmpty || _isSyntheticBridgeEmail(clean)) return null;
+
+    List<Map<String, dynamic>> rows = [];
+    try {
+      final res = await _client
+          .from('users')
+          .select('id, role, full_name, phone, email, avatar_url, email_verified, phone_verified, created_at')
+          .ilike('email', clean)
+          .limit(5);
+      rows = (res as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    } catch (_) {
+      try {
+        final res = await _client
+            .from('users')
+            .select('id, role, full_name, phone, email, avatar_url, created_at')
+            .ilike('email', clean)
+            .limit(5);
+        rows = (res as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+      } catch (_) {}
+    }
+
+    final exactMatches = rows
+        .where((r) => (r['email']?.toString() ?? '').trim().toLowerCase() == clean)
+        .toList();
+    if (exactMatches.isNotEmpty) {
+      exactMatches.sort((a, b) {
+        final aHasPhone = PhoneNumberUtil.cleanIndianPhone(a['phone']?.toString() ?? '').length == 10 ? 0 : 1;
+        final bHasPhone = PhoneNumberUtil.cleanIndianPhone(b['phone']?.toString() ?? '').length == 10 ? 0 : 1;
+        if (aHasPhone != bHasPhone) return aHasPhone.compareTo(bHasPhone);
+        return (a['created_at']?.toString() ?? '').compareTo(b['created_at']?.toString() ?? '');
+      });
+      return exactMatches.first;
+    }
+
+    return null;
+  }
+
+  @override
+  Future<Map<String, dynamic>?> findUserByPhone(String phone) async {
+    final clean = PhoneNumberUtil.cleanIndianPhone(phone);
+    if (clean.isEmpty) return null;
+
+    try {
+      final res = await _client
+          .from('users')
+          .select('id, role, full_name, phone, email, avatar_url, email_verified, phone_verified')
+          .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
+          .maybeSingle();
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (_) {
+      try {
+        final res = await _client
+            .from('users')
+            .select('id, role, full_name, phone, email, avatar_url')
+            .or('phone.eq.$clean,phone.eq.+91$clean,phone.eq.91$clean')
+            .maybeSingle();
+        if (res != null) return Map<String, dynamic>.from(res);
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  @override
+  Future<String?> getUserRoleByEmail(String email) async {
+    final clean = email.trim().toLowerCase();
+    if (clean.isEmpty || _isSyntheticBridgeEmail(clean)) return null;
+    final row = await findUserByEmail(clean);
+    final role = row?['role']?.toString().trim().toUpperCase();
+    if (role != null && role.isNotEmpty) return role;
+    if (clean == 'admin@shramsetu.in' || clean.contains('admin@')) return 'ADMIN';
+    return null;
+  }
+
+  @override
+  Future<IdentityVerificationStatus> getIdentityVerificationStatus(String userId) async {
+    Map<String, dynamic>? row;
+    try {
+      row = await _client
+          .from('users')
+          .select('id, role, full_name, email, phone, email_verified, phone_verified')
+          .eq('id', userId)
+          .maybeSingle();
+    } catch (_) {
+      try {
+        row = await _client
+            .from('users')
+            .select('id, role, full_name, email, phone')
+            .eq('id', userId)
+            .maybeSingle();
+      } catch (_) {}
+    }
+
+    final currentUser = _client.auth.currentUser;
+    final rawDbEmail = row?['email']?.toString().trim();
+    final rawAuthEmail = (currentUser != null && currentUser.id == userId && !_isSyntheticBridgeEmail(currentUser.email))
+        ? currentUser.email?.trim()
+        : null;
+    final effectiveEmail = (rawDbEmail != null && rawDbEmail.isNotEmpty && !_isSyntheticBridgeEmail(rawDbEmail))
+        ? rawDbEmail
+        : rawAuthEmail;
+
+    final rawDbPhone = row?['phone']?.toString().trim();
+    final activePhone = _getActiveUserPhone();
+    final effectivePhone = (rawDbPhone != null && rawDbPhone.isNotEmpty)
+        ? rawDbPhone
+        : ((currentUser != null && currentUser.id == userId) ? (currentUser.phone ?? activePhone) : activePhone);
+
+    final cleanEmail = (effectiveEmail ?? '').trim().toLowerCase();
+    final cleanPhone = effectivePhone != null ? PhoneNumberUtil.cleanIndianPhone(effectivePhone) : '';
+
+    final bool authEmailConfirmed = currentUser != null &&
+        currentUser.id == userId &&
+        !_isSyntheticBridgeEmail(currentUser.email) &&
+        (currentUser.email ?? '').trim().toLowerCase() == cleanEmail &&
+        (currentUser.emailConfirmedAt != null ||
+            (currentUser.appMetadata['provider'] ?? '').toString().toLowerCase() == 'google');
+
+    final bool emailVerified = (row?['email_verified'] == true) ||
+        authEmailConfirmed ||
+        (cleanEmail.isNotEmpty &&
+            LocalStorageService.getBool('verified_email_${userId}_$cleanEmail') == true) ||
+        (cleanEmail.isNotEmpty &&
+            LocalStorageService.getBool('verified_email_$cleanEmail') == true);
+
+    final bool phoneVerified = (row?['phone_verified'] == true) ||
+        (cleanPhone.length == 10 &&
+            LocalStorageService.getBool('verified_phone_${userId}_$cleanPhone') == true) ||
+        (cleanPhone.length == 10 &&
+            LocalStorageService.getBool('verified_phone_$cleanPhone') == true);
+
+    return IdentityVerificationStatus(
+      userId: userId,
+      role: row?['role']?.toString(),
+      fullName: row?['full_name']?.toString(),
+      email: effectiveEmail,
+      phone: effectivePhone,
+      emailVerified: emailVerified,
+      phoneVerified: phoneVerified,
+    );
+  }
+
+  Future<bool> _hasConflictingVerifiedPhone({
+    required Map<String, dynamic> existingRow,
+    required String targetUserId,
+  }) async {
+    final existingPhone = PhoneNumberUtil.cleanIndianPhone(existingRow['phone']?.toString() ?? '');
+    if (existingPhone.length != 10) return false;
+
+    String targetPhone = '';
+    try {
+      final targetRow = await getUserProfile(targetUserId);
+      targetPhone = PhoneNumberUtil.cleanIndianPhone(targetRow?['phone']?.toString() ?? '');
+    } catch (_) {}
+    if (targetPhone.isEmpty) {
+      targetPhone = _getActiveUserPhone() ?? '';
+    }
+    return targetPhone.isEmpty || existingPhone != targetPhone;
+  }
+
+  @override
+  Future<void> releaseUnclaimedEmailStub({
+    required String stubUserId,
+    required String targetUserId,
+    required String email,
+  }) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (stubUserId.trim().isEmpty || stubUserId == targetUserId || cleanEmail.isEmpty) {
+      return;
+    }
+
+    try {
+      final stubRow = await getUserProfile(stubUserId);
+      if (stubRow != null &&
+          await _hasConflictingVerifiedPhone(existingRow: stubRow, targetUserId: targetUserId)) {
+        throw Exception('This email address is already linked to another mobile account.');
+      }
+
+      // First try atomic SECURITY DEFINER cleanup RPC if migration 038 is deployed
+      try {
+        await _client.rpc('merge_unclaimed_email_stub', params: {
+          'p_stub_user_id': stubUserId,
+          'p_target_user_id': targetUserId,
+          'p_email': cleanEmail,
+        });
+        return;
+      } catch (_) {}
+
+      // Fallback under existing 031 RLS UPDATE policy: clear email from orphan row
+      try {
+        await _client.from('users').update({
+          'email': null,
+          'email_verified': false,
+          'is_active': false,
+          'updated_at': DateTime.now().toIso8601String(),
+        }).eq('id', stubUserId);
+      } catch (_) {
+        await _client.from('users').update({
+          'email': null,
+          'updated_at': DateTime.now().toIso8601String(),
+        }).eq('id', stubUserId);
+      }
+    } catch (e) {
+      if (e.toString().contains('already linked to another mobile account')) rethrow;
+    }
+  }
+
+  @override
+  Future<void> markEmailVerified({required String userId, required String email}) async {
+    final cleanEmail = email.trim().toLowerCase();
+    if (cleanEmail.isEmpty || _isSyntheticBridgeEmail(cleanEmail)) return;
+
+    final existingOwner = await findUserByEmail(cleanEmail);
+    if (existingOwner != null && existingOwner['id']?.toString() != userId) {
+      final hasConflict = await _hasConflictingVerifiedPhone(
+        existingRow: existingOwner,
+        targetUserId: userId,
+      );
+      if (hasConflict) {
+        throw Exception('This email address is already linked to another account.');
+      }
+      await releaseUnclaimedEmailStub(
+        stubUserId: existingOwner['id'].toString(),
+        targetUserId: userId,
+        email: cleanEmail,
+      );
+    }
+
+    LocalStorageService.setBool('verified_email_${userId}_$cleanEmail', true);
+    LocalStorageService.setBool('verified_email_$cleanEmail', true);
+
+    try {
+      await _client.from('users').update({
+        'email': cleanEmail,
+        'email_verified': true,
+        'updated_at': DateTime.now().toIso8601String(),
+      }).eq('id', userId);
+    } catch (_) {
+      try {
+        await _client.from('users').update({
+          'email': cleanEmail,
+          'updated_at': DateTime.now().toIso8601String(),
+        }).eq('id', userId);
+      } catch (_) {}
+    }
+
+    final currentUser = _client.auth.currentUser;
+    if (currentUser != null && currentUser.id == userId) {
+      try {
+        await _client.auth.updateUser(
+          UserAttributes(data: {'verified_email': cleanEmail, 'email_verified': true}),
+        );
+      } catch (_) {}
+    }
+  }
+
+  @override
+  Future<void> markPhoneVerified({required String userId, required String phone}) async {
+    final cleanPhone = PhoneNumberUtil.cleanIndianPhone(phone);
+    final effectivePhone = cleanPhone.length == 10 ? cleanPhone : phone.trim();
+    if (effectivePhone.isEmpty) return;
+
+    final existingOwner = await findUserByPhone(effectivePhone);
+    if (existingOwner != null && existingOwner['id']?.toString() != userId) {
+      throw Exception('This mobile number is already linked to another account.');
+    }
+
+    if (cleanPhone.length == 10) {
+      LocalStorageService.setBool('verified_phone_${userId}_$cleanPhone', true);
+      LocalStorageService.setBool('verified_phone_$cleanPhone', true);
+      LocalStorageService.setString('active_session_phone', cleanPhone);
+    }
+
+    try {
+      await _client.from('users').update({
+        'phone': effectivePhone,
+        'phone_verified': true,
+        'updated_at': DateTime.now().toIso8601String(),
+      }).eq('id', userId);
+    } catch (_) {
+      try {
+        await _client.from('users').update({
+          'phone': effectivePhone,
+          'updated_at': DateTime.now().toIso8601String(),
+        }).eq('id', userId);
+      } catch (_) {}
+    }
   }
 }

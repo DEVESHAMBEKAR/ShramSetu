@@ -17,15 +17,39 @@ class AdminLoginScreen extends StatefulWidget {
 class _AdminLoginScreenState extends State<AdminLoginScreen> {
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _passwordFocusNode = FocusNode();
   bool _isLoading = false;
+  bool _obscurePassword = true;
+  bool _isSuperAdminTab = false;
   String? _errorMsg;
 
   @override
+  void initState() {
+    super.initState();
+    _emailController.addListener(_onFieldChanged);
+    _passwordController.addListener(_onFieldChanged);
+  }
+
+  void _onFieldChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    _emailController.removeListener(_onFieldChanged);
+    _passwordController.removeListener(_onFieldChanged);
     _emailController.dispose();
     _passwordController.dispose();
+    _passwordFocusNode.dispose();
     super.dispose();
   }
+
+  bool get _hasValidEmail {
+    final e = _emailController.text.trim();
+    return e.isNotEmpty && RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,}$').hasMatch(e);
+  }
+
+  bool get _hasValidPassword => _passwordController.text.trim().length >= 6;
 
   void _handleLogin() async {
     setState(() {
@@ -36,7 +60,7 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
     final email = _emailController.text.trim();
     final password = _passwordController.text.trim();
 
-    if (email.isEmpty || !RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,4}$').hasMatch(email)) {
+    if (email.isEmpty || !RegExp(r'^[\w-\.]+@([\w-]+\.)+[\w-]{2,}$').hasMatch(email)) {
       setState(() {
         _isLoading = false;
         _errorMsg = 'Please enter a valid admin email address.';
@@ -335,106 +359,653 @@ class _AdminLoginScreenState extends State<AdminLoginScreen> {
     );
   }
 
+  void _showConsoleHelpDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surfaceContainerLowest,
+        shape: const RoundedRectangleBorder(borderRadius: AppRadius.radiusXl),
+        title: Row(
+          children: [
+            const Icon(Icons.admin_panel_settings, color: AppColors.primary),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Console Access Guide',
+                style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '• Federation Admin: Manages local district worker KYC verification, bookings, dispatch traces, and escrow welfare.',
+              style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, height: 1.4),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '• Super Admin: Oversees all district federations, FairMatch audits, and system-wide compliance logs.',
+              style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, height: 1.4),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '• First-time sign-ins provisioned with a temporary password are automatically prompted to set a personal password.',
+              style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, height: 1.4),
+            ),
+          ],
+        ),
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primary,
+              foregroundColor: AppColors.onPrimary,
+            ),
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Got It'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTierSelector({bool darkSurface = false}) {
+    final bgColor = darkSurface
+        ? Colors.white.withValues(alpha: 0.12)
+        : AppColors.surfaceContainerLow;
+    final selectedBg = darkSurface ? Colors.white : AppColors.primary;
+    final selectedFg = darkSurface ? AppColors.primary : Colors.white;
+    final unselectedFg = darkSurface ? Colors.white70 : AppColors.onSurfaceVariant;
+
+    Widget buildTab({
+      required String keyName,
+      required bool isSuper,
+      required IconData icon,
+      required String label,
+    }) {
+      final active = _isSuperAdminTab == isSuper;
+      return Expanded(
+        child: InkWell(
+          key: Key(keyName),
+          borderRadius: AppRadius.radiusMd,
+          onTap: () => setState(() {
+            _isSuperAdminTab = isSuper;
+            _errorMsg = null;
+          }),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+            decoration: BoxDecoration(
+              color: active ? selectedBg : Colors.transparent,
+              borderRadius: AppRadius.radiusMd,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 16, color: active ? selectedFg : unselectedFg),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                      color: active ? selectedFg : unselectedFg,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: AppRadius.radiusLg,
+        border: darkSurface ? Border.all(color: Colors.white24) : null,
+      ),
+      child: Row(
+        children: [
+          buildTab(
+            keyName: 'tier_federation_tab',
+            isSuper: false,
+            icon: Icons.apartment_rounded,
+            label: 'Federation Admin',
+          ),
+          buildTab(
+            keyName: 'tier_super_tab',
+            isSuper: true,
+            icon: Icons.shield_outlined,
+            label: 'Super Admin',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildScopeCapabilityCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.08),
+        borderRadius: AppRadius.radiusLg,
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(icon, size: 18, color: Colors.white),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.78),
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoginFormCard({required bool isWide}) {
+    final isFormReady = _hasValidEmail && _hasValidPassword;
+    final scopeTitle = _isSuperAdminTab
+        ? 'Super Admin Governance Sign-In'
+        : 'Federation Admin Console';
+    final scopeHint = _isSuperAdminTab
+        ? 'Central federation oversight, audit trail & multi-district control'
+        : 'Manage artisan KYC approvals, live dispatches & cooperative payouts';
+
+    return Container(
+      padding: EdgeInsets.all(isWide ? 30 : AppSpacing.spacingLg),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: AppRadius.radiusXl,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.16),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: AutofillGroup(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 220),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: isFormReady
+                        ? AppColors.forestGreenContainer
+                        : AppColors.primary.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    isFormReady
+                        ? Icons.verified_user_rounded
+                        : (_isSuperAdminTab ? Icons.security_rounded : Icons.admin_panel_settings_rounded),
+                    color: isFormReady ? AppColors.forestGreen : AppColors.primary,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        scopeTitle,
+                        style: AppTypography.titleLg.copyWith(
+                          color: AppColors.primary,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        scopeHint,
+                        style: AppTypography.bodySm.copyWith(
+                          color: AppColors.onSurfaceVariant,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (!isWide) ...[
+              const SizedBox(height: 16),
+              _buildTierSelector(darkSurface: false),
+            ],
+            const SizedBox(height: 20),
+            if (_errorMsg != null) ...[
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.errorContainer,
+                  borderRadius: AppRadius.radiusMd,
+                  border: Border.all(color: AppColors.error.withValues(alpha: 0.35)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.error_outline, color: AppColors.error, size: 18),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        _errorMsg!,
+                        style: AppTypography.bodySm.copyWith(
+                          color: AppColors.onErrorContainer,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close, size: 16, color: AppColors.onErrorContainer),
+                      onPressed: () => setState(() => _errorMsg = null),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
+            TextField(
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.email],
+              onSubmitted: (_) => _passwordFocusNode.requestFocus(),
+              decoration: InputDecoration(
+                labelText: 'Admin Email',
+                hintText: _isSuperAdminTab ? 'superadmin@shramsetu.in' : 'admin@shramsetu.in',
+                prefixIcon: const Icon(Icons.email_outlined),
+                suffixIcon: _emailController.text.isNotEmpty
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_hasValidEmail)
+                            const Icon(Icons.check_circle, color: AppColors.forestGreen, size: 18),
+                          IconButton(
+                            tooltip: 'Clear email',
+                            icon: const Icon(Icons.clear, size: 18),
+                            onPressed: () => _emailController.clear(),
+                          ),
+                        ],
+                      )
+                    : null,
+                filled: true,
+                fillColor: AppColors.surfaceContainerLow,
+                border: OutlineInputBorder(borderRadius: AppRadius.radiusLg),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.spacingMd),
+            TextField(
+              controller: _passwordController,
+              focusNode: _passwordFocusNode,
+              obscureText: _obscurePassword,
+              textInputAction: TextInputAction.done,
+              autofillHints: const [AutofillHints.password],
+              onSubmitted: (_) {
+                if (!_isLoading) _handleLogin();
+              },
+              decoration: InputDecoration(
+                labelText: 'Password',
+                hintText: 'Enter your console password',
+                prefixIcon: const Icon(Icons.lock_outline),
+                suffixIcon: IconButton(
+                  key: const Key('admin_toggle_password_visibility'),
+                  tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+                  icon: Icon(_obscurePassword ? Icons.visibility_outlined : Icons.visibility_off_outlined),
+                  onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+                ),
+                filled: true,
+                fillColor: AppColors.surfaceContainerLow,
+                border: OutlineInputBorder(borderRadius: AppRadius.radiusLg),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      Icon(
+                        isFormReady ? Icons.lock_open_rounded : Icons.verified_user_outlined,
+                        size: 14,
+                        color: isFormReady ? AppColors.forestGreen : AppColors.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          isFormReady ? 'Credentials ready' : 'Role verified on sign-in',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTypography.labelSm.copyWith(
+                            color: isFormReady ? AppColors.forestGreen : AppColors.onSurfaceVariant,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                TextButton(
+                  onPressed: _showConsoleHelpDialog,
+                  child: const Text(
+                    'Access Help?',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: ElevatedButton.icon(
+                key: const Key('admin_access_console_button'),
+                onPressed: _isLoading ? null : _handleLogin,
+                icon: _isLoading
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(color: AppColors.onPrimary, strokeWidth: 2),
+                      )
+                    : Icon(_isSuperAdminTab ? Icons.shield : Icons.login_rounded, size: 19),
+                label: Text(
+                  _isLoading
+                      ? 'Authenticating...'
+                      : (_isSuperAdminTab ? 'Access Super Console' : 'Access Console'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: AppColors.onPrimary,
+                  shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
+                  elevation: 0,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: AppColors.primary,
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppSpacing.marginMobile),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Align(
-                alignment: Alignment.topLeft,
-                child: IconButton(
-                  icon: const Icon(Icons.arrow_back, color: Colors.white),
-                  onPressed: () {
-                    if (Navigator.of(context).canPop()) {
-                      Navigator.of(context).pop();
-                    } else {
-                      Navigator.of(context).pushReplacementNamed('/onboarding');
-                    }
-                  },
-                ),
-              ),
-              const SizedBox(height: 8),
-              Container(
-                width: 72,
-                height: 72,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.15),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                padding: const EdgeInsets.all(8),
-                child: ClipOval(
-                  child: Image.asset(
-                    'assets/images/logo.jpg',
-                    fit: BoxFit.contain,
-                  ),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.spacingMd),
-              Text('Cooperative Admin Console', style: AppTypography.headlineSm.copyWith(color: AppColors.onPrimary)),
-              Text('ShramSetu Federation', style: AppTypography.bodyMd.copyWith(color: AppColors.onPrimaryContainer)),
-              const SizedBox(height: AppSpacing.spacing2xl),
-              Container(
-                padding: const EdgeInsets.all(AppSpacing.spacingLg),
-                decoration: BoxDecoration(
-                  color: AppColors.surface,
-                  borderRadius: AppRadius.radiusXl,
-                ),
-                child: Column(
-                  children: [
-                    if (_errorMsg != null) ...[
-                      Text(_errorMsg!, style: AppTypography.labelSm.copyWith(color: AppColors.error)),
-                      const SizedBox(height: AppSpacing.spacingMd),
-                    ],
-                    TextField(
-                      controller: _emailController,
-                      decoration: InputDecoration(
-                        labelText: 'Admin Email',
-                        prefixIcon: const Icon(Icons.email_outlined),
-                        border: OutlineInputBorder(borderRadius: AppRadius.radiusLg),
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.spacingMd),
-                    TextField(
-                      controller: _passwordController,
-                      obscureText: true,
-                      decoration: InputDecoration(
-                        labelText: 'Password',
-                        prefixIcon: const Icon(Icons.lock_outline),
-                        border: OutlineInputBorder(borderRadius: AppRadius.radiusLg),
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.spacingLg),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 52,
-                      child: ElevatedButton(
-                        onPressed: _isLoading ? null : _handleLogin,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: AppColors.onPrimary,
-                          shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
-                        ),
-                        child: _isLoading
-                            ? const SizedBox(width: 24, height: 24, child: CircularProgressIndicator(color: AppColors.onPrimary, strokeWidth: 2))
-                            : const Text('Access Console', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              Color(0xFF0A2240),
+              AppColors.primary,
+              Color(0xFF153D6E),
             ],
+          ),
+        ),
+        child: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final isWide = constraints.maxWidth >= 880;
+              return Column(
+                children: [
+                  // Top Bar
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.marginMobile,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        IconButton(
+                          tooltip: 'Back',
+                          icon: const Icon(Icons.arrow_back, color: Colors.white),
+                          onPressed: () {
+                            if (Navigator.of(context).canPop()) {
+                              Navigator.of(context).pop();
+                            } else {
+                              Navigator.of(context).pushReplacementNamed('/onboarding');
+                            }
+                          },
+                        ),
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.12),
+                              borderRadius: AppRadius.radiusFull,
+                              border: Border.all(color: Colors.white24),
+                            ),
+                            child: const Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.shield_moon_outlined, size: 14, color: Colors.white),
+                                SizedBox(width: 6),
+                                Flexible(
+                                  child: Text(
+                                    'Cooperative Governance Portal',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(
+                    child: Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.marginMobile,
+                          vertical: 16,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(maxWidth: isWide ? 980 : 480),
+                          child: isWide
+                              ? Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    // Left Interactive Governance Showcase
+                                    Expanded(
+                                      flex: 5,
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(right: 36),
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Container(
+                                                  width: 56,
+                                                  height: 56,
+                                                  decoration: const BoxDecoration(
+                                                    color: Colors.white,
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                  padding: const EdgeInsets.all(6),
+                                                  child: ClipOval(
+                                                    child: Image.asset(
+                                                      'assets/images/logo.jpg',
+                                                      fit: BoxFit.contain,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 14),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                                    children: [
+                                                      Text(
+                                                        'ShramSetu',
+                                                        style: AppTypography.headlineMd.copyWith(
+                                                          color: Colors.white,
+                                                          fontWeight: FontWeight.bold,
+                                                        ),
+                                                      ),
+                                                      Text(
+                                                        'Cooperative Admin Console',
+                                                        style: AppTypography.bodyMd.copyWith(
+                                                          color: Colors.white70,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 24),
+                                            _buildTierSelector(darkSurface: true),
+                                            const SizedBox(height: 18),
+                                            if (!_isSuperAdminTab) ...[
+                                              _buildScopeCapabilityCard(
+                                                icon: Icons.verified_outlined,
+                                                title: 'Worker KYC & Trade Onboarding',
+                                                subtitle: 'Review artisan documents, approve ward areas & manage federation membership.',
+                                              ),
+                                              const SizedBox(height: 10),
+                                              _buildScopeCapabilityCard(
+                                                icon: Icons.route_rounded,
+                                                title: 'Live Dispatch & Customer Contact',
+                                                subtitle: 'Trace active riders in real time and coordinate directly with customers or workers.',
+                                              ),
+                                              const SizedBox(height: 10),
+                                              _buildScopeCapabilityCard(
+                                                icon: Icons.account_balance_wallet_outlined,
+                                                title: 'Zero-Commission Escrow Audit',
+                                                subtitle: 'Monitor UPI & Cash settlements, welfare insurance coverage, and dispute tickets.',
+                                              ),
+                                            ] else ...[
+                                              _buildScopeCapabilityCard(
+                                                icon: Icons.public_rounded,
+                                                title: 'Multi-Federation Command Center',
+                                                subtitle: 'Provision district cooperative admins, scope wards, and review regional growth.',
+                                              ),
+                                              const SizedBox(height: 10),
+                                              _buildScopeCapabilityCard(
+                                                icon: Icons.balance_rounded,
+                                                title: 'FairMatch Algorithm & Governance',
+                                                subtitle: 'Inspect explainable dispatch weights, equity metrics, and audit trail logs.',
+                                              ),
+                                              const SizedBox(height: 10),
+                                              _buildScopeCapabilityCard(
+                                                icon: Icons.insights_rounded,
+                                                title: 'Cross-District Demand Forecasting',
+                                                subtitle: 'Forecast category shortages and balance cooperative artisan supply safely.',
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                    // Right Interactive Login Card
+                                    Expanded(
+                                      flex: 5,
+                                      child: _buildLoginFormCard(isWide: true),
+                                    ),
+                                  ],
+                                )
+                              : Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 68,
+                                      height: 68,
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        shape: BoxShape.circle,
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: Colors.black.withValues(alpha: 0.18),
+                                            blurRadius: 12,
+                                            offset: const Offset(0, 4),
+                                          ),
+                                        ],
+                                      ),
+                                      padding: const EdgeInsets.all(7),
+                                      child: ClipOval(
+                                        child: Image.asset(
+                                          'assets/images/logo.jpg',
+                                          fit: BoxFit.contain,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 12),
+                                    Text(
+                                      'Cooperative Admin Console',
+                                      style: AppTypography.headlineSm.copyWith(color: Colors.white),
+                                      textAlign: TextAlign.center,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'ShramSetu Federation',
+                                      style: AppTypography.bodyMd.copyWith(color: Colors.white70),
+                                    ),
+                                    const SizedBox(height: 22),
+                                    _buildLoginFormCard(isWide: false),
+                                  ],
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
