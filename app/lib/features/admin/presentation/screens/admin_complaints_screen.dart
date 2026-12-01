@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../shared/widgets/document_viewer/document_viewer_modal.dart';
 import '../../data/models/admin_models.dart';
 import '../../../worker/data/models/worker_models.dart';
 
 enum SupportItemType {
   complaint,
   request,
+  skillRequest,
 }
 
 class SupportTicketItem {
@@ -118,6 +120,10 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
 
       final complaints = await DI.adminRepo.getComplaints();
       final areaTickets = await DI.adminRepo.getAreaChangeTickets(federationId: authorizedFedId);
+      List<Map<String, dynamic>> skillTickets = [];
+      try {
+        skillTickets = await DI.adminRepo.getSkillChangeTickets(federationId: authorizedFedId);
+      } catch (_) {}
       final workers = await DI.adminRepo.getWorkers();
       final workerMap = <String, WorkerProfile>{for (final w in workers) w.id: w};
 
@@ -193,6 +199,39 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
         );
       }
 
+      // 3. Map Raised Trade Skill Change Tickets / Requests
+      for (final st in skillTickets) {
+        final workerId = st['worker_id']?.toString() ?? '';
+        final worker = workerMap[workerId];
+        final wName = worker?.name ?? st['worker_name']?.toString() ?? 'Artisan ($workerId)';
+        final curTrade = st['current_trade']?.toString() ?? worker?.trade ?? 'Unassigned';
+        final reqTrade = st['requested_trade']?.toString() ?? st['requested_skill']?.toString() ?? '';
+        final docName = st['supporting_doc_name']?.toString() ?? 'Skill Certificate';
+        final status = (st['status']?.toString() ?? 'PENDING').toUpperCase();
+
+        items.add(
+          SupportTicketItem(
+            id: st['id']?.toString() ?? 'TKT-SKILL',
+            type: SupportItemType.skillRequest,
+            typeLabel: 'Trade Skill Change',
+            title: '$curTrade → $reqTrade',
+            description: '${st['reason']?.toString() ?? 'Trade skill upgrade request.'}\nSupporting Certificate: $docName',
+            workerId: workerId,
+            workerName: wName,
+            workerTrade: reqTrade,
+            federationId: st['federation_id']?.toString() ?? worker?.federationRefId,
+            federationName: st['federation_name']?.toString() ?? worker?.guildName,
+            status: status,
+            priority: 'NORMAL',
+            date: st['created_at'] != null
+                ? DateTime.tryParse(st['created_at'].toString()) ?? DateTime.now()
+                : DateTime.now(),
+            adminRemarks: st['admin_remarks']?.toString(),
+            rawObject: st,
+          ),
+        );
+      }
+
       if (mounted) {
         setState(() {
           _isSuperAdmin = isGlobal;
@@ -210,7 +249,11 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
     var list = _allItems.where((item) {
       // Type Filter
       if (_selectedTypeFilter == 'COMPLAINT' && item.type != SupportItemType.complaint) return false;
-      if (_selectedTypeFilter == 'REQUEST' && item.type != SupportItemType.request) return false;
+      if (_selectedTypeFilter == 'REQUEST' &&
+          item.type != SupportItemType.request &&
+          item.type != SupportItemType.skillRequest) {
+        return false;
+      }
 
       // Status Filter
       if (_selectedStatusFilter == 'PENDING' && !item.isPending) return false;
@@ -443,10 +486,113 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
     remarksCtrl.dispose();
   }
 
+  Future<void> _handleResolveSkillTicket(SupportTicketItem item, bool isApproved) async {
+    final remarksCtrl = TextEditingController();
+    final st = item.rawObject as Map<String, dynamic>? ?? {};
+    final reqTrade = (st['requested_trade'] ?? st['requested_skill'] ?? item.workerTrade ?? '').toString();
+    final reqSkill = (st['requested_skill'] ?? reqTrade).toString();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(
+              isApproved ? Icons.verified_outlined : Icons.cancel_outlined,
+              color: isApproved ? const Color(0xFF2E7D32) : AppColors.error,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(isApproved ? 'Verify Certificate & Apply Skill' : 'Reject Trade Skill Request'),
+            ),
+          ],
+        ),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isApproved
+                    ? 'Confirm supporting certificate (${st['supporting_doc_name'] ?? 'Skill Certificate'}) is verified and update ${item.workerName}\'s trade skill to "$reqTrade"?'
+                    : 'Reject the requested trade skill change to "$reqTrade" for ${item.workerName}?',
+                style: const TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: remarksCtrl,
+                decoration: InputDecoration(
+                  labelText: isApproved ? 'Verification Remarks (Optional)' : 'Rejection Reason *',
+                  border: const OutlineInputBorder(),
+                ),
+                maxLines: 2,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: isApproved ? const Color(0xFF2E7D32) : AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              if (!isApproved && remarksCtrl.text.trim().isEmpty) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(content: Text('Please enter a rejection reason.')),
+                );
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
+            child: Text(isApproved ? 'Verify & Apply Skill' : 'Reject'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      try {
+        await DI.adminRepo.resolveSkillChangeTicket(
+          ticketId: item.id,
+          workerId: item.workerId ?? '',
+          isApproved: isApproved,
+          requestedTrade: reqTrade,
+          requestedSkill: reqSkill,
+          remarks: remarksCtrl.text.trim().isNotEmpty ? remarksCtrl.text.trim() : null,
+        );
+        _loadData();
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                isApproved
+                    ? 'Trade skill verified and updated to $reqTrade!'
+                    : 'Trade skill request rejected.',
+              ),
+              backgroundColor: isApproved ? const Color(0xFF2E7D32) : AppColors.error,
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Failed to resolve skill ticket: $e')),
+          );
+        }
+      }
+    }
+    remarksCtrl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final complaintCount = _allItems.where((i) => i.type == SupportItemType.complaint).length;
-    final requestCount = _allItems.where((i) => i.type == SupportItemType.request).length;
+    final requestCount = _allItems
+        .where((i) => i.type == SupportItemType.request || i.type == SupportItemType.skillRequest)
+        .length;
     final pendingCount = _allItems.where((i) => i.isPending).length;
     final filtered = _filteredAndSortedItems;
 
@@ -724,6 +870,8 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
 
   Widget _buildTicketCard(SupportTicketItem item) {
     final isComplaint = item.type == SupportItemType.complaint;
+    final isSkillRequest = item.type == SupportItemType.skillRequest;
+    final stRaw = isSkillRequest ? (item.rawObject as Map<String, dynamic>? ?? {}) : <String, dynamic>{};
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -753,36 +901,57 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
             decoration: BoxDecoration(
               color: isComplaint
                   ? const Color(0xFFFFF3E0)
-                  : const Color(0xFFF3E5F5),
+                  : isSkillRequest
+                      ? const Color(0xFFE8F5E9)
+                      : const Color(0xFFF3E5F5),
               borderRadius: const BorderRadius.vertical(top: Radius.circular(13)),
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    Icon(
-                      isComplaint ? Icons.report_problem : Icons.swap_horiz_rounded,
-                      size: 16,
-                      color: isComplaint ? const Color(0xFFE65100) : const Color(0xFF6A1B9A),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      item.typeLabel.toUpperCase(),
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        color: isComplaint ? const Color(0xFFE65100) : const Color(0xFF6A1B9A),
-                        letterSpacing: 0.5,
+                Expanded(
+                  child: Row(
+                    children: [
+                      Icon(
+                        isComplaint
+                            ? Icons.report_problem
+                            : isSkillRequest
+                                ? Icons.workspace_premium_outlined
+                                : Icons.swap_horiz_rounded,
+                        size: 16,
+                        color: isComplaint
+                            ? const Color(0xFFE65100)
+                            : isSkillRequest
+                                ? const Color(0xFF2E7D32)
+                                : const Color(0xFF6A1B9A),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      '#${item.id}',
-                      style: const TextStyle(fontSize: 11, color: AppColors.outline, fontWeight: FontWeight.bold),
-                    ),
-                  ],
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          item.typeLabel.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: isComplaint
+                                ? const Color(0xFFE65100)
+                                : isSkillRequest
+                                    ? const Color(0xFF2E7D32)
+                                    : const Color(0xFF6A1B9A),
+                            letterSpacing: 0.5,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '#${item.id}',
+                        style: const TextStyle(fontSize: 11, color: AppColors.outline, fontWeight: FontWeight.bold),
+                      ),
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 // Status Badge
                 _buildStatusBadge(item.status),
               ],
@@ -814,6 +983,30 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
                     _buildMetaRow(Icons.engineering, 'Artisan', item.workerName!),
                   if (item.bookingId != null && item.bookingId!.isNotEmpty)
                     _buildMetaRow(Icons.receipt_long, 'Order Ref', item.bookingId!),
+                ] else if (isSkillRequest) ...[
+                  if (item.workerName != null)
+                    _buildMetaRow(Icons.engineering, 'Artisan', item.workerName!),
+                  if (item.federationName != null && item.federationName!.isNotEmpty)
+                    _buildMetaRow(Icons.corporate_fare, 'Cooperative', item.federationName!),
+                  const SizedBox(height: 6),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      DocumentViewerModal.show(
+                        context,
+                        doc: {
+                          'id': item.id,
+                          'worker_id': item.workerId ?? '',
+                          'document_type': 'SKILL_CERTIFICATE',
+                          'storage_path': stRaw['supporting_doc_path'] ?? '',
+                          'file_name': stRaw['supporting_doc_name'] ?? 'skill_certificate.pdf',
+                          'mime_type': stRaw['supporting_doc_mime'] ?? 'application/pdf',
+                          'status': item.status,
+                        },
+                      );
+                    },
+                    icon: const Icon(Icons.visibility_outlined, size: 15),
+                    label: Text('Inspect Supporting Certificate (${stRaw['supporting_doc_name'] ?? 'View'})', style: const TextStyle(fontSize: 12)),
+                  ),
                 ] else ...[
                   // Request metadata
                   if (item.workerName != null)
@@ -891,10 +1084,15 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'Submitted: ${_formatDate(item.date)}',
-                      style: const TextStyle(fontSize: 10, color: AppColors.outline),
+                    Expanded(
+                      child: Text(
+                        'Submitted: ${_formatDate(item.date)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 10, color: AppColors.outline),
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     if (isComplaint)
                       Text(
                         'Priority: ${item.priority}',
@@ -925,6 +1123,36 @@ class _AdminComplaintsScreenState extends State<AdminComplaintsScreen> {
                         icon: const Icon(Icons.check_circle_outline, size: 16),
                         label: const Text('Resolve Dispute', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                       ),
+                    )
+                  else if (isSkillRequest)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.error,
+                              side: const BorderSide(color: AppColors.error),
+                              padding: const EdgeInsets.symmetric(vertical: 9),
+                            ),
+                            onPressed: () => _handleResolveSkillTicket(item, false),
+                            icon: const Icon(Icons.cancel_outlined, size: 16),
+                            label: const Text('Reject', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF2E7D32),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 9),
+                            ),
+                            onPressed: () => _handleResolveSkillTicket(item, true),
+                            icon: const Icon(Icons.verified_outlined, size: 16),
+                            label: const Text('Verify & Apply Skill', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                      ],
                     )
                   else
                     Row(

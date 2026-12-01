@@ -88,6 +88,10 @@ class PaymentModel {
   final String? razorpayPaymentId;
   final String? razorpaySignature;
   final String? paymentMethod;
+  final String? transferId;
+  final String? utrNumber;
+  final String payoutStatus;
+  final DateTime? payoutReleasedAt;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -104,6 +108,10 @@ class PaymentModel {
     this.razorpayPaymentId,
     this.razorpaySignature,
     this.paymentMethod,
+    this.transferId,
+    this.utrNumber,
+    this.payoutStatus = 'PENDING',
+    this.payoutReleasedAt,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -132,6 +140,13 @@ class PaymentModel {
       razorpayPaymentId: (json['razorpay_payment_id'] ?? json['transaction_reference'])?.toString(),
       razorpaySignature: json['razorpay_signature']?.toString(),
       paymentMethod: json['payment_method']?.toString(),
+      transferId: (json['transfer_id'] as String?)?.trim(),
+      utrNumber: (json['utr_number'] as String?)?.trim(),
+      payoutStatus: (json['payout_status'] as String?)?.trim().toUpperCase() ??
+          (escrowStatus == EscrowStatus.released ? 'RELEASED' : 'PENDING'),
+      payoutReleasedAt: json['payout_released_at'] != null
+          ? DateTime.tryParse(json['payout_released_at'].toString())
+          : null,
       createdAt: DateTime.tryParse(json['created_at']?.toString() ?? '') ?? DateTime.now(),
       updatedAt: DateTime.tryParse(json['updated_at']?.toString() ?? '') ?? DateTime.now(),
     );

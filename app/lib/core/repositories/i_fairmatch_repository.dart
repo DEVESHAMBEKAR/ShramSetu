@@ -1,4 +1,4 @@
-﻿import '../models/fairmatch_models.dart';
+import '../models/fairmatch_models.dart';
 
 abstract class IFairMatchRepository {
   /// Recommends and ranks eligible workers for a service request using FairMatch
@@ -11,4 +11,7 @@ abstract class IFairMatchRepository {
     int limit = FairMatchConfig.defaultTopN,
     String algorithm = FairMatchConfig.version,
   });
+
+  /// Returns live database analytics & execution logs summary for FairMatch AI.
+  Future<Map<String, dynamic>> getFairMatchAnalyticsSummary();
 }

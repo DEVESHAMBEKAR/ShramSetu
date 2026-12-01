@@ -1,5 +1,6 @@
 import '../../../../core/repositories/i_worker_repository.dart';
 import '../../../../core/services/live_location_tracking_service.dart';
+import '../../../../core/services/persistent_ticket_store.dart';
 import '../../../../core/services/shared_booking_store.dart';
 import '../models/worker_models.dart';
 import '../../../../core/models/insurance_models.dart';
@@ -16,6 +17,9 @@ class MockWorkerRepository implements IWorkerRepository {
   }
 
   late WorkerProfile currentWorker;
+
+  /// Shared welfare records (e.g. Tool Upgrade Loan applications) visible across Worker & Admin consoles in mock mode.
+  static final List<Map<String, dynamic>> sharedWelfareStore = [];
 
   void _initDemoData() {
     currentWorker = WorkerProfile(
@@ -34,8 +38,18 @@ class MockWorkerRepository implements IWorkerRepository {
       verificationStatus: VerificationStatus.approved,
       isAvailable: true,
       serviceLocation: 'Kothrud, Pune',
-      guildName: 'Pune Plumbers Guild',
-      guildId: '#128',
+      serviceAreas: ['Kothrud, Pune', 'Karve Nagar, Pune'],
+      guildName: 'Pune District Labour Cooperative Federation',
+      federationRefId: '11111111-0000-0000-0000-000000000001',
+      guildId: 'SS-IN-PUN-000001',
+      membershipId: 'SS-IN-PUN-000001',
+      workerSerial: 1,
+      workerCode: 'SS-IN-PUN-000001',
+      countryCode: 'IN',
+      verificationToken: 'SSV-DEMO-PUN-000001',
+      trade: 'Plumbing',
+      primarySkill: 'Plumbing & Pipe Fitting',
+      registeredAt: DateTime(2026, 3, 15),
     );
   }
 
@@ -234,6 +248,12 @@ class MockWorkerRepository implements IWorkerRepository {
     String? membershipId,
     String? bio,
     bool declarationAccepted = true,
+    String? bankAccountHolder,
+    String? bankAccountNumber,
+    String? ifscCode,
+    String? bankName,
+    String? branchName,
+    String? upiId,
   }) async {
     final resolvedFed = FederationModel.resolveFederation(
       federationId: federationId,
@@ -272,6 +292,14 @@ class MockWorkerRepository implements IWorkerRepository {
       isVerified: false,
       verificationStatus: VerificationStatus.pending,
       isAvailable: false,
+      bankAccountHolder: bankAccountHolder?.trim(),
+      bankAccountNumber: bankAccountNumber?.replaceAll(RegExp(r'\s+'), ''),
+      ifscCode: ifscCode?.trim().toUpperCase(),
+      bankName: bankName?.trim(),
+      branchName: branchName?.trim(),
+      upiId: upiId?.trim(),
+      bankVerified: false,
+      bankVerificationStatus: 'PENDING',
     );
 
     final String catId;
@@ -324,35 +352,54 @@ class MockWorkerRepository implements IWorkerRepository {
 
   static final WorkerInsuranceModel _samplePolicy = WorkerInsuranceModel(
     workerId: 'test-worker-01',
-    policyNumber: 'NIC-GRP-2026-8941',
+    policyNumber: 'POL-${DateTime.now().year}-0001-8941',
     coverageAmount: 500000.0,
     status: InsuranceStatus.active,
     verificationStatus: InsuranceVerificationStatus.verified,
+    requestSerial: 1,
+    policySeries: WorkerInsuranceModel.currentSeriesPrefix(),
   );
 
-  final Map<String, WorkerInsuranceModel> _mockInsuranceMap = {
+  static final Map<String, WorkerInsuranceModel> sharedInsuranceStore = {
     'test-worker-01': _samplePolicy,
   };
+  static int nextInsuranceSerial = 2;
+
+  static int allocateNextInsuranceSerial() => nextInsuranceSerial++;
+
+  static void resetInsuranceStoreForTesting() {
+    sharedInsuranceStore
+      ..clear()
+      ..['test-worker-01'] = _samplePolicy;
+    nextInsuranceSerial = 2;
+  }
 
   @override
   Future<WorkerInsuranceModel?> getWorkerInsurance(String workerId) async {
-    return _mockInsuranceMap[workerId];
+    return sharedInsuranceStore[workerId];
   }
 
   @override
   Future<WorkerInsuranceModel> applyForInsurance(String workerId, {String? coverageType, double? coverageAmount}) async {
+    final existing = sharedInsuranceStore[workerId];
+    if (existing != null && existing.isApproved) {
+      return existing;
+    }
+    final serial = existing?.requestSerial ?? allocateNextInsuranceSerial();
     final pending = WorkerInsuranceModel(
       workerId: workerId,
       policyNumber: 'PENDING_APPROVAL',
       providerName: 'Maharashtra State Cooperative Labour Federation Welfare Pool',
-      coverageType: coverageType ?? 'Accidental & Medical Health Cover',
-      coverageAmount: coverageAmount ?? 500000.0,
+      coverageType: coverageType ?? existing?.coverageType ?? 'Accidental & Medical Health Cover',
+      coverageAmount: coverageAmount ?? existing?.coverageAmount ?? 500000.0,
       startDate: DateTime.now(),
       expiryDate: DateTime.now().add(const Duration(days: 365)),
       status: InsuranceStatus.pending,
       verificationStatus: InsuranceVerificationStatus.pending,
+      requestSerial: serial,
+      policySeries: WorkerInsuranceModel.currentSeriesPrefix(),
     );
-    _mockInsuranceMap[workerId] = pending;
+    sharedInsuranceStore[workerId] = pending;
     return pending;
   }
 
@@ -369,12 +416,95 @@ class MockWorkerRepository implements IWorkerRepository {
   }
 
   @override
+  Future<void> updateWorkerBankDetails(
+    String workerId, {
+    required String accountHolderName,
+    required String accountNumber,
+    required String ifscCode,
+    required String bankName,
+    String? branchName,
+    String? upiId,
+  }) async {
+    currentWorker = currentWorker.copyWith(
+      bankAccountHolder: accountHolderName.trim(),
+      bankAccountNumber: accountNumber.replaceAll(RegExp(r'\s+'), ''),
+      ifscCode: ifscCode.trim().toUpperCase(),
+      bankName: bankName.trim(),
+      branchName: branchName?.trim(),
+      upiId: upiId?.trim(),
+      bankVerified: false,
+      bankVerificationStatus: 'PENDING',
+      bankVerificationRemarks: null,
+    );
+    await PersistentTicketStore.upsertBankRequest({
+      'id': 'REQ-BANK-${DateTime.now().millisecondsSinceEpoch}',
+      'worker_id': workerId,
+      'worker_name': currentWorker.name,
+      'worker_phone': currentWorker.phone,
+      'federation_id': currentWorker.federationRefId,
+      'bank_account_holder': currentWorker.bankAccountHolder,
+      'bank_account_number': currentWorker.bankAccountNumber,
+      'ifsc_code': currentWorker.ifscCode,
+      'bank_name': currentWorker.bankName,
+      'branch_name': currentWorker.branchName,
+      'upi_id': currentWorker.upiId,
+      'status': 'PENDING',
+      'created_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toIso8601String(),
+    });
+  }
+
+  @override
   Future<void> updateWorkerTrade(String workerId, String trade) async {
     currentWorker = currentWorker.copyWith(
       trade: trade.trim(),
       primarySkill: trade.trim(),
       skills: [trade.trim()],
     );
+  }
+
+  @override
+  Future<void> raiseSkillChangeTicket({
+    required String workerId,
+    required String requestedTrade,
+    required String requestedSkill,
+    required String supportingDocPath,
+    required String supportingDocName,
+    String? supportingDocMime,
+    int? supportingDocSize,
+    required String reason,
+  }) async {
+    await submitVerificationDocument(
+      workerId,
+      'SKILL_CERTIFICATE',
+      supportingDocPath,
+      supportingDocName,
+      supportingDocMime ?? 'application/pdf',
+      supportingDocSize ?? 0,
+    );
+    await PersistentTicketStore.addSkillTicket({
+      'id': 'TKT-SKILL-${DateTime.now().millisecondsSinceEpoch}',
+      'worker_id': workerId,
+      'worker_name': currentWorker.name,
+      'federation_id': currentWorker.federationRefId,
+      'federation_name': currentWorker.guildName,
+      'current_trade': currentWorker.trade ?? currentWorker.primarySkill ?? 'Unassigned',
+      'requested_trade': requestedTrade.trim(),
+      'requested_skill': requestedSkill.trim(),
+      'supporting_doc_path': supportingDocPath,
+      'supporting_doc_name': supportingDocName,
+      'supporting_doc_mime': supportingDocMime ?? 'application/pdf',
+      'supporting_doc_size': supportingDocSize ?? 0,
+      'reason': reason.trim(),
+      'status': 'PENDING',
+      'created_at': DateTime.now().toIso8601String(),
+    });
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getSkillChangeTickets(String workerId) async {
+    final all = await PersistentTicketStore.getSkillTickets();
+    return all.where((t) => t['worker_id'] == workerId).toList();
   }
 
   static final List<Map<String, dynamic>> mockAreaTickets = [
@@ -438,5 +568,87 @@ class MockWorkerRepository implements IWorkerRepository {
   @override
   Future<List<Map<String, dynamic>>> getAreaChangeTickets(String workerId) async {
     return mockAreaTickets.where((t) => t['worker_id'] == workerId).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>?> verifyWorkerByToken(String tokenOrCode) async {
+    final clean = tokenOrCode.trim();
+    if (clean.isEmpty) return null;
+    final w = currentWorker;
+    final matchesCurrent = clean == w.effectiveVerificationToken ||
+        clean.toUpperCase() == w.formattedWorkerId.toUpperCase() ||
+        clean == w.id;
+    if (!matchesCurrent) return null;
+    return {
+      'found': true,
+      'worker_id': w.id,
+      'worker_code': w.formattedWorkerId,
+      'worker_serial': w.workerSerial ?? 1,
+      'country_code': w.countryCode,
+      'verification_token': w.effectiveVerificationToken,
+      'full_name': w.name,
+      'avatar_url': w.profileImage,
+      'trade': w.trade ?? (w.skills.isNotEmpty ? w.skills.first : 'Skilled Service'),
+      'primary_skill': w.primarySkill ?? (w.skills.isNotEmpty ? w.skills.join(', ') : 'Skilled Service'),
+      'experience_years': int.tryParse(RegExp(r'\d+').firstMatch(w.experience)?.group(0) ?? '') ?? 3,
+      'federation_name': w.guildName,
+      'service_area': w.serviceAreas.isNotEmpty ? w.serviceAreas.join(', ') : w.serviceLocation,
+      'worker_status': w.verificationStatus.toDb(),
+      'is_verified': w.isVerified,
+      'is_available': w.isAvailable,
+      'issued_at': (w.registeredAt ?? DateTime.now()).toIso8601String(),
+    };
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getWelfareBenefits(String workerId) async {
+    return sharedWelfareStore
+        .where((r) => r['worker_id'] == workerId)
+        .map((r) => Map<String, dynamic>.from(r))
+        .toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> applyForToolLoan({
+    required String workerId,
+    required double amount,
+    required String purpose,
+    String? toolCategory,
+  }) async {
+    final cleanPurpose = purpose.trim();
+    if (amount < 1000 || amount > 20000) {
+      throw Exception('Loan amount must be between ₹1,000 and ₹20,000.');
+    }
+    if (cleanPurpose.isEmpty) {
+      throw Exception('Please enter the tools or equipment you intend to purchase.');
+    }
+
+    final existingActive = sharedWelfareStore.where((r) {
+      final st = (r['status']?.toString().toUpperCase() ?? '');
+      return r['worker_id'] == workerId &&
+          (r['type']?.toString() ?? '').toLowerCase().contains('tool') &&
+          (st == 'PENDING' || st == 'APPROVED' || st == 'DISBURSED' || st == 'ACTIVE');
+    }).firstOrNull;
+    if (existingActive != null) {
+      return Map<String, dynamic>.from(existingActive);
+    }
+
+    final cat = (toolCategory?.trim().isNotEmpty ?? false) ? toolCategory!.trim() : 'Approved Trade Tools';
+    final record = <String, dynamic>{
+      'id': 'WLF-LOAN-${DateTime.now().millisecondsSinceEpoch}',
+      'worker_id': workerId,
+      'worker_name': currentWorker.name,
+      'federation_id': currentWorker.federationRefId ?? '11111111-0000-0000-0000-000000000001',
+      'federation_name': currentWorker.guildName,
+      'type': 'Tool Upgrade Loan',
+      'amount': amount,
+      'status': 'PENDING',
+      'description': 'Tool Upgrade Loan (0% Cooperative Interest) • $cat — $cleanPurpose',
+      'admin_remarks': null,
+      'created_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+    sharedWelfareStore.insert(0, record);
+    return Map<String, dynamic>.from(record);
   }
 }

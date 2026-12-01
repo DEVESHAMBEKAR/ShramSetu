@@ -9,6 +9,7 @@ class PaymentRecord {
   final String bookingId;
   final String customerName;
   final String workerName;
+  final String? workerId;
   final double amount;
   final PaymentStatus status;
   final EscrowStatus escrowStatus;
@@ -16,12 +17,25 @@ class PaymentRecord {
   final String method;
   final String? razorpayOrderId;
   final String? razorpayPaymentId;
+  final String? transferId;
+  final String? utrNumber;
+  final String payoutStatus;
+  final DateTime? payoutReleasedAt;
+  final String? federationId;
+  final String? federationName;
+  final bool workerBankVerified;
+  final String? workerBankAccountHolder;
+  final String? workerBankName;
+  final String? workerMaskedAccount;
+  final String? workerIfscCode;
+  final String? workerUpiId;
 
   PaymentRecord({
     required this.id,
     required this.bookingId,
     required this.customerName,
     required this.workerName,
+    this.workerId,
     required this.amount,
     required this.status,
     this.escrowStatus = EscrowStatus.notFunded,
@@ -29,7 +43,28 @@ class PaymentRecord {
     required this.method,
     this.razorpayOrderId,
     this.razorpayPaymentId,
+    this.transferId,
+    this.utrNumber,
+    this.payoutStatus = 'PENDING',
+    this.payoutReleasedAt,
+    this.federationId,
+    this.federationName,
+    this.workerBankVerified = false,
+    this.workerBankAccountHolder,
+    this.workerBankName,
+    this.workerMaskedAccount,
+    this.workerIfscCode,
+    this.workerUpiId,
   });
+
+  bool get isPayoutReleased => payoutStatus.toUpperCase() == 'RELEASED';
+
+  String get allocatedTransferId {
+    if (transferId != null && transferId!.isNotEmpty) return transferId!;
+    final clean = id.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toUpperCase();
+    final shortId = clean.length >= 8 ? clean.substring(0, 8) : clean.padRight(6, '0');
+    return 'TRF-${date.year}-$shortId';
+  }
 }
 
 class Complaint {
@@ -62,6 +97,14 @@ class WelfareRecord {
   final String details;
   final String type;
   final String status;
+  final String? workerId;
+  final String? workerName;
+  final double amount;
+  final String? federationId;
+  final String? federationName;
+  final String sourceTable; // 'welfare' | 'insurance'
+  final DateTime? createdAt;
+  final String? adminRemarks;
 
   WelfareRecord({
     required this.id,
@@ -69,7 +112,37 @@ class WelfareRecord {
     required this.details,
     required this.type,
     required this.status,
+    this.workerId,
+    this.workerName,
+    this.amount = 0.0,
+    this.federationId,
+    this.federationName,
+    this.sourceTable = 'welfare',
+    this.createdAt,
+    this.adminRemarks,
   });
+
+  WelfareRecord copyWith({
+    String? status,
+    String? adminRemarks,
+    String? details,
+  }) {
+    return WelfareRecord(
+      id: id,
+      title: title,
+      details: details ?? this.details,
+      type: type,
+      status: status ?? this.status,
+      workerId: workerId,
+      workerName: workerName,
+      amount: amount,
+      federationId: federationId,
+      federationName: federationName,
+      sourceTable: sourceTable,
+      createdAt: createdAt,
+      adminRemarks: adminRemarks ?? this.adminRemarks,
+    );
+  }
 }
 
 class AdminDashboardStats {
@@ -137,11 +210,45 @@ class AdminService {
   final String name;
   final String icon;
   final ServiceStatus status;
+  final String? description;
+  final String? category;
+  final String? federationId;
+  final String? federationName;
 
   AdminService({
     required this.id,
     required this.name,
     required this.icon,
     required this.status,
+    this.description,
+    this.category,
+    this.federationId,
+    this.federationName,
   });
+
+  bool get isGlobal => federationId == null || federationId!.isEmpty;
+  bool get isActive => status == ServiceStatus.active;
+
+  AdminService copyWith({
+    String? id,
+    String? name,
+    String? icon,
+    ServiceStatus? status,
+    String? description,
+    String? category,
+    String? federationId,
+    String? federationName,
+    bool clearFederation = false,
+  }) {
+    return AdminService(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      icon: icon ?? this.icon,
+      status: status ?? this.status,
+      description: description ?? this.description,
+      category: category ?? this.category,
+      federationId: clearFederation ? null : (federationId ?? this.federationId),
+      federationName: clearFederation ? null : (federationName ?? this.federationName),
+    );
+  }
 }

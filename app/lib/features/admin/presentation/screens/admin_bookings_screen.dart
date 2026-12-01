@@ -312,13 +312,15 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
                         'National Marketplace Ledger',
                         style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF3730A3)),
                       ),
-                      SizedBox(width: 6),
                       Text('GLOBAL SCOPE', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF4338CA))),
                     ],
                   ),
@@ -594,9 +596,13 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> {
                                   children: [
                                     const Icon(Icons.person, size: 16, color: AppColors.outline),
                                     const SizedBox(width: 4),
-                                    Text(
-                                      'Customer: ${booking.customerName}',
-                                      style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                                    Expanded(
+                                      child: Text(
+                                        'Customer: ${booking.customerName}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -604,9 +610,13 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> {
                                   children: [
                                     const Icon(Icons.engineering, size: 16, color: AppColors.outline),
                                     const SizedBox(width: 4),
-                                    Text(
-                                      'Artisan: ${booking.workerName ?? "Assigned Karigar"}',
-                                      style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, fontWeight: FontWeight.w600),
+                                    Expanded(
+                                      child: Text(
+                                        'Artisan: ${booking.workerName ?? "Assigned Karigar"}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, fontWeight: FontWeight.w600),
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -614,9 +624,13 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> {
                                   children: [
                                     const Icon(Icons.handyman, size: 16, color: AppColors.outline),
                                     const SizedBox(width: 4),
-                                    Text(
-                                      'Service: ${booking.serviceName}',
-                                      style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                                    Expanded(
+                                      child: Text(
+                                        'Service: ${booking.serviceName}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                                      ),
                                     ),
                                   ],
                                 ),

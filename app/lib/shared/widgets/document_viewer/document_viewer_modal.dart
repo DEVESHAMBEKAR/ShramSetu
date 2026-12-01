@@ -438,33 +438,28 @@ class _DocumentViewerModalState extends State<DocumentViewerModal> {
     }
 
     if (_errorMessage != null) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.error_outline, size: 48, color: AppColors.error),
-            const SizedBox(height: 12),
-            Text(
-              'Document Preview Unavailable',
-              style: AppTypography.titleMd.copyWith(color: AppColors.error, fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 6),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Text(
-                _errorMessage!,
-                textAlign: TextAlign.center,
-                style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
-              ),
-            ),
-            const SizedBox(height: 16),
-            ElevatedButton.icon(
+      return Stack(
+        children: [
+          _buildDigitalCertificateView(
+            context: context,
+            docType: widget.doc['document_type']?.toString() ?? 'DOCUMENT',
+            fileName: widget.doc['file_name']?.toString() ?? 'Document',
+            fileSize: (widget.doc['file_size'] as int?) ?? 0,
+            status: (widget.doc['status']?.toString() ?? 'PENDING').toUpperCase(),
+            isPdf: isPdf,
+            isImage: isImage,
+            streamNote: _errorMessage,
+          ),
+          Positioned(
+            top: 12,
+            right: 12,
+            child: ElevatedButton.icon(
               onPressed: _loadDocumentUrl,
-              icon: const Icon(Icons.refresh, size: 16),
-              label: const Text('Retry'),
+              icon: const Icon(Icons.refresh, size: 14),
+              label: const Text('Retry Cloud Preview', style: TextStyle(fontSize: 11)),
             ),
-          ],
-        ),
+          ),
+        ],
       );
     }
 
@@ -589,6 +584,10 @@ class _DocumentViewerModalState extends State<DocumentViewerModal> {
       case 'TRADE':
         readableDocCategory = 'Trade Qualification & Guild Artisan Certificate';
         categoryIcon = Icons.workspace_premium_outlined;
+        break;
+      case 'BANK_PASSBOOK':
+        readableDocCategory = 'Bank Account Passbook / Cancelled Cheque';
+        categoryIcon = Icons.account_balance_outlined;
         break;
       default:
         readableDocCategory = docType.replaceAll('_', ' ');

@@ -187,11 +187,15 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    Text(
-                                      'Active Orders'.tr(),
-                                      style: AppTypography.labelSm.copyWith(
-                                        color: _selectedTab == 0 ? AppColors.primary : AppColors.outline,
-                                        fontWeight: FontWeight.bold,
+                                    Flexible(
+                                      child: Text(
+                                        'Active Orders'.tr(),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.labelSm.copyWith(
+                                          color: _selectedTab == 0 ? AppColors.primary : AppColors.outline,
+                                          fontWeight: FontWeight.bold,
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(width: 6),
@@ -230,11 +234,15 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    Text(
-                                      'Past Orders'.tr(),
-                                      style: AppTypography.labelSm.copyWith(
-                                        color: _selectedTab == 1 ? AppColors.primary : AppColors.outline,
-                                        fontWeight: FontWeight.bold,
+                                    Flexible(
+                                      child: Text(
+                                        'Past Orders'.tr(),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppTypography.labelSm.copyWith(
+                                          color: _selectedTab == 1 ? AppColors.primary : AppColors.outline,
+                                          fontWeight: FontWeight.bold,
+                                        ),
                                       ),
                                     ),
                                     const SizedBox(width: 6),

@@ -230,30 +230,38 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         children: [
           Image.asset('assets/images/logo.jpg', height: 32, width: 32, fit: BoxFit.contain),
           const SizedBox(width: 8),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'ShramSetu Guild Ops',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.primary,
-                  letterSpacing: -0.3,
-                ),
-              ),
-              Row(
-                children: [
-                  const Icon(Icons.location_on, size: 12, color: AppColors.secondary),
-                  const SizedBox(width: 3),
-                  Text(
-                    _federationRegion,
-                    style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant, fontWeight: FontWeight.w500),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'ShramSetu Guild Ops',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.primary,
+                    letterSpacing: -0.3,
                   ),
-                  const Icon(Icons.expand_more, size: 14, color: AppColors.onSurfaceVariant),
-                ],
-              ),
-            ],
+                ),
+                Row(
+                  children: [
+                    const Icon(Icons.location_on, size: 12, color: AppColors.secondary),
+                    const SizedBox(width: 3),
+                    Flexible(
+                      child: Text(
+                        _federationRegion,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant, fontWeight: FontWeight.w500),
+                      ),
+                    ),
+                    const Icon(Icons.expand_more, size: 14, color: AppColors.onSurfaceVariant),
+                  ],
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -307,32 +315,31 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(20),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircleAvatar(radius: 3.5, backgroundColor: AppColors.onTertiaryContainer),
+                    SizedBox(width: 5),
+                    Text(
+                      'Guild Node Active',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.primary),
                     ),
-                    child: const Row(
-                      children: [
-                        CircleAvatar(radius: 3.5, backgroundColor: AppColors.onTertiaryContainer),
-                        SizedBox(width: 5),
-                        Text(
-                          'Guild Node Active',
-                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: AppColors.primary),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  const Text('• Sync 12s ago', style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant)),
-                ],
+                  ],
+                ),
               ),
+              const Text('• Sync 12s ago', style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant)),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
@@ -341,6 +348,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 ),
                 child: Text(
                   'Cluster ID: $_clusterId',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 10, fontFamily: 'monospace', fontWeight: FontWeight.w700, color: AppColors.onSurfaceVariant),
                 ),
               ),
@@ -367,13 +376,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   Widget _buildMetricGrid(AdminDashboardStats stats) {
-    return GridView.count(
-      crossAxisCount: 2,
+    return GridView(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
-      mainAxisSpacing: 10,
-      crossAxisSpacing: 10,
-      childAspectRatio: 1.35,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 2,
+        mainAxisSpacing: 10,
+        crossAxisSpacing: 10,
+        mainAxisExtent: 124.0 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35),
+      ),
       children: [
         _buildMetricCard(
           title: 'Active Karigars Online',
@@ -474,26 +485,34 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 const SizedBox(height: 3),
                 Row(
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                      decoration: BoxDecoration(
-                        color: badgeBg,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        badgeText,
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: badgeColor),
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: badgeBg,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Text(
+                          badgeText,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: badgeColor),
+                        ),
                       ),
                     ),
                     if (badgeSub != null) ...[
                       const SizedBox(width: 4),
-                      Text(
-                        badgeSub,
-                        style: const TextStyle(fontSize: 10, color: AppColors.onSurfaceVariant),
+                      Flexible(
+                        child: Text(
+                          badgeSub,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 10, color: AppColors.onSurfaceVariant),
+                        ),
                       ),
                     ],
                     if (onTap != null) ...[
-                      const Spacer(),
+                      const SizedBox(width: 4),
                       const Icon(Icons.arrow_forward_ios, size: 10, color: AppColors.outline),
                     ],
                   ],
@@ -527,33 +546,42 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceContainerLow,
-                      borderRadius: BorderRadius.circular(8),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceContainerLow,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Icon(Icons.balance, size: 18, color: AppColors.primary),
                     ),
-                    child: const Icon(Icons.balance, size: 18, color: AppColors.primary),
-                  ),
-                  const SizedBox(width: 10),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Fair Work Distribution & Queue Health',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.primary),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Fair Work Distribution & Queue Health',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: AppColors.primary),
+                          ),
+                          Text(
+                            'Algorithmic anti-monopoly fair allocation parity',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
+                          ),
+                        ],
                       ),
-                      Text(
-                        'Algorithmic anti-monopoly fair allocation parity',
-                        style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ],
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -577,12 +605,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             ),
             child: Column(
               children: [
-                const Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text('Senior / Junior Allocation Balance', style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant)),
-                    Text('361 / 384 Karigars on Quota', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primary)),
-                  ],
+                const SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'Senior / Junior Allocation Balance',
+                        style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
+                      ),
+                      Text('361 / 384 Karigars on Quota', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: AppColors.primary)),
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 8),
                 Container(
@@ -615,22 +652,33 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                const Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Row(
-                      children: [
-                        CircleAvatar(radius: 3, backgroundColor: AppColors.primary),
-                        SizedBox(width: 4),
-                        Text('Senior Guild (58%)', style: TextStyle(fontSize: 10, color: AppColors.onSurfaceVariant)),
-                        SizedBox(width: 10),
-                        CircleAvatar(radius: 3, backgroundColor: AppColors.secondary),
-                        SizedBox(width: 4),
-                        Text('Junior Apprentices (36%)', style: TextStyle(fontSize: 10, color: AppColors.onSurfaceVariant)),
-                      ],
-                    ),
-                    Text('Max Cap: 4 jobs/day', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: AppColors.primary)),
-                  ],
+                const SizedBox(
+                  width: double.infinity,
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircleAvatar(radius: 3, backgroundColor: AppColors.primary),
+                          SizedBox(width: 4),
+                          Text('Senior Guild (58%)', style: TextStyle(fontSize: 10, color: AppColors.onSurfaceVariant)),
+                        ],
+                      ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircleAvatar(radius: 3, backgroundColor: AppColors.secondary),
+                          SizedBox(width: 4),
+                          Text('Junior Apprentices (36%)', style: TextStyle(fontSize: 10, color: AppColors.onSurfaceVariant)),
+                        ],
+                      ),
+                      Text('Max Cap: 4 jobs/day', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: AppColors.primary)),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -677,19 +725,26 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Urgent Union Actions & Approvals',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppColors.primary),
-                ),
-                Text(
-                  'Requires cluster administrator validation',
-                  style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
-                ),
-              ],
+            const Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Urgent Union Actions & Approvals',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: AppColors.primary),
+                  ),
+                  Text(
+                    'Requires cluster administrator validation',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
+                  ),
+                ],
+              ),
             ),
+            const SizedBox(width: 8),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
               decoration: BoxDecoration(
@@ -830,9 +885,13 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                       children: [
                         Icon(Icons.check_circle, size: 13, color: AppColors.onTertiaryContainer),
                         SizedBox(width: 4),
-                        Text(
-                          'Documents Submitted • Awaiting Approval',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.onTertiaryContainer),
+                        Expanded(
+                          child: Text(
+                            'Documents Submitted • Awaiting Approval',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.onTertiaryContainer),
+                          ),
                         ),
                       ],
                     ),

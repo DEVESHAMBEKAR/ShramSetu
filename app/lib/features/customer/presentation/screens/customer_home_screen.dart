@@ -1463,26 +1463,31 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.2),
-                    borderRadius: AppRadius.radiusFull,
-                  ),
-                  child: Text(
-                    LocaleController.instance.isMarathi
-                        ? 'कायदेशीर हमी • सहकारी संरक्षण'
-                        : (LocaleController.instance.isHindi
-                            ? 'कानूनी गारंटी • सहकारी संरक्षण'
-                            : 'Legal Protection • Co-op Guarantee'),
-                    style: AppTypography.labelSm.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 10,
-                      letterSpacing: 0.8,
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.2),
+                      borderRadius: AppRadius.radiusFull,
+                    ),
+                    child: Text(
+                      LocaleController.instance.isMarathi
+                          ? 'कायदेशीर हमी • सहकारी संरक्षण'
+                          : (LocaleController.instance.isHindi
+                              ? 'कानूनी गारंटी • सहकारी संरक्षण'
+                              : 'Legal Protection • Co-op Guarantee'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.labelSm.copyWith(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 10,
+                        letterSpacing: 0.8,
+                      ),
                     ),
                   ),
                 ),
+                const SizedBox(width: 8),
                 const Icon(Icons.verified_user, color: Colors.white, size: 22),
               ],
             ),
@@ -4451,7 +4456,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               children: [
                 Container(width: 6, height: 6, decoration: const BoxDecoration(color: AppColors.primary, shape: BoxShape.circle)),
                 const SizedBox(width: 6),
-                Text('THE SHRAMSETU UNION PROMISE', style: AppTypography.labelSm.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold, letterSpacing: 0.8)),
+                Expanded(
+                  child: Text(
+                    'THE SHRAMSETU UNION PROMISE',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.labelSm.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold, letterSpacing: 0.8),
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: 12),

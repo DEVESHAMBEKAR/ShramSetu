@@ -4,7 +4,11 @@ import 'local_storage_service.dart';
 
 class PersistentTicketStore {
   static const String _storageKey = 'shramsetu_area_change_tickets_v1';
+  static const String _skillStorageKey = 'shramsetu_skill_change_tickets_v1';
+  static const String _bankStorageKey = 'shramsetu_bank_change_requests_v1';
   static List<Map<String, dynamic>>? _cachedTickets;
+  static List<Map<String, dynamic>>? _cachedSkillTickets;
+  static List<Map<String, dynamic>>? _cachedBankRequests;
 
   /// Default baseline tickets if no local storage exists yet.
   /// Uses real Supabase worker IDs so updates immediately map to live records.
@@ -129,5 +133,174 @@ class PersistentTicketStore {
     } catch (e) {
       debugPrint('[PersistentTicketStore] save note: $e');
     }
+  }
+
+  static void _loadSkillTicketsFromStorage() {
+    try {
+      final raw = LocalStorageService.getString(_skillStorageKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          _cachedSkillTickets = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('[PersistentTicketStore] skill load note: $e');
+    }
+    _cachedSkillTickets = [];
+  }
+
+  static Future<void> _saveSkillTicketsToStorage() async {
+    try {
+      if (_cachedSkillTickets != null) {
+        LocalStorageService.setString(_skillStorageKey, jsonEncode(_cachedSkillTickets));
+      }
+    } catch (e) {
+      debugPrint('[PersistentTicketStore] skill save note: $e');
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> getSkillTickets({String? federationId}) async {
+    if (_cachedSkillTickets == null) {
+      _loadSkillTicketsFromStorage();
+    }
+    var list = List<Map<String, dynamic>>.from(_cachedSkillTickets!);
+    if (federationId != null && federationId.isNotEmpty) {
+      list = list.where((t) => t['federation_id'] == federationId).toList();
+    }
+    return list;
+  }
+
+  static Future<void> addSkillTicket(Map<String, dynamic> ticket) async {
+    if (_cachedSkillTickets == null) {
+      _loadSkillTicketsFromStorage();
+    }
+    _cachedSkillTickets!.removeWhere((t) => t['id'] == ticket['id']);
+    _cachedSkillTickets!.insert(0, ticket);
+    await _saveSkillTicketsToStorage();
+  }
+
+  static Future<void> resolveSkillTicket({
+    required String ticketId,
+    required String workerId,
+    required bool isApproved,
+    required String requestedTrade,
+    required String requestedSkill,
+    String? remarks,
+  }) async {
+    if (_cachedSkillTickets == null) {
+      _loadSkillTicketsFromStorage();
+    }
+    bool matched = false;
+    for (int i = 0; i < _cachedSkillTickets!.length; i++) {
+      final t = _cachedSkillTickets![i];
+      if (t['id'] == ticketId || (t['worker_id'] == workerId && t['status'] == 'PENDING')) {
+        _cachedSkillTickets![i] = {
+          ...t,
+          'status': isApproved ? 'APPROVED' : 'REJECTED',
+          'admin_remarks': remarks ?? (isApproved ? 'Certificate verified and skill updated' : 'Rejected by Administrator'),
+          'resolved_at': DateTime.now().toIso8601String(),
+        };
+        matched = true;
+      }
+    }
+    if (!matched) {
+      _cachedSkillTickets!.insert(0, {
+        'id': ticketId,
+        'worker_id': workerId,
+        'requested_trade': requestedTrade,
+        'requested_skill': requestedSkill,
+        'status': isApproved ? 'APPROVED' : 'REJECTED',
+        'admin_remarks': remarks,
+        'resolved_at': DateTime.now().toIso8601String(),
+        'created_at': DateTime.now().toIso8601String(),
+      });
+    }
+    await _saveSkillTicketsToStorage();
+  }
+
+  static void _loadBankRequestsFromStorage() {
+    try {
+      final raw = LocalStorageService.getString(_bankStorageKey);
+      if (raw != null && raw.isNotEmpty) {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) {
+          _cachedBankRequests = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+          return;
+        }
+      }
+    } catch (e) {
+      debugPrint('[PersistentTicketStore] bank load note: $e');
+    }
+    _cachedBankRequests = [];
+  }
+
+  static Future<void> _saveBankRequestsToStorage() async {
+    try {
+      if (_cachedBankRequests != null) {
+        LocalStorageService.setString(_bankStorageKey, jsonEncode(_cachedBankRequests));
+      }
+    } catch (e) {
+      debugPrint('[PersistentTicketStore] bank save note: $e');
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> getBankRequests({String? federationId}) async {
+    if (_cachedBankRequests == null) {
+      _loadBankRequestsFromStorage();
+    }
+    var list = List<Map<String, dynamic>>.from(_cachedBankRequests!);
+    if (federationId != null && federationId.isNotEmpty) {
+      list = list.where((t) => t['federation_id'] == federationId).toList();
+    }
+    return list;
+  }
+
+  static Future<void> upsertBankRequest(Map<String, dynamic> request) async {
+    if (_cachedBankRequests == null) {
+      _loadBankRequestsFromStorage();
+    }
+    final wid = request['worker_id']?.toString();
+    _cachedBankRequests!.removeWhere((r) => r['id'] == request['id'] || (wid != null && r['worker_id'] == wid && r['status'] == 'PENDING'));
+    _cachedBankRequests!.insert(0, request);
+    await _saveBankRequestsToStorage();
+  }
+
+  static Future<void> resolveBankRequest({
+    required String requestId,
+    required String workerId,
+    required String status,
+    String? remarks,
+  }) async {
+    if (_cachedBankRequests == null) {
+      _loadBankRequestsFromStorage();
+    }
+    final norm = status.trim().toUpperCase();
+    bool matched = false;
+    for (int i = 0; i < _cachedBankRequests!.length; i++) {
+      final r = _cachedBankRequests![i];
+      if (r['id'] == requestId || r['worker_id'] == workerId) {
+        _cachedBankRequests![i] = {
+          ...r,
+          'status': norm,
+          if (remarks != null && remarks.isNotEmpty) 'admin_remarks': remarks,
+          'resolved_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toIso8601String(),
+        };
+        matched = true;
+      }
+    }
+    if (!matched) {
+      _cachedBankRequests!.insert(0, {
+        'id': requestId,
+        'worker_id': workerId,
+        'status': norm,
+        if (remarks != null && remarks.isNotEmpty) 'admin_remarks': remarks,
+        'resolved_at': DateTime.now().toIso8601String(),
+        'created_at': DateTime.now().toIso8601String(),
+      });
+    }
+    await _saveBankRequestsToStorage();
   }
 }

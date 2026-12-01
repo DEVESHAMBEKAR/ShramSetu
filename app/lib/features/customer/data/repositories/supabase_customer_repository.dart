@@ -26,6 +26,11 @@ class SupabaseCustomerRepository implements ICustomerRepository {
   static List<ServiceCategory>? _cachedServices;
   static DateTime? _cachedServicesAt;
 
+  static void clearServicesCache() {
+    _cachedServices = null;
+    _cachedServicesAt = null;
+  }
+
   SupabaseCustomerRepository(this._client)
       : _realtimeService = BookingRealtimeService(_client);
 
@@ -103,31 +108,34 @@ class SupabaseCustomerRepository implements ICustomerRepository {
     try {
       final response = await _client
           .from('services')
-          .select('id, name')
+          .select('id, name, icon_data, federation_id')
           .eq('is_active', true)
           .order('name');
           
       final list = (response as List).map((row) {
         final id = row['id']?.toString() ?? '';
         final name = row['name']?.toString() ?? '';
-        String icon = 'handyman';
-        final nameLower = name.toLowerCase();
-        if (nameLower.contains('plumb')) {
-          icon = 'plumbing';
-        } else if (nameLower.contains('elect')) {
-          icon = 'power';
-        } else if (nameLower.contains('carpent')) {
-          icon = 'carpenter';
-        } else if (nameLower.contains('clean')) {
-          icon = 'cleaning_services';
-        } else if (nameLower.contains('paint')) {
-          icon = 'format_paint';
-        } else if (nameLower.contains('appliance')) {
-          icon = 'home_repair_service';
-        } else if (nameLower.contains('garden') || nameLower.contains('yard')) {
-          icon = 'yard';
-        } else if (nameLower.contains('driv')) {
-          icon = 'directions_car';
+        final dbIcon = row['icon_data']?.toString().trim();
+        String icon = (dbIcon != null && dbIcon.isNotEmpty) ? dbIcon : 'handyman';
+        if (dbIcon == null || dbIcon.isEmpty) {
+          final nameLower = name.toLowerCase();
+          if (nameLower.contains('plumb')) {
+            icon = 'plumbing';
+          } else if (nameLower.contains('elect')) {
+            icon = 'power';
+          } else if (nameLower.contains('carpent')) {
+            icon = 'carpenter';
+          } else if (nameLower.contains('clean')) {
+            icon = 'cleaning_services';
+          } else if (nameLower.contains('paint')) {
+            icon = 'format_paint';
+          } else if (nameLower.contains('appliance')) {
+            icon = 'home_repair_service';
+          } else if (nameLower.contains('garden') || nameLower.contains('yard')) {
+            icon = 'yard';
+          } else if (nameLower.contains('driv')) {
+            icon = 'directions_car';
+          }
         }
         return ServiceCategory(
           id: id,

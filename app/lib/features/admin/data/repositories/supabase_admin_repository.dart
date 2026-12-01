@@ -12,6 +12,7 @@ import '../../../../core/services/audit_log_service.dart';
 import '../../../../core/services/shared_booking_store.dart';
 import '../../../../core/config/app_config.dart';
 import '../../../worker/data/models/worker_models.dart';
+import '../../../customer/data/repositories/supabase_customer_repository.dart';
 import '../../../../core/services/persistent_ticket_store.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/services/registered_worker_store.dart';
@@ -145,9 +146,11 @@ class SupabaseAdminRepository implements IAdminRepository {
 
     try {
       // Primary query: Attempt to fetch rich profile fields if migration 016+ is applied
+      // Privacy guard: dob & gender are intentionally omitted from admin queries & inspection
       var query = _client.from('workers').select('''
         id, bio, experience_years, rating, completed_jobs, is_available, worker_status, location_tag, service_areas,
-        dob, gender, trade, primary_skill, skill_level, district, pincode, membership_id, verification_remarks, created_at, federation_ref_id, state, city,
+        trade, primary_skill, skill_level, district, pincode, membership_id, worker_serial, worker_code, country_code, verification_token, verification_remarks, created_at, federation_ref_id, state, city,
+        bank_account_holder, bank_account_number, ifsc_code, bank_name, branch_name, upi_id, bank_verified, bank_verification_status, bank_verification_remarks,
         users!inner(full_name, phone, avatar_url)
       ''');
 
@@ -283,11 +286,6 @@ class SupabaseAdminRepository implements IAdminRepository {
             ? rawPin
             : (addrPin != null && addrPin.isNotEmpty && addrPin != '000000' ? addrPin : null);
 
-        final rawDob = json['dob']?.toString().trim();
-        final resolvedDob = (rawDob != null && rawDob.isNotEmpty) ? rawDob.split('T').first : null;
-        final rawGender = (json['gender'] as String?)?.trim();
-        final resolvedGender = (rawGender != null && rawGender.isNotEmpty) ? rawGender : null;
-
         return WorkerProfile(
           id: json['id'],
           name: uData['full_name'] ?? 'Unknown',
@@ -301,12 +299,10 @@ class SupabaseAdminRepository implements IAdminRepository {
           isAvailable: json['is_available'] ?? false,
           verificationStatus: status,
           earnings: 0.0,
-          guildId: json['membership_id'] ?? 'Pending Assignment',
+          guildId: (json['worker_code'] as String?) ?? (json['membership_id'] as String?) ?? 'Pending Assignment',
           guildName: effectiveFedName,
           serviceLocation: json['location_tag'] ?? json['city'] ?? dist,
           serviceAreas: parsedAreas,
-          dob: resolvedDob,
-          gender: resolvedGender,
           address: resolvedAddress,
           district: dist,
           state: st,
@@ -315,10 +311,26 @@ class SupabaseAdminRepository implements IAdminRepository {
           trade: resolvedTrade,
           primarySkill: pSkill,
           skillLevel: json['skill_level'] as String? ?? 'Intermediate',
-          membershipId: json['membership_id'] as String?,
+          membershipId: (json['worker_code'] as String?) ?? (json['membership_id'] as String?),
+          workerSerial: (json['worker_serial'] as num?)?.toInt(),
+          workerCode: (json['worker_code'] as String?)?.trim(),
+          countryCode: (json['country_code'] as String?)?.trim() ?? 'IN',
+          verificationToken: (json['verification_token'] as String?)?.trim(),
           verificationRemarks: json['verification_remarks'] as String?,
           registeredAt: json['created_at'] != null ? DateTime.tryParse(json['created_at'].toString()) : null,
           federationRefId: effectiveFedId,
+          bankAccountHolder: (json['bank_account_holder'] as String?)?.trim(),
+          bankAccountNumber: (json['bank_account_number'] as String?)?.trim(),
+          ifscCode: (json['ifsc_code'] as String?)?.trim(),
+          bankName: (json['bank_name'] as String?)?.trim(),
+          branchName: (json['branch_name'] as String?)?.trim(),
+          upiId: (json['upi_id'] as String?)?.trim(),
+          bankVerified: json['bank_verified'] == true,
+          bankVerificationStatus:
+              (json['bank_verification_status'] as String?)?.trim().toUpperCase() ??
+                  'PENDING',
+          bankVerificationRemarks:
+              (json['bank_verification_remarks'] as String?)?.trim(),
         );
       }).toList();
 
@@ -447,6 +459,44 @@ class SupabaseAdminRepository implements IAdminRepository {
 
         if (!isGlobal) {
           list = list.where((w) => w.federationRefId != null && federationFilter.contains(w.federationRefId)).toList();
+        }
+
+        // Enrich fallback worker objects with payout/bank/code columns when available
+        try {
+          final wIds = list.map((w) => w.id).where((id) => id.isNotEmpty).toList();
+          if (wIds.isNotEmpty) {
+            final bankRows = await _client.from('workers').select('''
+              id, membership_id, worker_code, worker_serial, country_code, verification_token,
+              bank_account_holder, bank_account_number, ifsc_code, bank_name, branch_name, upi_id, bank_verified, bank_verification_status, bank_verification_remarks
+            ''').inFilter('id', wIds);
+            final byId = <String, Map<String, dynamic>>{};
+            for (final r in (bankRows as List)) {
+              final id = r['id']?.toString() ?? '';
+              if (id.isNotEmpty) byId[id] = Map<String, dynamic>.from(r as Map);
+            }
+            list = list.map((w) {
+              final b = byId[w.id];
+              if (b == null) return w;
+              return w.copyWith(
+                membershipId: (b['worker_code'] as String?) ?? (b['membership_id'] as String?) ?? w.membershipId,
+                workerCode: (b['worker_code'] as String?)?.trim() ?? w.workerCode,
+                workerSerial: (b['worker_serial'] as num?)?.toInt() ?? w.workerSerial,
+                countryCode: (b['country_code'] as String?)?.trim() ?? w.countryCode,
+                verificationToken: (b['verification_token'] as String?)?.trim() ?? w.verificationToken,
+                bankAccountHolder: (b['bank_account_holder'] as String?)?.trim() ?? w.bankAccountHolder,
+                bankAccountNumber: (b['bank_account_number'] as String?)?.trim() ?? w.bankAccountNumber,
+                ifscCode: (b['ifsc_code'] as String?)?.trim() ?? w.ifscCode,
+                bankName: (b['bank_name'] as String?)?.trim() ?? w.bankName,
+                branchName: (b['branch_name'] as String?)?.trim() ?? w.branchName,
+                upiId: (b['upi_id'] as String?)?.trim() ?? w.upiId,
+                bankVerified: b['bank_verified'] == true,
+                bankVerificationStatus: (b['bank_verification_status'] as String?)?.trim().toUpperCase() ?? w.bankVerificationStatus,
+                bankVerificationRemarks: (b['bank_verification_remarks'] as String?)?.trim() ?? w.bankVerificationRemarks,
+              );
+            }).toList();
+          }
+        } catch (bankEnrichErr) {
+          debugPrint('[AdminRepo] fallback bank enrich note: $bankEnrichErr');
         }
 
         return list;
@@ -606,6 +656,93 @@ class SupabaseAdminRepository implements IAdminRepository {
   @override
   Future<void> rejectWorker(String workerId, {String? remarks}) async {
     await _executeVerificationAction(workerId, 'REJECT', remarks ?? 'Application does not meet federation criteria', 'REJECTED');
+  }
+
+  @override
+  Future<void> updateWorkerBankVerificationStatus(
+    String workerId, {
+    required String status,
+    String? remarks,
+  }) async {
+    final normalized = status.trim().toUpperCase();
+    final cleanRemarks = remarks?.trim();
+    final isApproved = normalized == 'APPROVED';
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+
+    await _client.from('workers').update({
+      'bank_verified': isApproved,
+      'bank_verification_status': normalized,
+      if (cleanRemarks != null && cleanRemarks.isNotEmpty)
+        'bank_verification_remarks': cleanRemarks,
+      'updated_at': nowIso,
+    }).eq('id', workerId);
+
+    // Sync worker_bank_requests table & persistent ticket store so all admins + worker see updated state
+    try {
+      await _client.from('worker_bank_requests').update({
+        'status': normalized,
+        if (cleanRemarks != null && cleanRemarks.isNotEmpty)
+          'admin_remarks': cleanRemarks,
+        'resolved_by': _client.auth.currentUser?.id,
+        'resolved_at': nowIso,
+        'updated_at': nowIso,
+      }).eq('worker_id', workerId);
+    } catch (e) {
+      debugPrint('[SupabaseAdminRepo] worker_bank_requests update note: $e');
+    }
+
+    await PersistentTicketStore.resolveBankRequest(
+      requestId: 'BANK-$workerId',
+      workerId: workerId,
+      status: normalized,
+      remarks: cleanRemarks,
+    );
+
+    // Synchronize BANK_PASSBOOK document directly in DB + cache (without re-entering bank update)
+    try {
+      final docPayload = <String, dynamic>{
+        'status': normalized,
+        if (cleanRemarks != null && cleanRemarks.isNotEmpty) 'rejection_reason': cleanRemarks,
+      };
+      await _client
+          .from('worker_verification_documents')
+          .update(docPayload)
+          .eq('worker_id', workerId)
+          .eq('document_type', 'BANK_PASSBOOK');
+      final cached = _workerDocsCache[workerId];
+      if (cached != null) {
+        for (final d in cached) {
+          if (d['document_type']?.toString().toUpperCase() == 'BANK_PASSBOOK') {
+            d['status'] = normalized;
+            if (cleanRemarks != null && cleanRemarks.isNotEmpty) {
+              d['rejection_reason'] = cleanRemarks;
+              d['admin_remarks'] = cleanRemarks;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    // Also update local mock repo cache if present
+    await MockAdminRepository().updateWorkerBankVerificationStatus(
+      workerId,
+      status: normalized,
+      remarks: cleanRemarks,
+    );
+
+    // Audit trail entry
+    try {
+      await _client.from('worker_verification_history').insert({
+        'worker_id': workerId,
+        'admin_id': _client.auth.currentUser?.id,
+        'previous_status': 'PENDING',
+        'new_status': normalized,
+        'action': isApproved ? 'BANK_VERIFIED' : 'BANK_$normalized',
+        'remarks': (cleanRemarks != null && cleanRemarks.isNotEmpty)
+            ? cleanRemarks
+            : 'Bank payout details marked $normalized by Federation Admin',
+      });
+    } catch (_) {}
   }
 
   @override
@@ -841,36 +978,212 @@ class SupabaseAdminRepository implements IAdminRepository {
       return [];
     }
 
+    final results = <WelfareRecord>[];
+
+    // 1. Load welfare_records (Tool loans, grants, claims, emergency relief)
     try {
       final response = await _client.from('welfare_records').select('''
-        id, amount, type, status, description, created_at,
-        workers(id, federation_ref_id, users(full_name))
+        id, worker_id, amount, type, status, description, admin_remarks, federation_id, created_at,
+        workers(id, federation_ref_id, federation_name, users(full_name))
       ''').order('created_at', ascending: false).limit(100);
 
-      var list = (response as List).map((w) {
+      for (final w in (response as List)) {
         final wData = w['workers'] as Map<String, dynamic>?;
-        final fedId = wData?['federation_ref_id']?.toString();
-        return (
-          record: WelfareRecord(
-            id: w['id'].toString(),
-            title: w['type'] ?? 'General',
-            details: w['description'] ?? '',
-            type: w['type'] ?? 'General',
-            status: w['status'] ?? 'PENDING',
-          ),
+        final fedId = w['federation_id']?.toString() ?? wData?['federation_ref_id']?.toString();
+        if (!isGlobal && federationFilter.isNotEmpty) {
+          if (fedId == null || !federationFilter.contains(fedId)) continue;
+        }
+        final uData = wData?['users'] as Map<String, dynamic>?;
+        final workerName = uData?['full_name']?.toString();
+        String? fedName = wData?['federation_name']?.toString();
+        if (fedId != null && (fedName == null || fedName.isEmpty)) {
+          final match = FederationModel.defaultFederations.where((f) => f.id == fedId).toList();
+          if (match.isNotEmpty) fedName = match.first.name;
+        }
+        results.add(WelfareRecord(
+          id: w['id'].toString(),
+          title: w['type']?.toString() ?? 'Welfare Benefit',
+          details: w['description']?.toString() ?? 'Cooperative welfare benefit record',
+          type: w['type']?.toString() ?? 'Benefit',
+          status: w['status']?.toString() ?? 'PENDING',
+          workerId: w['worker_id']?.toString(),
+          workerName: workerName,
+          amount: double.tryParse(w['amount']?.toString() ?? '0') ?? 0.0,
           federationId: fedId,
-        );
-      }).toList();
-
-      if (!isGlobal && federationFilter.isNotEmpty) {
-        list = list.where((item) => item.federationId != null && federationFilter.contains(item.federationId)).toList();
+          federationName: fedName,
+          sourceTable: 'welfare',
+          createdAt: DateTime.tryParse(w['created_at']?.toString() ?? ''),
+          adminRemarks: w['admin_remarks']?.toString(),
+        ));
       }
-
-      return list.map((item) => item.record).toList();
     } catch (e) {
-      debugPrint('[AdminRepo] getWelfareRecords fallback: $e');
-      return [];
+      debugPrint('[AdminRepo] getWelfareRecords welfare_records note: $e');
     }
+
+    // 2. Load worker_insurance applications & active group policies
+    try {
+      final insRes = await _client.from('worker_insurance').select('''
+        id, worker_id, provider_name, policy_number, coverage_type, coverage_amount, status, verification_status, admin_remarks, request_serial, policy_series, created_at,
+        workers(id, federation_ref_id, federation_name, users(full_name))
+      ''').order('created_at', ascending: false).limit(100);
+
+      for (final ins in (insRes as List)) {
+        final wData = ins['workers'] as Map<String, dynamic>?;
+        final fedId = wData?['federation_ref_id']?.toString();
+        if (!isGlobal && federationFilter.isNotEmpty) {
+          if (fedId == null || !federationFilter.contains(fedId)) continue;
+        }
+        final uData = wData?['users'] as Map<String, dynamic>?;
+        final workerName = uData?['full_name']?.toString() ?? 'Artisan Partner';
+        String? fedName = wData?['federation_name']?.toString();
+        if (fedId != null && (fedName == null || fedName.isEmpty)) {
+          final match = FederationModel.defaultFederations.where((f) => f.id == fedId).toList();
+          if (match.isNotEmpty) fedName = match.first.name;
+        }
+        final policyNo = ins['policy_number']?.toString() ?? 'PENDING_APPROVAL';
+        final serialNum = (ins['request_serial'] as num?)?.toInt();
+        final serialTag = serialNum != null ? 'REQ-${serialNum.toString().padLeft(4, '0')} • ' : '';
+        final coverageAmt = double.tryParse(ins['coverage_amount']?.toString() ?? '500000') ?? 500000.0;
+        final covType = ins['coverage_type']?.toString() ?? 'Accidental & Medical Health Cover';
+        final insStatus = ins['status']?.toString() ?? 'PENDING';
+
+        results.add(WelfareRecord(
+          id: ins['id'].toString(),
+          title: '$serialTag$covType ($policyNo)',
+          details: 'Provider: ${ins['provider_name'] ?? 'Union Group Policy'} • Cover: ₹${coverageAmt.toStringAsFixed(0)}',
+          type: 'Insurance',
+          status: insStatus,
+          workerId: ins['worker_id']?.toString(),
+          workerName: workerName,
+          amount: coverageAmt,
+          federationId: fedId,
+          federationName: fedName,
+          sourceTable: 'insurance',
+          createdAt: DateTime.tryParse(ins['created_at']?.toString() ?? ''),
+          adminRemarks: ins['admin_remarks']?.toString(),
+        ));
+      }
+    } catch (e) {
+      debugPrint('[AdminRepo] getWelfareRecords worker_insurance note: $e');
+    }
+
+    results.sort((a, b) {
+      final da = a.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      final db = b.createdAt ?? DateTime.fromMillisecondsSinceEpoch(0);
+      return db.compareTo(da);
+    });
+    return results;
+  }
+
+  @override
+  Future<WelfareRecord> createWelfareRecord({
+    required String workerId,
+    required String type,
+    required double amount,
+    required String description,
+    String status = 'APPROVED',
+  }) async {
+    String? fedId;
+    String? fedName;
+    String? workerName;
+
+    try {
+      final wRow = await _client
+          .from('workers')
+          .select('id, federation_ref_id, federation_name, users(full_name)')
+          .eq('id', workerId)
+          .maybeSingle();
+      fedId = wRow?['federation_ref_id']?.toString();
+      fedName = wRow?['federation_name']?.toString();
+      workerName = (wRow?['users'] as Map<String, dynamic>?)?['full_name']?.toString();
+    } catch (_) {}
+
+    if (fedId == null) {
+      final filter = await _getFederationFilter();
+      if (filter.isNotEmpty) fedId = filter.first;
+    }
+
+    final payload = <String, dynamic>{
+      'worker_id': workerId,
+      'type': type.trim(),
+      'amount': amount,
+      'status': status.trim().toUpperCase(),
+      'description': description.trim(),
+      'federation_id': fedId,
+    };
+
+    final inserted = await _client
+        .from('welfare_records')
+        .insert(payload)
+        .select('id, worker_id, amount, type, status, description, federation_id, created_at')
+        .single();
+
+    AuditLogService.log(
+      action: 'WELFARE_BENEFIT_CREATE',
+      entityType: 'WELFARE',
+      entityId: inserted['id']?.toString(),
+      federationId: fedId,
+      newValue: payload,
+    );
+
+    return WelfareRecord(
+      id: inserted['id'].toString(),
+      title: inserted['type']?.toString() ?? type,
+      details: inserted['description']?.toString() ?? description,
+      type: inserted['type']?.toString() ?? type,
+      status: inserted['status']?.toString() ?? status,
+      workerId: inserted['worker_id']?.toString() ?? workerId,
+      workerName: workerName,
+      amount: double.tryParse(inserted['amount']?.toString() ?? '$amount') ?? amount,
+      federationId: inserted['federation_id']?.toString() ?? fedId,
+      federationName: fedName,
+      sourceTable: 'welfare',
+      createdAt: DateTime.tryParse(inserted['created_at']?.toString() ?? ''),
+    );
+  }
+
+  @override
+  Future<void> updateWelfareRecordStatus(
+    String recordId, {
+    required String status,
+    String sourceTable = 'welfare',
+    String? workerId,
+    String? remarks,
+  }) async {
+    final cleanStatus = status.trim().toUpperCase();
+    if (sourceTable == 'insurance' && workerId != null && workerId.isNotEmpty) {
+      if (cleanStatus == 'APPROVED' || cleanStatus == 'ACTIVE') {
+        final existing = await getWorkerInsurance(workerId);
+        if (existing != null && existing.isCancelled) {
+          await restartWorkerInsurance(workerId, remarks: remarks);
+        } else {
+          await approveWorkerInsurance(workerId, remarks: remarks);
+        }
+        return;
+      }
+      if (cleanStatus == 'CANCELLED' || cleanStatus == 'SUSPENDED') {
+        await cancelWorkerInsurance(workerId, remarks: remarks);
+        return;
+      }
+      if (cleanStatus == 'REJECTED') {
+        await rejectWorkerInsurance(workerId, remarks: remarks);
+        return;
+      }
+    } else {
+      await _client.from('welfare_records').update({
+        'status': cleanStatus,
+        if (remarks != null && remarks.trim().isNotEmpty) 'admin_remarks': remarks.trim(),
+        'updated_at': DateTime.now().toIso8601String(),
+      }).eq('id', recordId);
+    }
+
+    AuditLogService.log(
+      action: 'WELFARE_STATUS_UPDATE',
+      entityType: sourceTable == 'insurance' ? 'INSURANCE' : 'WELFARE',
+      entityId: recordId,
+      newValue: {'status': cleanStatus},
+      reason: remarks,
+    );
   }
 
   @override
@@ -878,18 +1191,23 @@ class SupabaseAdminRepository implements IAdminRepository {
     final federationFilter = await _getFederationFilter();
 
     try {
-      final usersRes = await _client.from('users').select('''
-        id, full_name, phone, email, created_at, federation_id, federation_ref_id
-      ''').eq('role', 'CUSTOMER').order('created_at', ascending: false).limit(250);
-
-      final userList = usersRes as List;
+      List userList;
+      try {
+        userList = await _client.from('users').select('''
+          id, full_name, phone, email, created_at, federation_id, federation_ref_id
+        ''').eq('role', 'CUSTOMER').order('created_at', ascending: false).limit(250) as List;
+      } catch (_) {
+        userList = await _client.from('users').select('''
+          id, full_name, phone, email, created_at
+        ''').eq('role', 'CUSTOMER').order('created_at', ascending: false).limit(250) as List;
+      }
       final userIds = userList.map((u) => u['id'] as String).toList();
 
       Map<String, Map<String, dynamic>> addressMap = {};
       if (userIds.isNotEmpty) {
         try {
           final addrRes = await _client.from('addresses')
-              .select('user_id, city, district, state, address_line, is_default, federation_id')
+              .select('user_id, city, district, state, area, address_line, postal_code, is_default, federation_id')
               .inFilter('user_id', userIds);
           for (final a in (addrRes as List)) {
             final uid = a['user_id'] as String;
@@ -897,7 +1215,19 @@ class SupabaseAdminRepository implements IAdminRepository {
               addressMap[uid] = a;
             }
           }
-        } catch (_) {}
+        } catch (_) {
+          try {
+            final addrRes = await _client.from('addresses')
+                .select('user_id, city, area, state, address_line, postal_code, is_default')
+                .inFilter('user_id', userIds);
+            for (final a in (addrRes as List)) {
+              final uid = a['user_id'] as String;
+              if (!addressMap.containsKey(uid) || a['is_default'] == true) {
+                addressMap[uid] = a;
+              }
+            }
+          } catch (_) {}
+        }
       }
 
       final Map<String, String> fedNameLookup = {};
@@ -983,8 +1313,17 @@ class SupabaseAdminRepository implements IAdminRepository {
       var customers = userList.map((c) {
         final uid = c['id'] as String;
         final addr = addressMap[uid];
+        final resolvedFed = customerFedIdMap[uid] != null
+            ? FederationModel.resolveFederation(federationId: customerFedIdMap[uid])
+            : null;
         final fedId = customerFedIdMap[uid];
-        final fedName = customerFedNameMap[uid];
+        final fedName = customerFedNameMap[uid] ?? resolvedFed?.name;
+        final resolvedDist = (addr?['district'] as String?)?.trim().isNotEmpty == true
+            ? addr!['district'] as String
+            : resolvedFed?.district;
+        final resolvedCity = (addr?['city'] as String?)?.trim().isNotEmpty == true
+            ? addr!['city'] as String
+            : resolvedFed?.city;
 
         return AdminCustomerProfile(
           id: uid,
@@ -994,10 +1333,10 @@ class SupabaseAdminRepository implements IAdminRepository {
           totalBookings: bookingCounts[uid] ?? 0,
           lastBooking: DateTime.now(),
           status: 'Active',
-          city: addr?['city'] as String?,
-          district: addr?['district'] as String?,
-          state: addr?['state'] as String?,
-          area: addr?['address_line'] as String?,
+          city: resolvedCity,
+          district: resolvedDist,
+          state: (addr?['state'] as String?) ?? resolvedFed?.state,
+          area: (addr?['address_line'] as String?) ?? (addr?['area'] as String?),
           federationId: fedId,
           federationName: fedName,
           createdAt: c['created_at'] != null ? DateTime.tryParse(c['created_at'].toString()) : null,
@@ -1164,26 +1503,249 @@ class SupabaseAdminRepository implements IAdminRepository {
     );
   }
 
+  AdminService _mapServiceRow(Map<String, dynamic> s) {
+    final fedId = s['federation_id']?.toString();
+    String? fedName = s['federation_name']?.toString();
+    if (fedId != null && fedId.isNotEmpty && (fedName == null || fedName.isEmpty)) {
+      final match = FederationModel.defaultFederations.where((f) => f.id == fedId).toList();
+      if (match.isNotEmpty) {
+        fedName = match.first.name;
+      }
+    }
+    return AdminService(
+      id: s['id'].toString(),
+      name: s['name']?.toString() ?? 'Unknown',
+      icon: (s['icon_data'] ?? s['icon_name'] ?? 'build').toString(),
+      status: s['is_active'] == false ? ServiceStatus.inactive : ServiceStatus.active,
+      description: s['description']?.toString(),
+      category: s['category']?.toString(),
+      federationId: (fedId != null && fedId.isNotEmpty) ? fedId : null,
+      federationName: (fedName != null && fedName.isNotEmpty) ? fedName : null,
+    );
+  }
+
   @override
   Future<List<AdminService>> getServices() async {
-    final response = await _client.from('services').select('''
-      id, name, icon_name, is_active
-    ''').order('name', ascending: true).limit(100);
+    final isGlobal = await _scopeService?.hasGlobalScope() ?? false;
+    final federationFilter = await _getFederationFilter();
 
-    return (response as List).map((s) => AdminService(
-      id: s['id'].toString(),
-      name: s['name'] ?? 'Unknown',
-      icon: s['icon_name'] ?? 'build',
-      status: s['is_active'] == true ? ServiceStatus.active : ServiceStatus.inactive,
-    )).toList();
+    try {
+      final response = await _client.from('services').select('''
+        id, name, description, category, icon_data, is_active, federation_id, federation_name
+      ''').order('name', ascending: true).limit(200);
+
+      final rows = (response as List).cast<Map<String, dynamic>>();
+      if (rows.isNotEmpty) {
+        final mapped = rows.map(_mapServiceRow).toList();
+        if (!isGlobal && federationFilter.isNotEmpty) {
+          return mapped
+              .where((s) => s.federationId == null || federationFilter.contains(s.federationId))
+              .toList();
+        }
+        return mapped;
+      }
+    } catch (e) {
+      debugPrint('[AdminRepo] getServices primary query note: $e');
+      try {
+        final fallbackRows = await _client.from('services').select().limit(200);
+        if ((fallbackRows as List).isNotEmpty) {
+          final mapped = fallbackRows.cast<Map<String, dynamic>>().map(_mapServiceRow).toList();
+          if (!isGlobal && federationFilter.isNotEmpty) {
+            return mapped
+                .where((s) => s.federationId == null || federationFilter.contains(s.federationId))
+                .toList();
+          }
+          return mapped;
+        }
+      } catch (e2) {
+        debugPrint('[AdminRepo] getServices wildcard fallback note: $e2');
+      }
+    }
+
+    // Safe local baseline fallback so Federation Admin Services tab is never blank/broken
+    return MockAdminRepository().getServices();
   }
 
   @override
   Future<void> toggleServiceStatus(String serviceId) async {
-    final current = await _client.from('services').select('is_active').eq('id', serviceId).single();
-    final newActive = !(current['is_active'] ?? true);
-    await _client.from('services').update({'is_active': newActive}).eq('id', serviceId);
-    AuditLogService.logServiceToggle(serviceId: serviceId, newActive: newActive);
+    final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(serviceId);
+    if (isUuid) {
+      final current = await _client.from('services').select('is_active').eq('id', serviceId).single();
+      final newActive = !(current['is_active'] ?? true);
+      await _client
+          .from('services')
+          .update({'is_active': newActive, 'updated_at': DateTime.now().toIso8601String()})
+          .eq('id', serviceId);
+      SupabaseCustomerRepository.clearServicesCache();
+      AuditLogService.logServiceToggle(serviceId: serviceId, newActive: newActive);
+    } else {
+      await MockAdminRepository().toggleServiceStatus(serviceId);
+    }
+  }
+
+  @override
+  Future<AdminService> addService({
+    required String name,
+    required String icon,
+    String? description,
+    String? category,
+    String? federationId,
+    String? federationName,
+    bool isActive = true,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw Exception('Service name is required.');
+    }
+
+    final isGlobal = await _scopeService?.hasGlobalScope() ?? false;
+    final federationFilter = await _getFederationFilter();
+
+    String? effectiveFedId = federationId?.trim().isNotEmpty == true ? federationId!.trim() : null;
+    if (effectiveFedId == null && !isGlobal && federationFilter.isNotEmpty) {
+      effectiveFedId = federationFilter.first;
+    }
+
+    String? effectiveFedName = federationName?.trim().isNotEmpty == true ? federationName!.trim() : null;
+    if (effectiveFedId != null && effectiveFedName == null) {
+      final localFed = FederationModel.defaultFederations.where((f) => f.id == effectiveFedId).toList();
+      if (localFed.isNotEmpty) {
+        effectiveFedName = localFed.first.name;
+      } else {
+        try {
+          final fedRow = await _client
+              .from('federations')
+              .select('name')
+              .eq('id', effectiveFedId)
+              .maybeSingle();
+          effectiveFedName = fedRow?['name']?.toString();
+        } catch (_) {}
+      }
+    }
+
+    final payload = <String, dynamic>{
+      'name': cleanName,
+      'description': description?.trim().isNotEmpty == true ? description!.trim() : null,
+      'category': category?.trim().isNotEmpty == true ? category!.trim() : 'Home Maintenance',
+      'icon_data': icon.trim().isNotEmpty ? icon.trim() : 'build',
+      'is_active': isActive,
+      'federation_id': effectiveFedId,
+      'federation_name': effectiveFedName,
+    };
+
+    final inserted = await _client
+        .from('services')
+        .insert(payload)
+        .select('id, name, description, category, icon_data, is_active, federation_id, federation_name')
+        .single();
+
+    try {
+      await _client.from('skills').upsert({'name': cleanName}, onConflict: 'name');
+    } catch (_) {}
+
+    SupabaseCustomerRepository.clearServicesCache();
+    AuditLogService.log(
+      action: 'SERVICE_CREATE',
+      entityType: 'SERVICE',
+      entityId: inserted['id']?.toString(),
+      federationId: effectiveFedId,
+      newValue: payload,
+    );
+    return _mapServiceRow(inserted);
+  }
+
+  @override
+  Future<AdminService> updateService(
+    String serviceId, {
+    required String name,
+    required String icon,
+    String? description,
+    String? category,
+    String? federationId,
+    String? federationName,
+    required bool isActive,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw Exception('Service name is required.');
+    }
+
+    final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(serviceId);
+    if (!isUuid) {
+      return MockAdminRepository().updateService(
+        serviceId,
+        name: cleanName,
+        icon: icon,
+        description: description,
+        category: category,
+        federationId: federationId,
+        federationName: federationName,
+        isActive: isActive,
+      );
+    }
+
+    String? effectiveFedId = federationId?.trim().isNotEmpty == true ? federationId!.trim() : null;
+    String? effectiveFedName = federationName?.trim().isNotEmpty == true ? federationName!.trim() : null;
+    if (effectiveFedId != null && effectiveFedName == null) {
+      final localFed = FederationModel.defaultFederations.where((f) => f.id == effectiveFedId).toList();
+      if (localFed.isNotEmpty) {
+        effectiveFedName = localFed.first.name;
+      }
+    }
+
+    final payload = <String, dynamic>{
+      'name': cleanName,
+      'description': description?.trim().isNotEmpty == true ? description!.trim() : null,
+      'category': category?.trim().isNotEmpty == true ? category!.trim() : 'Home Maintenance',
+      'icon_data': icon.trim().isNotEmpty ? icon.trim() : 'build',
+      'is_active': isActive,
+      'federation_id': effectiveFedId,
+      'federation_name': effectiveFedName,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+
+    final updated = await _client
+        .from('services')
+        .update(payload)
+        .eq('id', serviceId)
+        .select('id, name, description, category, icon_data, is_active, federation_id, federation_name')
+        .single();
+
+    SupabaseCustomerRepository.clearServicesCache();
+    AuditLogService.log(
+      action: 'SERVICE_UPDATE',
+      entityType: 'SERVICE',
+      entityId: serviceId,
+      federationId: effectiveFedId,
+      newValue: payload,
+    );
+    return _mapServiceRow(updated);
+  }
+
+  @override
+  Future<void> deleteService(String serviceId) async {
+    final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(serviceId);
+    if (!isUuid) {
+      await MockAdminRepository().deleteService(serviceId);
+      return;
+    }
+
+    try {
+      await _client.from('services').delete().eq('id', serviceId);
+      SupabaseCustomerRepository.clearServicesCache();
+      AuditLogService.log(
+        action: 'SERVICE_DELETE',
+        entityType: 'SERVICE',
+        entityId: serviceId,
+      );
+    } on PostgrestException catch (e) {
+      if (e.code == '23503') {
+        throw Exception(
+          'Cannot delete this service because existing bookings reference it. Toggle it OFF instead.',
+        );
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -1465,6 +2027,20 @@ class SupabaseAdminRepository implements IAdminRepository {
 
     final isDocUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(documentId);
 
+    if (isDocUuid && (affectedWorkerId == null || affectedDocType == null)) {
+      try {
+        final docRow = await _client
+            .from('worker_verification_documents')
+            .select('worker_id, document_type')
+            .eq('id', documentId)
+            .maybeSingle();
+        if (docRow != null) {
+          affectedWorkerId ??= docRow['worker_id']?.toString();
+          affectedDocType ??= docRow['document_type']?.toString();
+        }
+      } catch (_) {}
+    }
+
     if (isDocUuid) {
       try {
         await _client
@@ -1556,6 +2132,50 @@ class SupabaseAdminRepository implements IAdminRepository {
         newStatus: status,
         remarks: actionRemarks,
       );
+
+      // 4. Keep worker bank status & bank requests in sync whenever BANK_PASSBOOK doc is inspected
+      if ((affectedDocType?.toUpperCase() ?? '') == 'BANK_PASSBOOK') {
+        final norm = status.trim().toUpperCase();
+        final isApproved = norm == 'APPROVED';
+        final nowIso = DateTime.now().toUtc().toIso8601String();
+        bool hasBankDetails = false;
+        try {
+          final wBank = await _client
+              .from('workers')
+              .select('bank_account_number')
+              .eq('id', targetWorkerId)
+              .maybeSingle();
+          hasBankDetails = (wBank?['bank_account_number']?.toString().trim().isNotEmpty ?? false);
+        } catch (_) {}
+
+        if (hasBankDetails || !isApproved) {
+          try {
+            await _client.from('workers').update({
+              'bank_verified': isApproved && hasBankDetails,
+              'bank_verification_status': norm,
+              if (remarks != null && remarks.trim().isNotEmpty)
+                'bank_verification_remarks': remarks.trim(),
+              'updated_at': nowIso,
+            }).eq('id', targetWorkerId);
+          } catch (_) {}
+          try {
+            await _client.from('worker_bank_requests').update({
+              'status': norm,
+              if (remarks != null && remarks.trim().isNotEmpty)
+                'admin_remarks': remarks.trim(),
+              'resolved_by': adminId,
+              'resolved_at': nowIso,
+              'updated_at': nowIso,
+            }).eq('worker_id', targetWorkerId);
+          } catch (_) {}
+          await PersistentTicketStore.resolveBankRequest(
+            requestId: 'BANK-$targetWorkerId',
+            workerId: targetWorkerId,
+            status: norm,
+            remarks: remarks?.trim(),
+          );
+        }
+      }
     }
   }
 
@@ -1570,10 +2190,15 @@ class SupabaseAdminRepository implements IAdminRepository {
 
     try {
       final response = await _client.from('payments').select('''
-        id, booking_id, customer_id, worker_id, amount, status,
-        payment_method, transaction_reference, created_at,
+        id, booking_id, customer_id, worker_id, amount, status, escrow_status,
+        payment_method, transaction_reference, razorpay_order_id, razorpay_payment_id,
+        transfer_id, utr_number, payout_status, payout_released_at, federation_id, created_at,
         customer:users!payments_customer_id_fkey(full_name),
-        worker:workers!payments_worker_id_fkey(id, federation_ref_id, users(full_name))
+        worker:workers!payments_worker_id_fkey(
+          id, federation_ref_id, federation_name,
+          bank_account_holder, bank_account_number, ifsc_code, bank_name, upi_id, bank_verified,
+          users(full_name)
+        )
       ''').order('created_at', ascending: false).limit(100);
 
       var list = (response as List).map((p) {
@@ -1582,7 +2207,9 @@ class SupabaseAdminRepository implements IAdminRepository {
         final workerData = p['worker'] as Map<String, dynamic>?;
         final workerName =
             (workerData?['users'] as Map<String, dynamic>?)?['full_name'] as String? ?? 'Unknown';
-        final fedId = workerData?['federation_ref_id']?.toString();
+        final fedId = (p['federation_id'] ?? workerData?['federation_ref_id'])?.toString();
+        final fedName = workerData?['federation_name']?.toString() ??
+            (fedId != null ? FederationModel.resolveFederation(federationId: fedId).name : null);
 
         final statusStr = (p['status'] as String?)?.toUpperCase() ?? 'PENDING';
         final status = switch (statusStr) {
@@ -1592,6 +2219,22 @@ class SupabaseAdminRepository implements IAdminRepository {
           'CANCELLED' => PaymentStatus.cancelled,
           _ => PaymentStatus.pending,
         };
+        final escrowRaw = (p['escrow_status'] as String?)?.trim();
+        final escrow = escrowRaw != null
+            ? switch (escrowRaw.toLowerCase()) {
+                'held' => EscrowStatus.held,
+                'release_pending' => EscrowStatus.releasePending,
+                'released' => EscrowStatus.released,
+                'refund_pending' => EscrowStatus.refundPending,
+                'refunded' => EscrowStatus.refunded,
+                _ => EscrowStatus.notFunded,
+              }
+            : (status == PaymentStatus.paid ? EscrowStatus.held : EscrowStatus.notFunded);
+
+        final rawAcct = (workerData?['bank_account_number'] as String?)?.replaceAll(RegExp(r'\s+'), '') ?? '';
+        final maskedAcct = rawAcct.isNotEmpty
+            ? '•••• ${rawAcct.substring(rawAcct.length > 4 ? rawAcct.length - 4 : 0)}'
+            : null;
 
         return (
           payment: PaymentRecord(
@@ -1599,13 +2242,29 @@ class SupabaseAdminRepository implements IAdminRepository {
             bookingId: p['booking_id'] as String,
             customerName: customerName,
             workerName: workerName,
+            workerId: p['worker_id']?.toString(),
             amount: (p['amount'] as num?)?.toDouble() ?? 0.0,
             status: status,
-            escrowStatus: status == PaymentStatus.paid ? EscrowStatus.held : EscrowStatus.notFunded,
+            escrowStatus: escrow,
             date: p['created_at'] != null ? DateTime.parse(p['created_at'] as String) : DateTime.now(),
             method: (p['payment_method'] as String?) ?? 'razorpay',
-            razorpayOrderId: p['transaction_reference'] as String?,
-            razorpayPaymentId: null,
+            razorpayOrderId: (p['razorpay_order_id'] ?? p['transaction_reference']) as String?,
+            razorpayPaymentId: p['razorpay_payment_id'] as String?,
+            transferId: (p['transfer_id'] as String?)?.trim(),
+            utrNumber: (p['utr_number'] as String?)?.trim(),
+            payoutStatus: (p['payout_status'] as String?)?.trim().toUpperCase() ??
+                (escrow == EscrowStatus.released ? 'RELEASED' : 'PENDING'),
+            payoutReleasedAt: p['payout_released_at'] != null
+                ? DateTime.tryParse(p['payout_released_at'].toString())
+                : null,
+            federationId: fedId,
+            federationName: fedName,
+            workerBankVerified: workerData?['bank_verified'] == true,
+            workerBankAccountHolder: (workerData?['bank_account_holder'] as String?)?.trim(),
+            workerBankName: (workerData?['bank_name'] as String?)?.trim(),
+            workerMaskedAccount: maskedAcct,
+            workerIfscCode: (workerData?['ifsc_code'] as String?)?.trim(),
+            workerUpiId: (workerData?['upi_id'] as String?)?.trim(),
           ),
           federationId: fedId,
         );
@@ -1638,53 +2297,196 @@ class SupabaseAdminRepository implements IAdminRepository {
 
   @override
   Future<void> updateWorkerInsurance(WorkerInsuranceModel insurance) async {
-    try {
-      await _client.from('worker_insurance').upsert(insurance.toJson());
-    } catch (_) {
-      // Graceful handling
-    }
+    await _client.from('worker_insurance').upsert(
+      insurance.toJson(),
+      onConflict: 'worker_id',
+    );
   }
 
   @override
   Future<WorkerInsuranceModel> approveWorkerInsurance(String workerId, {String? remarks}) async {
-    final year = DateTime.now().year;
-    final suffix = (workerId.hashCode.abs() % 9000 + 1000).toString();
-    final policyNumber = 'POL-$year-$suffix';
-
-    final approved = WorkerInsuranceModel(
-      workerId: workerId,
-      policyNumber: policyNumber,
-      providerName: 'Maharashtra State Cooperative Labour Federation Welfare Pool',
-      coverageType: 'Accidental & Medical Health Cover',
-      coverageAmount: 500000.0,
-      startDate: DateTime.now(),
-      expiryDate: DateTime.now().add(const Duration(days: 365)),
-      status: InsuranceStatus.active,
-      verificationStatus: InsuranceVerificationStatus.verified,
-      claimSupportPhone: '1800-266-9090',
-      claimInstructions: 'In case of workplace injury or hospitalization, notify your local federation secretary within 48 hours with hospital discharge summary.',
-      adminRemarks: remarks ?? 'Approved and policy issued by Federation Admin',
-      isExternalIntegrationPending: true,
-    );
-
-    try {
-      await _client.from('worker_insurance').upsert({
-        'worker_id': workerId,
-        'policy_number': approved.policyNumber,
-        'provider_name': approved.providerName,
-        'coverage_type': approved.coverageType,
-        'coverage_amount': approved.coverageAmount,
-        'start_date': approved.startDate.toIso8601String().split('T').first,
-        'expiry_date': approved.expiryDate.toIso8601String().split('T').first,
-        'status': 'ACTIVE',
-        'verification_status': 'VERIFIED',
-        'admin_remarks': approved.adminRemarks,
-      });
-    } catch (e) {
-      debugPrint('[SupabaseAdminRepo] approveWorkerInsurance db note: $e');
+    final existing = await getWorkerInsurance(workerId);
+    if (existing != null && existing.isApproved && existing.policyNumber.startsWith('POL-')) {
+      return existing;
     }
 
-    return approved;
+    // Ensure row exists first so Postgres worker_insurance_request_seq allocates request_serial monotonically
+    var serial = existing?.requestSerial;
+    final series = existing?.policySeries ?? WorkerInsuranceModel.currentSeriesPrefix();
+
+    if (serial == null || serial <= 0) {
+      final seedRow = await _client.from('worker_insurance').upsert(
+        {
+          'worker_id': workerId,
+          'provider_name': existing?.providerName ?? 'Maharashtra State Cooperative Labour Federation Welfare Pool',
+          'policy_number': 'PENDING_APPROVAL',
+          'policy_series': series,
+          'coverage_type': existing?.coverageType ?? 'Accidental & Medical Health Cover',
+          'coverage_amount': existing?.coverageAmount ?? 500000.0,
+          'status': 'PENDING',
+          'verification_status': 'PENDING',
+        },
+        onConflict: 'worker_id',
+      ).select().single();
+      serial = (seedRow['request_serial'] as num?)?.toInt();
+    }
+
+    if (serial == null || serial <= 0) {
+      // Fallback serial allocation based on existing table rows
+      final countRows = await _client.from('worker_insurance').select('request_serial').order('request_serial', ascending: false).limit(1);
+      final maxSerial = (countRows as List).isNotEmpty ? ((countRows.first['request_serial'] as num?)?.toInt() ?? 0) : 0;
+      serial = maxSerial + 1;
+    }
+
+    final policyNumber = (existing != null &&
+            existing.policyNumber.startsWith('POL-') &&
+            existing.policyNumber != 'PENDING_APPROVAL')
+        ? existing.policyNumber
+        : WorkerInsuranceModel.generateSeriesPolicyNumber(serialNumber: serial);
+
+    final effectiveRemarks = (remarks != null && remarks.trim().isNotEmpty)
+        ? remarks.trim()
+        : 'Approved and policy issued by Federation Admin';
+
+    final now = DateTime.now();
+    final updatedRow = await _client.from('worker_insurance').upsert(
+      {
+        'worker_id': workerId,
+        'policy_number': policyNumber,
+        'policy_series': series,
+        'request_serial': serial,
+        'provider_name': existing?.providerName ?? 'Maharashtra State Cooperative Labour Federation Welfare Pool',
+        'coverage_type': existing?.coverageType ?? 'Accidental & Medical Health Cover',
+        'coverage_amount': existing?.coverageAmount ?? 500000.0,
+        'start_date': now.toIso8601String().split('T').first,
+        'expiry_date': now.add(const Duration(days: 365)).toIso8601String().split('T').first,
+        'status': 'ACTIVE',
+        'verification_status': 'VERIFIED',
+        'admin_remarks': effectiveRemarks,
+        'updated_at': now.toIso8601String(),
+      },
+      onConflict: 'worker_id',
+    ).select().single();
+
+    AuditLogService.log(
+      action: 'INSURANCE_APPROVE',
+      entityType: 'INSURANCE',
+      entityId: updatedRow['id']?.toString() ?? workerId,
+      newValue: {
+        'worker_id': workerId,
+        'request_serial': serial,
+        'policy_number': policyNumber,
+        'status': 'ACTIVE',
+      },
+      reason: effectiveRemarks,
+    );
+
+    return WorkerInsuranceModel.fromJson(updatedRow).copyWith(
+      claimSupportPhone: '1800-266-9090',
+      claimInstructions: 'In case of workplace injury or hospitalization, notify your local federation secretary within 48 hours with hospital discharge summary.',
+      isExternalIntegrationPending: true,
+    );
+  }
+
+  @override
+  Future<WorkerInsuranceModel> cancelWorkerInsurance(String workerId, {String? remarks}) async {
+    final effectiveRemarks = (remarks != null && remarks.trim().isNotEmpty)
+        ? remarks.trim()
+        : 'Policy cancelled by Federation Admin';
+    final updatedRow = await _client
+        .from('worker_insurance')
+        .update({
+          'status': 'CANCELLED',
+          'admin_remarks': effectiveRemarks,
+          'updated_at': DateTime.now().toIso8601String(),
+        })
+        .eq('worker_id', workerId)
+        .select()
+        .single();
+
+    AuditLogService.log(
+      action: 'INSURANCE_CANCEL',
+      entityType: 'INSURANCE',
+      entityId: updatedRow['id']?.toString() ?? workerId,
+      newValue: {'worker_id': workerId, 'status': 'CANCELLED'},
+      reason: effectiveRemarks,
+    );
+    return WorkerInsuranceModel.fromJson(updatedRow);
+  }
+
+  @override
+  Future<WorkerInsuranceModel> restartWorkerInsurance(String workerId, {String? remarks}) async {
+    final existing = await getWorkerInsurance(workerId);
+    if (existing == null) {
+      return approveWorkerInsurance(workerId, remarks: remarks ?? 'Policy restarted and issued by Federation Admin');
+    }
+    final serial = existing.requestSerial ?? 1;
+    final series = existing.policySeries ?? WorkerInsuranceModel.currentSeriesPrefix();
+    final policyNumber = (existing.policyNumber.startsWith('POL-') && existing.policyNumber != 'PENDING_APPROVAL')
+        ? existing.policyNumber
+        : WorkerInsuranceModel.generateSeriesPolicyNumber(serialNumber: serial);
+
+    final effectiveRemarks = (remarks != null && remarks.trim().isNotEmpty)
+        ? remarks.trim()
+        : 'Policy restarted by Federation Admin';
+
+    final now = DateTime.now();
+    final updatedRow = await _client
+        .from('worker_insurance')
+        .update({
+          'policy_number': policyNumber,
+          'policy_series': series,
+          'request_serial': serial,
+          'status': 'ACTIVE',
+          'verification_status': 'VERIFIED',
+          'start_date': now.toIso8601String().split('T').first,
+          'expiry_date': now.add(const Duration(days: 365)).toIso8601String().split('T').first,
+          'admin_remarks': effectiveRemarks,
+          'updated_at': now.toIso8601String(),
+        })
+        .eq('worker_id', workerId)
+        .select()
+        .single();
+
+    AuditLogService.log(
+      action: 'INSURANCE_RESTART',
+      entityType: 'INSURANCE',
+      entityId: updatedRow['id']?.toString() ?? workerId,
+      newValue: {
+        'worker_id': workerId,
+        'policy_number': policyNumber,
+        'status': 'ACTIVE',
+      },
+      reason: effectiveRemarks,
+    );
+    return WorkerInsuranceModel.fromJson(updatedRow);
+  }
+
+  @override
+  Future<WorkerInsuranceModel> rejectWorkerInsurance(String workerId, {String? remarks}) async {
+    final effectiveRemarks = (remarks != null && remarks.trim().isNotEmpty)
+        ? remarks.trim()
+        : 'Application rejected after review';
+    final updatedRow = await _client
+        .from('worker_insurance')
+        .update({
+          'status': 'SUSPENDED',
+          'verification_status': 'REJECTED',
+          'admin_remarks': effectiveRemarks,
+          'updated_at': DateTime.now().toIso8601String(),
+        })
+        .eq('worker_id', workerId)
+        .select()
+        .single();
+
+    AuditLogService.log(
+      action: 'INSURANCE_REJECT',
+      entityType: 'INSURANCE',
+      entityId: updatedRow['id']?.toString() ?? workerId,
+      newValue: {'worker_id': workerId, 'status': 'SUSPENDED', 'verification_status': 'REJECTED'},
+      reason: effectiveRemarks,
+    );
+    return WorkerInsuranceModel.fromJson(updatedRow);
   }
 
   @override
@@ -2149,5 +2951,525 @@ class SupabaseAdminRepository implements IAdminRepository {
       approvedAreas: approvedAreas,
       remarks: remarks,
     );
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getSkillChangeTickets({String? federationId}) async {
+    try {
+      final isGlobal = await _scopeService?.hasGlobalScope() ?? false;
+      final federationFilter = await _getFederationFilter();
+      if (!isGlobal && federationFilter.isEmpty && (federationId == null || federationId.isEmpty)) {
+        return [];
+      }
+
+      var query = _client.from('worker_skill_tickets').select('''
+        id, worker_id, federation_id, current_trade, requested_trade, requested_skill,
+        supporting_doc_path, supporting_doc_name, supporting_doc_mime, supporting_doc_size,
+        reason, status, admin_remarks, resolved_by, resolved_at, created_at
+      ''');
+      if (federationId != null && federationId.isNotEmpty) {
+        query = query.eq('federation_id', federationId);
+      } else if (!isGlobal && federationFilter.isNotEmpty) {
+        query = query.inFilter('federation_id', federationFilter);
+      }
+      final res = await query.order('created_at', ascending: false);
+      if (res.isNotEmpty) {
+        return List<Map<String, dynamic>>.from(res);
+      }
+    } catch (e) {
+      debugPrint('[SupabaseAdminRepo] getSkillChangeTickets note: $e');
+    }
+    return PersistentTicketStore.getSkillTickets(federationId: federationId);
+  }
+
+  @override
+  Future<void> resolveSkillChangeTicket({
+    required String ticketId,
+    required String workerId,
+    required bool isApproved,
+    required String requestedTrade,
+    required String requestedSkill,
+    String? remarks,
+  }) async {
+    final federationFilter = await _getFederationFilter();
+    if (federationFilter.isNotEmpty) {
+      try {
+        final wCheck = await _client.from('workers').select('federation_ref_id').eq('id', workerId).maybeSingle();
+        final fedId = wCheck?['federation_ref_id'] as String?;
+        if (fedId != null && !federationFilter.contains(fedId)) {
+          throw Exception('Unauthorized: You can only resolve skill tickets within your assigned cooperative federation.');
+        }
+      } catch (e) {
+        if (e.toString().contains('Unauthorized:')) rethrow;
+      }
+    }
+
+    if (isApproved) {
+      await updateWorkerSkills(
+        workerId,
+        trade: requestedTrade,
+        primarySkill: requestedSkill,
+      );
+    }
+
+    // Update SKILL_CERTIFICATE verification document status
+    try {
+      final docs = await getWorkerDocuments(workerId);
+      for (final d in docs) {
+        if ((d['document_type']?.toString() ?? '').toUpperCase() == 'SKILL_CERTIFICATE') {
+          final docId = d['id']?.toString() ?? '';
+          if (docId.isNotEmpty) {
+            await updateDocumentStatus(
+              docId,
+              isApproved ? 'APPROVED' : 'FLAGGED',
+              remarks: remarks ??
+                  (isApproved
+                      ? 'Skill certificate verified for $requestedTrade.'
+                      : 'Supporting skill certificate did not meet verification requirements.'),
+            );
+          }
+        }
+      }
+    } catch (_) {}
+
+    await PersistentTicketStore.resolveSkillTicket(
+      ticketId: ticketId,
+      workerId: workerId,
+      isApproved: isApproved,
+      requestedTrade: requestedTrade,
+      requestedSkill: requestedSkill,
+      remarks: remarks,
+    );
+
+    try {
+      final curUser = _client.auth.currentUser;
+      final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(ticketId);
+      if (isUuid) {
+        await _client.from('worker_skill_tickets').update({
+          'status': isApproved ? 'APPROVED' : 'REJECTED',
+          'admin_remarks': remarks,
+          'resolved_by': curUser?.id,
+          'resolved_at': DateTime.now().toIso8601String(),
+          'updated_at': DateTime.now().toIso8601String(),
+        }).eq('id', ticketId);
+      }
+    } catch (e) {
+      debugPrint('[SupabaseAdminRepo] resolveSkillChangeTicket update note: $e');
+    }
+
+    try {
+      await _client.from('worker_verification_history').insert({
+        'worker_id': workerId,
+        'admin_id': _client.auth.currentUser?.id,
+        'previous_status': 'PENDING',
+        'new_status': isApproved ? 'SKILL_UPDATED' : 'SKILL_REJECTED',
+        'action': isApproved ? 'SKILL_TICKET_APPROVED' : 'SKILL_TICKET_REJECTED',
+        'remarks': remarks ??
+            (isApproved
+                ? 'Trade skill updated to $requestedTrade after supporting certificate verification.'
+                : 'Trade skill change ticket rejected.'),
+      });
+    } catch (_) {}
+
+    await MockAdminRepository().resolveSkillChangeTicket(
+      ticketId: ticketId,
+      workerId: workerId,
+      isApproved: isApproved,
+      requestedTrade: requestedTrade,
+      requestedSkill: requestedSkill,
+      remarks: remarks,
+    );
+  }
+
+  @override
+  Future<PaymentRecord> releasePaymentPayout({
+    required String paymentId,
+    required String utrNumber,
+    String? transferId,
+  }) async {
+    final cleanUtr = utrNumber.trim().toUpperCase();
+    if (cleanUtr.length < 6) {
+      throw Exception('Please enter a valid UTR / transaction reference (at least 6 characters).');
+    }
+
+    final payments = await getPayments();
+    final current = payments.where((p) => p.id == paymentId).firstOrNull;
+    if (current == null) {
+      return MockAdminRepository().releasePaymentPayout(
+        paymentId: paymentId,
+        utrNumber: cleanUtr,
+        transferId: transferId,
+      );
+    }
+
+    final federationFilter = await _getFederationFilter();
+    if (federationFilter.isNotEmpty &&
+        current.federationId != null &&
+        !federationFilter.contains(current.federationId)) {
+      throw Exception('Unauthorized: You can only release payouts for workers in your allocated federation.');
+    }
+
+    if (!current.workerBankVerified) {
+      throw Exception('Worker bank account & passbook must be verified before releasing payout.');
+    }
+
+    final assignedTransferId = (transferId != null && transferId.trim().isNotEmpty)
+        ? transferId.trim().toUpperCase()
+        : current.allocatedTransferId;
+
+    bool rpcSuccess = false;
+    try {
+      final rpcRes = await _client.rpc('release_worker_payout_with_utr', params: {
+        'p_payment_id': paymentId,
+        'p_transfer_id': assignedTransferId,
+        'p_utr_number': cleanUtr,
+      });
+      if (rpcRes is Map && rpcRes['success'] == true) {
+        rpcSuccess = true;
+      } else if (rpcRes is Map && rpcRes['error'] != null) {
+        throw Exception(rpcRes['error'].toString());
+      }
+    } catch (e) {
+      if (e.toString().contains('Unauthorized:') || e.toString().contains('verified before')) {
+        rethrow;
+      }
+      debugPrint('[SupabaseAdminRepo] release_worker_payout_with_utr fallback note: $e');
+    }
+
+    if (!rpcSuccess) {
+      await _client.from('payments').update({
+        'transfer_id': assignedTransferId,
+        'utr_number': cleanUtr,
+        'payout_status': 'RELEASED',
+        'escrow_status': 'released',
+        'payout_released_at': DateTime.now().toUtc().toIso8601String(),
+        'payout_released_by': _client.auth.currentUser?.id,
+        'federation_id': current.federationId,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }).eq('id', paymentId);
+    }
+
+    return PaymentRecord(
+      id: current.id,
+      bookingId: current.bookingId,
+      customerName: current.customerName,
+      workerName: current.workerName,
+      workerId: current.workerId,
+      amount: current.amount,
+      status: PaymentStatus.paid,
+      escrowStatus: EscrowStatus.released,
+      date: current.date,
+      method: current.method,
+      razorpayOrderId: current.razorpayOrderId,
+      razorpayPaymentId: current.razorpayPaymentId,
+      transferId: assignedTransferId,
+      utrNumber: cleanUtr,
+      payoutStatus: 'RELEASED',
+      payoutReleasedAt: DateTime.now(),
+      federationId: current.federationId,
+      federationName: current.federationName,
+      workerBankVerified: true,
+      workerBankAccountHolder: current.workerBankAccountHolder,
+      workerBankName: current.workerBankName,
+      workerMaskedAccount: current.workerMaskedAccount,
+      workerIfscCode: current.workerIfscCode,
+      workerUpiId: current.workerUpiId,
+    );
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getBankChangeRequests({String? federationId}) async {
+    final isGlobal = await _scopeService?.hasGlobalScope() ?? false;
+    final federationFilter = await _getFederationFilter();
+    if (!isGlobal && federationFilter.isEmpty && (federationId == null || federationId.isEmpty)) {
+      return [];
+    }
+
+    final Map<String, Map<String, dynamic>> byWorker = {};
+
+    try {
+      var query = _client.from('worker_bank_requests').select('''
+        id, worker_id, federation_id, worker_name, worker_phone,
+        bank_account_holder, bank_account_number, ifsc_code, bank_name, branch_name, upi_id,
+        passbook_doc_path, passbook_doc_name, status, admin_remarks, resolved_by, resolved_at, created_at, updated_at
+      ''');
+      if (federationId != null && federationId.isNotEmpty) {
+        query = query.eq('federation_id', federationId);
+      } else if (!isGlobal && federationFilter.isNotEmpty) {
+        query = query.inFilter('federation_id', federationFilter);
+      }
+      final res = await query.order('created_at', ascending: false);
+      for (final row in (res as List)) {
+        final map = Map<String, dynamic>.from(row as Map);
+        final wid = map['worker_id']?.toString() ?? '';
+        if (wid.isNotEmpty && !byWorker.containsKey(wid)) {
+          byWorker[wid] = map;
+        }
+      }
+    } catch (e) {
+      debugPrint('[SupabaseAdminRepo] getBankChangeRequests query note: $e');
+    }
+
+    // Backstop: also surface any workers with entered bank details who don't yet have a worker_bank_requests row
+    try {
+      var wQuery = _client.from('workers').select('''
+        id, federation_ref_id, bank_account_holder, bank_account_number, ifsc_code, bank_name, branch_name, upi_id,
+        bank_verified, bank_verification_status, bank_verification_remarks, updated_at, created_at,
+        users(full_name, phone)
+      ''').not('bank_account_number', 'is', null);
+      if (federationId != null && federationId.isNotEmpty) {
+        wQuery = wQuery.eq('federation_ref_id', federationId);
+      } else if (!isGlobal && federationFilter.isNotEmpty) {
+        wQuery = wQuery.inFilter('federation_ref_id', federationFilter);
+      }
+      final wRows = await wQuery;
+      for (final row in (wRows as List)) {
+        final wid = row['id']?.toString() ?? '';
+        final acct = row['bank_account_number']?.toString().trim() ?? '';
+        if (wid.isEmpty || acct.isEmpty || byWorker.containsKey(wid)) continue;
+        final uMap = row['users'] as Map<String, dynamic>?;
+        final isVerified = row['bank_verified'] == true;
+        final rawStatus = (row['bank_verification_status']?.toString().trim().toUpperCase() ?? '');
+        byWorker[wid] = {
+          'id': 'BANK-$wid',
+          'worker_id': wid,
+          'federation_id': row['federation_ref_id']?.toString(),
+          'worker_name': uMap?['full_name']?.toString() ?? 'Artisan',
+          'worker_phone': uMap?['phone']?.toString() ?? '',
+          'bank_account_holder': row['bank_account_holder']?.toString() ?? '',
+          'bank_account_number': acct,
+          'ifsc_code': row['ifsc_code']?.toString() ?? '',
+          'bank_name': row['bank_name']?.toString() ?? '',
+          'branch_name': row['branch_name']?.toString(),
+          'upi_id': row['upi_id']?.toString(),
+          'status': isVerified ? 'APPROVED' : (rawStatus.isNotEmpty ? rawStatus : 'PENDING'),
+          'admin_remarks': row['bank_verification_remarks']?.toString(),
+          'created_at': row['updated_at'] ?? row['created_at'] ?? DateTime.now().toIso8601String(),
+        };
+      }
+    } catch (e) {
+      debugPrint('[SupabaseAdminRepo] getBankChangeRequests backstop note: $e');
+    }
+
+    if (byWorker.isEmpty) {
+      return PersistentTicketStore.getBankRequests(federationId: federationId);
+    }
+
+    final result = byWorker.values.toList();
+    result.sort((a, b) {
+      final sa = (a['status']?.toString().toUpperCase() ?? 'PENDING') == 'PENDING' ? 0 : 1;
+      final sb = (b['status']?.toString().toUpperCase() ?? 'PENDING') == 'PENDING' ? 0 : 1;
+      if (sa != sb) return sa.compareTo(sb);
+      return (b['created_at']?.toString() ?? '').compareTo(a['created_at']?.toString() ?? '');
+    });
+    return result;
+  }
+
+  @override
+  Future<void> resolveBankChangeRequest({
+    required String requestId,
+    required String workerId,
+    required String status,
+    String? remarks,
+  }) async {
+    final normalized = status.trim().toUpperCase();
+    final federationFilter = await _getFederationFilter();
+    if (federationFilter.isNotEmpty) {
+      try {
+        final wCheck = await _client.from('workers').select('federation_ref_id').eq('id', workerId).maybeSingle();
+        final fedId = wCheck?['federation_ref_id'] as String?;
+        if (fedId != null && !federationFilter.contains(fedId)) {
+          throw Exception('Unauthorized: You can only verify bank accounts within your assigned cooperative federation.');
+        }
+      } catch (e) {
+        if (e.toString().contains('Unauthorized:')) rethrow;
+      }
+    }
+
+    // Backfill worker bank details from worker_bank_requests onto public.workers in case request holds newer values
+    try {
+      final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(requestId);
+      final reqRow = isUuid
+          ? await _client
+              .from('worker_bank_requests')
+              .select('bank_account_holder, bank_account_number, ifsc_code, bank_name, branch_name, upi_id')
+              .eq('id', requestId)
+              .maybeSingle()
+          : await _client
+              .from('worker_bank_requests')
+              .select('bank_account_holder, bank_account_number, ifsc_code, bank_name, branch_name, upi_id')
+              .eq('worker_id', workerId)
+              .order('created_at', ascending: false)
+              .limit(1)
+              .maybeSingle();
+
+      if (reqRow != null && (reqRow['bank_account_number']?.toString().trim().isNotEmpty ?? false)) {
+        await _client.from('workers').update({
+          'bank_account_holder': reqRow['bank_account_holder'],
+          'bank_account_number': reqRow['bank_account_number'],
+          'ifsc_code': reqRow['ifsc_code'],
+          'bank_name': reqRow['bank_name'],
+          'branch_name': reqRow['branch_name'],
+          'upi_id': reqRow['upi_id'],
+        }).eq('id', workerId);
+      }
+    } catch (_) {}
+
+    await updateWorkerBankVerificationStatus(
+      workerId,
+      status: normalized,
+      remarks: remarks,
+    );
+
+    try {
+      final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(requestId);
+      if (isUuid) {
+        await _client.from('worker_bank_requests').update({
+          'status': normalized,
+          if (remarks != null && remarks.trim().isNotEmpty) 'admin_remarks': remarks.trim(),
+          'resolved_by': _client.auth.currentUser?.id,
+          'resolved_at': DateTime.now().toUtc().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        }).eq('id', requestId);
+      }
+    } catch (_) {}
+  }
+
+  @override
+  Future<Map<String, dynamic>?> getWorkerBankDetails(String workerId) async {
+    try {
+      final row = await _client
+          .from('workers')
+          .select('''
+            bank_account_holder, bank_account_number, ifsc_code, bank_name, branch_name, upi_id,
+            bank_verified, bank_verification_status, bank_verification_remarks
+          ''')
+          .eq('id', workerId)
+          .maybeSingle();
+      if (row != null && (row['bank_account_number']?.toString().trim().isNotEmpty ?? false)) {
+        return Map<String, dynamic>.from(row);
+      }
+    } catch (e) {
+      debugPrint('[SupabaseAdminRepo] getWorkerBankDetails workers note: $e');
+    }
+
+    try {
+      final req = await _client
+          .from('worker_bank_requests')
+          .select('''
+            bank_account_holder, bank_account_number, ifsc_code, bank_name, branch_name, upi_id,
+            status, admin_remarks
+          ''')
+          .eq('worker_id', workerId)
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (req != null && (req['bank_account_number']?.toString().trim().isNotEmpty ?? false)) {
+        final st = (req['status']?.toString().trim().toUpperCase() ?? 'PENDING');
+        return {
+          'bank_account_holder': req['bank_account_holder'],
+          'bank_account_number': req['bank_account_number'],
+          'ifsc_code': req['ifsc_code'],
+          'bank_name': req['bank_name'],
+          'branch_name': req['branch_name'],
+          'upi_id': req['upi_id'],
+          'bank_verified': st == 'APPROVED',
+          'bank_verification_status': st,
+          'bank_verification_remarks': req['admin_remarks'],
+        };
+      }
+    } catch (e) {
+      debugPrint('[SupabaseAdminRepo] getWorkerBankDetails requests note: $e');
+    }
+
+    return MockAdminRepository().getWorkerBankDetails(workerId);
+  }
+
+  @override
+  Future<List<FederationModel>> getFederations() async {
+    try {
+      final rows = await _client
+          .from('federations')
+          .select('id, name, state, district, city, registration_no, contact_phone, contact_email, federation_code, is_active')
+          .order('name', ascending: true);
+      final parsed = (rows as List)
+          .map((r) => FederationModel.fromJson(Map<String, dynamic>.from(r as Map)))
+          .toList();
+      if (parsed.isNotEmpty) return parsed;
+    } catch (e) {
+      debugPrint('[SupabaseAdminRepo] getFederations note: $e');
+    }
+    return FederationModel.fetchAllFederations();
+  }
+
+  @override
+  Stream<void> watchSuperAdminDashboardChanges() {
+    late StreamController<void> controller;
+    RealtimeChannel? channel;
+    StreamSubscription<void>? mockSub;
+
+    void emit() {
+      if (!controller.isClosed) {
+        controller.add(null);
+      }
+    }
+
+    void onListen() {
+      mockSub = MockAdminRepository().watchSuperAdminDashboardChanges().listen((_) => emit());
+      try {
+        final channelName = 'super_admin_live_${DateTime.now().microsecondsSinceEpoch}';
+        var ch = _client.channel(channelName);
+        const tables = <String>[
+          'workers',
+          'bookings',
+          'payments',
+          'users',
+          'federations',
+          'admin_federation_scope',
+          'complaints',
+          'worker_area_tickets',
+          'worker_skill_tickets',
+          'worker_bank_requests',
+          'welfare_records',
+          'worker_insurance',
+        ];
+        for (final tbl in tables) {
+          ch = ch.onPostgresChanges(
+            event: PostgresChangeEvent.all,
+            schema: 'public',
+            table: tbl,
+            callback: (_) => emit(),
+          );
+        }
+        channel = ch;
+        channel!.subscribe((status, [error]) {
+          if (error != null) {
+            debugPrint('[SupabaseAdminRepo] Super Admin realtime note: $error');
+          }
+        });
+      } catch (e) {
+        debugPrint('[SupabaseAdminRepo] watchSuperAdminDashboardChanges setup note: $e');
+      }
+    }
+
+    Future<void> onCancel() async {
+      await mockSub?.cancel();
+      mockSub = null;
+      try {
+        if (channel != null) {
+          await _client.removeChannel(channel!);
+          channel = null;
+        }
+      } catch (_) {}
+      if (!controller.isClosed) {
+        await controller.close();
+      }
+    }
+
+    controller = StreamController<void>.broadcast(
+      onListen: onListen,
+      onCancel: onCancel,
+    );
+    return controller.stream;
   }
 }

@@ -7,7 +7,8 @@ import '../../../../core/config/dependency_injection.dart';
 import '../../data/models/admin_models.dart';
 
 class AdminPaymentsScreen extends StatefulWidget {
-  const AdminPaymentsScreen({super.key});
+  final bool isSuperAdmin;
+  const AdminPaymentsScreen({super.key, this.isSuperAdmin = false});
 
   @override
   State<AdminPaymentsScreen> createState() => _AdminPaymentsScreenState();
@@ -15,6 +16,9 @@ class AdminPaymentsScreen extends StatefulWidget {
 
 class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
   late Future<List<PaymentRecord>> _paymentsFuture;
+  String _statusFilter = 'ALL'; // 'ALL', 'PENDING_RELEASE', 'RELEASED'
+  String _searchQuery = '';
+  final TextEditingController _searchCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -22,10 +26,65 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
     _refreshData();
   }
 
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
   void _refreshData() {
     setState(() {
       _paymentsFuture = DI.adminRepo.getPayments();
     });
+  }
+
+  Future<void> _showReleasePayoutDialog(PaymentRecord payment) async {
+    if (!payment.workerBankVerified) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFFE65100),
+          content: Text('Worker bank account & passbook must be verified before releasing payout.'),
+        ),
+      );
+      return;
+    }
+
+    final updated = await showDialog<PaymentRecord>(
+      context: context,
+      builder: (_) => _ReleasePayoutDialog(payment: payment),
+    );
+
+    if (updated != null && mounted) {
+      _refreshData();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF2E7D32),
+          content: Text('Payout released • Transfer ${updated.allocatedTransferId} • UTR ${updated.utrNumber}'),
+        ),
+      );
+    }
+  }
+
+  List<PaymentRecord> _applyFilters(List<PaymentRecord> payments) {
+    return payments.where((p) {
+      if (_statusFilter == 'PENDING_RELEASE' && (p.isPayoutReleased || p.status != PaymentStatus.paid)) {
+        return false;
+      }
+      if (_statusFilter == 'RELEASED' && !p.isPayoutReleased) {
+        return false;
+      }
+      if (_searchQuery.trim().isNotEmpty) {
+        final q = _searchQuery.trim().toLowerCase();
+        final matches = p.workerName.toLowerCase().contains(q) ||
+            p.customerName.toLowerCase().contains(q) ||
+            p.bookingId.toLowerCase().contains(q) ||
+            p.allocatedTransferId.toLowerCase().contains(q) ||
+            (p.utrNumber?.toLowerCase().contains(q) ?? false) ||
+            (p.federationName?.toLowerCase().contains(q) ?? false);
+        if (!matches) return false;
+      }
+      return true;
+    }).toList();
   }
 
   @override
@@ -51,85 +110,244 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
           );
         }
 
-        final payments = snapshot.data ?? [];
+        final allPayments = snapshot.data ?? [];
+        final filtered = _applyFilters(allPayments);
+        final readyCount = allPayments.where((p) => p.status == PaymentStatus.paid && !p.isPayoutReleased).length;
+        final releasedCount = allPayments.where((p) => p.isPayoutReleased).length;
 
         return Scaffold(
           backgroundColor: AppColors.background,
           appBar: AppBar(
             backgroundColor: AppColors.surface.withValues(alpha: 0.9),
             elevation: 1,
-            title: Text('Escrow & Payments', style: AppTypography.titleLg.copyWith(color: AppColors.primary)),
+            title: Text(
+              widget.isSuperAdmin ? 'All Federation Payouts & UTR' : 'Federation Payouts & UTR',
+              style: AppTypography.titleLg.copyWith(color: AppColors.primary),
+            ),
             actions: [
               IconButton(icon: const Icon(Icons.refresh), onPressed: _refreshData),
             ],
           ),
-          body: payments.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.payments_outlined, size: 48, color: AppColors.outline),
-                      const SizedBox(height: 8),
-                      Text('No payments yet', style: AppTypography.bodyMd.copyWith(color: AppColors.onSurfaceVariant)),
-                    ],
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.all(AppSpacing.marginMobile),
-                  itemCount: payments.length,
-                  itemBuilder: (context, index) {
-                    final payment = payments[index];
-                    return Container(
-                      margin: const EdgeInsets.only(bottom: AppSpacing.spacingSm),
-                      padding: const EdgeInsets.all(AppSpacing.spacingMd),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceContainerLowest,
-                        borderRadius: AppRadius.radiusXl,
-                        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 4)],
+          body: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(AppSpacing.marginMobile, 12, AppSpacing.marginMobile, 6),
+                child: Column(
+                  children: [
+                    TextField(
+                      controller: _searchCtrl,
+                      onChanged: (v) => setState(() => _searchQuery = v),
+                      decoration: InputDecoration(
+                        hintText: 'Search worker, Transfer ID, UTR, booking...',
+                        prefixIcon: const Icon(Icons.search, size: 18),
+                        suffixIcon: _searchQuery.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.close, size: 16),
+                                onPressed: () {
+                                  _searchCtrl.clear();
+                                  setState(() => _searchQuery = '');
+                                },
+                              )
+                            : null,
+                        filled: true,
+                        fillColor: Colors.white,
+                        isDense: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    ),
+                    const SizedBox(height: 10),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
                         children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  'Txn: ${payment.razorpayOrderId?.substring(0, payment.razorpayOrderId!.length.clamp(0, 20)) ?? payment.id.substring(0, 8)}',
-                                  style: AppTypography.labelSm.copyWith(color: AppColors.outline),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              _buildStatusBadge(payment.status.name),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text('Booking: ${payment.bookingId.substring(0, 8)}…', style: AppTypography.titleMd.copyWith(color: AppColors.primary)),
-                              Text('₹${payment.amount.toInt()}', style: AppTypography.titleLg.copyWith(color: AppColors.secondary, fontWeight: FontWeight.bold)),
-                            ],
-                          ),
-                          const SizedBox(height: AppSpacing.spacingSm),
-                          Text('Customer: ${payment.customerName}', style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant)),
-                          Text('Worker: ${payment.workerName}', style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant)),
-                          const SizedBox(height: AppSpacing.spacingSm),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              _buildEscrowBadge(payment.escrowStatus),
-                              Text(payment.date.toString().substring(0, 16), style: AppTypography.labelSm.copyWith(color: AppColors.outline)),
-                            ],
-                          ),
+                          _buildFilterChip('ALL', 'All (${allPayments.length})'),
+                          const SizedBox(width: 8),
+                          _buildFilterChip('PENDING_RELEASE', 'Pending Release ($readyCount)'),
+                          const SizedBox(width: 8),
+                          _buildFilterChip('RELEASED', 'Released w/ UTR ($releasedCount)'),
                         ],
                       ),
-                    );
-                  },
+                    ),
+                  ],
                 ),
+              ),
+              Expanded(
+                child: filtered.isEmpty
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.payments_outlined, size: 48, color: AppColors.outline),
+                            const SizedBox(height: 8),
+                            Text('No payments match your filter', style: AppTypography.bodyMd.copyWith(color: AppColors.onSurfaceVariant)),
+                          ],
+                        ),
+                      )
+                    : ListView.builder(
+                        padding: const EdgeInsets.all(AppSpacing.marginMobile),
+                        itemCount: filtered.length,
+                        itemBuilder: (context, index) => _buildPaymentCard(filtered[index]),
+                      ),
+              ),
+            ],
+          ),
         );
       },
+    );
+  }
+
+  Widget _buildFilterChip(String key, String label) {
+    final selected = _statusFilter == key;
+    return ChoiceChip(
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          color: selected ? Colors.white : AppColors.primary,
+        ),
+      ),
+      selected: selected,
+      selectedColor: AppColors.primary,
+      backgroundColor: Colors.white,
+      onSelected: (_) => setState(() => _statusFilter = key),
+    );
+  }
+
+  Widget _buildPaymentCard(PaymentRecord payment) {
+    final bookingShort = payment.bookingId.length >= 8 ? payment.bookingId.substring(0, 8) : payment.bookingId;
+    final canRelease = payment.status == PaymentStatus.paid;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: AppSpacing.spacingSm),
+      padding: const EdgeInsets.all(AppSpacing.spacingMd),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: AppRadius.radiusXl,
+        border: Border.all(
+          color: payment.isPayoutReleased ? const Color(0xFF81C784) : AppColors.outlineVariant,
+        ),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.04), blurRadius: 4)],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  'Transfer ID: ${payment.allocatedTransferId}',
+                  style: AppTypography.labelSm.copyWith(color: AppColors.primary, fontWeight: FontWeight.w800),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              _buildStatusBadge(payment.status.name),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  'Booking: $bookingShort…',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(color: AppColors.primary),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text('₹${payment.amount.toInt()}', style: AppTypography.titleLg.copyWith(color: AppColors.secondary, fontWeight: FontWeight.bold)),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.spacingSm),
+          Text('Customer: ${payment.customerName}', style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant)),
+          Text('Worker: ${payment.workerName}', style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant)),
+          if (payment.federationName != null && payment.federationName!.isNotEmpty)
+            Text('Federation: ${payment.federationName}', style: AppTypography.bodySm.copyWith(color: AppColors.primary, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: payment.workerBankVerified ? const Color(0xFFF1F8E9) : const Color(0xFFFFF8E1),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      payment.workerBankVerified ? Icons.verified_outlined : Icons.warning_amber_rounded,
+                      size: 15,
+                      color: payment.workerBankVerified ? const Color(0xFF2E7D32) : const Color(0xFFE65100),
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        payment.workerBankVerified
+                            ? 'Verified Bank: ${payment.workerBankName ?? 'Bank'} (${payment.workerMaskedAccount ?? '••••'})'
+                            : 'Bank & Passbook Unverified — Verify before payout release',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: payment.workerBankVerified ? const Color(0xFF2E7D32) : const Color(0xFFE65100),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (payment.utrNumber != null && payment.utrNumber!.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'UTR Number: ${payment.utrNumber}',
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.primary),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.spacingSm),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _buildEscrowBadge(payment.escrowStatus),
+              Text(payment.date.toString().substring(0, 16), style: AppTypography.labelSm.copyWith(color: AppColors.outline)),
+            ],
+          ),
+          if (canRelease) ...[
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: payment.isPayoutReleased
+                  ? OutlinedButton.icon(
+                      onPressed: () => _showReleasePayoutDialog(payment),
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      label: const Text('Update UTR Number'),
+                    )
+                  : ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: payment.workerBankVerified ? const Color(0xFF2E7D32) : Colors.grey.shade600,
+                        foregroundColor: Colors.white,
+                      ),
+                      onPressed: () => _showReleasePayoutDialog(payment),
+                      icon: const Icon(Icons.account_balance_wallet_outlined, size: 16),
+                      label: Text(
+                        payment.workerBankVerified
+                            ? 'Release Payment & Enter UTR'
+                            : 'Bank Passbook Unverified',
+                      ),
+                    ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -166,6 +384,163 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(color: bg, borderRadius: AppRadius.radiusSm, border: Border.all(color: color.withValues(alpha: 0.3))),
       child: Text(label, style: AppTypography.labelSm.copyWith(color: color, fontWeight: FontWeight.w600, fontSize: 10)),
+    );
+  }
+}
+
+class _ReleasePayoutDialog extends StatefulWidget {
+  final PaymentRecord payment;
+  const _ReleasePayoutDialog({required this.payment});
+
+  @override
+  State<_ReleasePayoutDialog> createState() => _ReleasePayoutDialogState();
+}
+
+class _ReleasePayoutDialogState extends State<_ReleasePayoutDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final TextEditingController _transferCtrl;
+  late final TextEditingController _utrCtrl;
+  bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _transferCtrl = TextEditingController(text: widget.payment.allocatedTransferId);
+    _utrCtrl = TextEditingController(text: widget.payment.utrNumber ?? '');
+  }
+
+  @override
+  void dispose() {
+    _transferCtrl.dispose();
+    _utrCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final payment = widget.payment;
+    return AlertDialog(
+      title: Row(
+        children: [
+          const Icon(Icons.send_to_mobile_outlined, color: Color(0xFF2E7D32)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              payment.isPayoutReleased ? 'Update UTR for Transfer' : 'Release Payout to Verified Bank',
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE8F5E9),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFF81C784)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Payee: ${payment.workerName} • ₹${payment.amount.toStringAsFixed(0)}',
+                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF1B5E20)),
+                    ),
+                    const SizedBox(height: 4),
+                    if (payment.federationName != null && payment.federationName!.isNotEmpty)
+                      Text(
+                        'Federation: ${payment.federationName}',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF2E7D32)),
+                      ),
+                    Text(
+                      'Bank: ${payment.workerBankName ?? 'Verified Bank'} (${payment.workerMaskedAccount ?? '••••'})',
+                      style: const TextStyle(fontSize: 11, color: Color(0xFF2E7D32)),
+                    ),
+                    if (payment.workerIfscCode != null && payment.workerIfscCode!.isNotEmpty)
+                      Text(
+                        'IFSC: ${payment.workerIfscCode}${payment.workerUpiId != null && payment.workerUpiId!.isNotEmpty ? ' • UPI: ${payment.workerUpiId}' : ''}',
+                        style: const TextStyle(fontSize: 11, color: Color(0xFF2E7D32)),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              TextFormField(
+                controller: _transferCtrl,
+                readOnly: payment.isPayoutReleased,
+                textCapitalization: TextCapitalization.characters,
+                decoration: InputDecoration(
+                  labelText: 'Allocated Transfer ID *',
+                  hintText: 'e.g. TRF-2026-8F12A0',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                validator: (v) => (v == null || v.trim().length < 4) ? 'Transfer ID required' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _utrCtrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: InputDecoration(
+                  labelText: 'Bank UTR / Reference Number *',
+                  hintText: 'e.g. UTR429812340912',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                validator: (v) {
+                  final clean = (v ?? '').trim();
+                  if (clean.length < 6) {
+                    return 'Enter valid UTR / bank reference (min 6 chars)';
+                  }
+                  return null;
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isSubmitting ? null : () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF2E7D32),
+            foregroundColor: Colors.white,
+          ),
+          onPressed: _isSubmitting
+              ? null
+              : () async {
+                  if (!_formKey.currentState!.validate()) return;
+                  setState(() => _isSubmitting = true);
+                  try {
+                    final updated = await DI.adminRepo.releasePaymentPayout(
+                      paymentId: payment.id,
+                      transferId: _transferCtrl.text.trim(),
+                      utrNumber: _utrCtrl.text.trim(),
+                    );
+                    if (context.mounted) Navigator.pop(context, updated);
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() => _isSubmitting = false);
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(backgroundColor: AppColors.error, content: Text('Payout release failed: $e')),
+                      );
+                    }
+                  }
+                },
+          icon: _isSubmitting
+              ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : const Icon(Icons.check_circle_outline, size: 16),
+          label: Text(payment.isPayoutReleased ? 'Save UTR' : 'Release Payout'),
+        ),
+      ],
     );
   }
 }

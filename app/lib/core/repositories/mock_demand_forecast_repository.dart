@@ -14,10 +14,11 @@ class MockDemandForecastRepository implements IDemandForecastRepository {
   @override
   Future<List<DailyDemandPoint>> getHistoricalDemand({
     String? serviceId,
+    String? serviceName,
     String? locationKey,
     DateTime? startDate,
     DateTime? endDate,
-    bool useSyntheticBenchmarkIfSparse = true,
+    bool useSyntheticBenchmarkIfSparse = false,
   }) async {
     if (simulateFailure) {
       throw Exception('Simulated Demand Forecast repository failure');
@@ -125,10 +126,12 @@ class MockDemandForecastRepository implements IDemandForecastRepository {
   @override
   Future<Map<String, ForecastEvaluationMetrics>> getModelComparison({
     String? serviceId,
+    String? serviceName,
     String? locationKey,
   }) async {
     final history = await getHistoricalDemand(
       serviceId: serviceId,
+      serviceName: serviceName,
       locationKey: locationKey,
       useSyntheticBenchmarkIfSparse: true,
     );

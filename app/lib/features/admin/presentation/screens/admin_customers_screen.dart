@@ -98,28 +98,28 @@ class _AdminCustomersScreenState extends State<AdminCustomersScreen> {
         if (authIds.isEmpty) {
           authIds = await scope.getAuthorizedFederationIds();
         }
+      }
 
-        List<FederationModel> feds = await FederationModel.fetchAllFederations();
-        if (feds.isEmpty) {
-          feds = List.from(FederationModel.defaultFederations);
-        }
+      List<FederationModel> feds = await FederationModel.fetchAllFederations();
+      if (feds.isEmpty) {
+        feds = List.from(FederationModel.defaultFederations);
+      }
 
-        if (!isGlobal && authIds.isNotEmpty && fedName.isEmpty) {
-          final matched = feds.where((f) => authIds.contains(f.id)).firstOrNull;
-          if (matched != null) {
-            fedName = matched.name;
-          }
+      if (!isGlobal && authIds.isNotEmpty && fedName.isEmpty) {
+        final matched = feds.where((f) => authIds.contains(f.id)).firstOrNull;
+        if (matched != null) {
+          fedName = matched.name;
         }
+      }
 
-        if (mounted) {
-          setState(() {
-            _isSuperAdmin = isGlobal;
-            _availableFederations = feds;
-            _scopedFederationName = fedName;
-            _authorizedFedIds = authIds;
-          });
-          _refreshData();
-        }
+      if (mounted) {
+        setState(() {
+          _isSuperAdmin = isGlobal;
+          _availableFederations = feds;
+          _scopedFederationName = fedName;
+          _authorizedFedIds = authIds;
+        });
+        _refreshData();
       }
     } catch (_) {
       if (mounted) {

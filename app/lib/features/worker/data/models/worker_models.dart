@@ -169,9 +169,110 @@ class WorkerProfile {
   final DateTime? registeredAt;
   final String? federationRefId;
 
+  // Bank Account & Payout Verification Details
+  final String? bankAccountHolder;
+  final String? bankAccountNumber;
+  final String? ifscCode;
+  final String? bankName;
+  final String? branchName;
+  final String? upiId;
+  final bool bankVerified;
+  final String bankVerificationStatus;
+  final String? bankVerificationRemarks;
+
+  // Formal ShramSetu ID Card & Verification Identifiers
+  final int? workerSerial;
+  final String? workerCode;
+  final String countryCode;
+  final String? verificationToken;
+
   String get federationName => guildName;
   String? get pincode => pinCode;
   String? get rejectionReason => verificationRemarks;
+
+  static String federationShortCode({
+    String? federationRefId,
+    String? guildName,
+    String? district,
+    String? city,
+  }) {
+    final combined = '${federationRefId ?? ''} ${guildName ?? ''} ${district ?? ''} ${city ?? ''}'.toUpperCase();
+    if (combined.contains('11111111-0000-0000-0000-000000000001') || combined.contains('PUNE')) return 'PUN';
+    if (combined.contains('22222222-0000-0000-0000-000000000002') || combined.contains('NASHIK') || combined.contains('NSK')) return 'NSK';
+    if (combined.contains('33333333-0000-0000-0000-000000000003') || combined.contains('MUMBAI') || combined.contains('THANE')) return 'MUM';
+    if (combined.contains('44444444-0000-0000-0000-000000000004') || combined.contains('SAMBHAJINAGAR') || combined.contains('AURANGABAD') || combined.contains('CSN')) return 'CSN';
+    if (combined.contains('55555555-0000-0000-0000-000000000005') || combined.contains('NAGPUR') || combined.contains('NGP')) return 'NGP';
+    if (combined.contains('66666666-0000-0000-0000-000000000006') || combined.contains('HYDERABAD') || combined.contains('HYD')) return 'HYD';
+
+    final cleaned = (district?.isNotEmpty == true ? district! : (city?.isNotEmpty == true ? city! : guildName ?? 'IND'))
+        .replaceAll(RegExp(r'[^A-Za-z]'), '')
+        .toUpperCase();
+    if (cleaned.length >= 3) return cleaned.substring(0, 3);
+    return 'IND';
+  }
+
+  static String formatStructuredWorkerCode({
+    String countryCode = 'IN',
+    String? federationRefId,
+    String? guildName,
+    String? district,
+    String? city,
+    int serial = 1,
+  }) {
+    final cleanCountry = countryCode.replaceAll(RegExp(r'[^A-Za-z]'), '').toUpperCase();
+    final effectiveCountry = cleanCountry.isEmpty ? 'IN' : cleanCountry;
+    final fedShort = federationShortCode(
+      federationRefId: federationRefId,
+      guildName: guildName,
+      district: district,
+      city: city,
+    );
+    final serialPad = (serial < 1 ? 1 : serial).toString().padLeft(6, '0');
+    return 'SS-$effectiveCountry-$fedShort-$serialPad';
+  }
+
+  String get formattedWorkerId {
+    final wc = workerCode?.trim();
+    if (wc != null && wc.startsWith('SS-')) return wc;
+    final mem = membershipId?.trim();
+    if (mem != null && mem.startsWith('SS-')) return mem;
+    final gid = guildId.trim();
+    if (gid.startsWith('SS-')) return gid;
+
+    final parsedDigits = int.tryParse(RegExp(r'\d+').firstMatch(gid)?.group(0) ?? '');
+    final effectiveSerial = (workerSerial != null && workerSerial! > 0)
+        ? workerSerial!
+        : (parsedDigits != null && parsedDigits > 0 ? parsedDigits : (id.hashCode.abs() % 900000 + 1));
+    return formatStructuredWorkerCode(
+      countryCode: countryCode,
+      federationRefId: federationRefId,
+      guildName: guildName,
+      district: district,
+      city: city,
+      serial: effectiveSerial,
+    );
+  }
+
+  String get effectiveVerificationToken {
+    final t = verificationToken?.trim();
+    if (t != null && t.isNotEmpty) return t;
+    return 'SSV-${formattedWorkerId.replaceAll('-', '')}';
+  }
+
+  String get publicVerificationUrl =>
+      'https://deveshambekar.github.io/ShramSetu/#/verify/worker/${Uri.encodeComponent(effectiveVerificationToken)}';
+
+  bool get hasBankDetails =>
+      (bankAccountNumber?.trim().isNotEmpty ?? false) &&
+      (ifscCode?.trim().isNotEmpty ?? false) &&
+      (bankName?.trim().isNotEmpty ?? false);
+
+  String get maskedAccountNumber {
+    final clean = (bankAccountNumber ?? '').replaceAll(RegExp(r'\s+'), '');
+    if (clean.isEmpty) return 'Not Added';
+    if (clean.length <= 4) return clean;
+    return '•••• ${clean.substring(clean.length - 4)}';
+  }
 
   WorkerProfile({
     required this.id,
@@ -211,6 +312,19 @@ class WorkerProfile {
     this.declarationAccepted = true,
     this.registeredAt,
     this.federationRefId,
+    this.bankAccountHolder,
+    this.bankAccountNumber,
+    this.ifscCode,
+    this.bankName,
+    this.branchName,
+    this.upiId,
+    this.bankVerified = false,
+    this.bankVerificationStatus = 'PENDING',
+    this.bankVerificationRemarks,
+    this.workerSerial,
+    this.workerCode,
+    this.countryCode = 'IN',
+    this.verificationToken,
   });
 
   bool get hasLocation => latitude != null && longitude != null;
@@ -253,6 +367,19 @@ class WorkerProfile {
     bool? declarationAccepted,
     DateTime? registeredAt,
     String? federationRefId,
+    String? bankAccountHolder,
+    String? bankAccountNumber,
+    String? ifscCode,
+    String? bankName,
+    String? branchName,
+    String? upiId,
+    bool? bankVerified,
+    String? bankVerificationStatus,
+    String? bankVerificationRemarks,
+    int? workerSerial,
+    String? workerCode,
+    String? countryCode,
+    String? verificationToken,
   }) {
     return WorkerProfile(
       id: id ?? this.id,
@@ -292,8 +419,25 @@ class WorkerProfile {
       declarationAccepted: declarationAccepted ?? this.declarationAccepted,
       registeredAt: registeredAt ?? this.registeredAt,
       federationRefId: federationRefId ?? this.federationRefId,
+      bankAccountHolder: bankAccountHolder ?? this.bankAccountHolder,
+      bankAccountNumber: bankAccountNumber ?? this.bankAccountNumber,
+      ifscCode: ifscCode ?? this.ifscCode,
+      bankName: bankName ?? this.bankName,
+      branchName: branchName ?? this.branchName,
+      upiId: upiId ?? this.upiId,
+      bankVerified: bankVerified ?? this.bankVerified,
+      bankVerificationStatus: bankVerificationStatus ?? this.bankVerificationStatus,
+      bankVerificationRemarks: bankVerificationRemarks ?? this.bankVerificationRemarks,
+      workerSerial: workerSerial ?? this.workerSerial,
+      workerCode: workerCode ?? this.workerCode,
+      countryCode: countryCode ?? this.countryCode,
+      verificationToken: verificationToken ?? this.verificationToken,
     );
   }
+
+  /// True when a currently verified/registered worker is missing payout bank details
+  /// or still awaiting Federation Admin bank & passbook verification before working.
+  bool get requiresBankVerificationForWork => isVerified && (!hasBankDetails || !bankVerified);
 }
 
 class JobRequest {

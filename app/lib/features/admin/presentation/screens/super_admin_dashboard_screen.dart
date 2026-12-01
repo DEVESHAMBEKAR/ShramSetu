@@ -1,11 +1,18 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/models/federation_models.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../shared/widgets/shramsetu_brand_mark.dart';
+import 'admin_bookings_screen.dart';
 import 'admin_complaints_screen.dart';
+import 'admin_customers_screen.dart';
+import 'admin_payments_screen.dart';
+import 'admin_workers_screen.dart';
+import 'super_admin_federations_screen.dart';
 
 /// Super Admin Dashboard — enterprise governance-grade administration console.
 /// Displays REAL Supabase data, no hardcoded statistics.
@@ -20,6 +27,9 @@ class SuperAdminDashboardScreen extends StatefulWidget {
 class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
   bool _isLoading = true;
   String? _error;
+  StreamSubscription<void>? _realtimeSub;
+  Timer? _debounceTimer;
+  DateTime? _lastSyncedAt;
 
   // Real stats from Supabase
   int _totalFederations = 0;
@@ -35,34 +45,87 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
   int _cancelledBookings = 0;
   int _totalPayments = 0;
   int _totalComplaints = 0;
+  int _pendingBankRequests = 0;
   int _totalAdmins = 0;
 
   @override
   void initState() {
     super.initState();
     _loadDashboardData();
+    _realtimeSub = DI.adminRepo.watchSuperAdminDashboardChanges().listen((_) {
+      _scheduleRealtimeRefresh();
+    }, onError: (_) {});
   }
 
-  Future<void> _loadDashboardData() async {
-    setState(() {
-      _isLoading = true;
-      _error = null;
+  @override
+  void dispose() {
+    _debounceTimer?.cancel();
+    _realtimeSub?.cancel();
+    super.dispose();
+  }
+
+  void _scheduleRealtimeRefresh() {
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 350), () {
+      if (mounted) {
+        _loadDashboardData(silent: true);
+      }
     });
+  }
+
+  Future<void> _loadDashboardData({bool silent = false}) async {
+    if (!silent) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
 
     try {
       final client = DI.adminRepo;
       final stats = await client.getDashboardStats();
 
-      // Get additional counts from the admin repository
+      // Get live counts from the admin repository (no hardcoded platform metrics)
       final workers = await client.getWorkers();
       final customers = await client.getCustomers();
       final bookings = await client.getBookings();
       final payments = await client.getPayments();
       final complaints = await client.getComplaints();
+      List<FederationModel> federations = [];
+      List<Map<String, dynamic>> admins = [];
       List<Map<String, dynamic>> areaTickets = [];
+      List<Map<String, dynamic>> skillTickets = [];
+      List<Map<String, dynamic>> bankRequests = [];
+      try {
+        federations = await client.getFederations();
+      } catch (_) {}
+      try {
+        admins = await client.getFederationAdmins();
+      } catch (_) {}
       try {
         areaTickets = await client.getAreaChangeTickets();
       } catch (_) {}
+      try {
+        skillTickets = await client.getSkillChangeTickets();
+      } catch (_) {}
+      try {
+        bankRequests = await client.getBankChangeRequests();
+      } catch (_) {}
+      final pendingBankCount = bankRequests
+          .where((r) {
+            final st = r['status']?.toString().toUpperCase() ?? 'PENDING';
+            return st == 'PENDING' || st == 'RESUBMIT';
+          })
+          .length;
+
+      final distinctStates = federations
+          .map((f) => f.state.trim().toLowerCase())
+          .where((s) => s.isNotEmpty)
+          .toSet();
+      final distinctAdminIds = admins
+          .map((a) => a['user_id']?.toString() ?? a['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet();
 
       if (mounted) {
         setState(() {
@@ -75,16 +138,18 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
           _completedBookings = bookings.where((b) => b.status.name.toLowerCase() == 'completed').length;
           _cancelledBookings = bookings.where((b) => b.status.name.toLowerCase() == 'cancelled').length;
           _totalPayments = payments.length;
-          _totalComplaints = complaints.length + areaTickets.length;
-          _totalAdmins = 1; // At least the current admin
-          _totalFederations = 5; // Will be fetched from federations table
-          _activeFederations = 5;
-          _totalStates = 1; // Maharashtra initially
+          _pendingBankRequests = pendingBankCount;
+          _totalComplaints = complaints.length + areaTickets.length + skillTickets.length + pendingBankCount;
+          _totalAdmins = distinctAdminIds.isNotEmpty ? distinctAdminIds.length : 1;
+          _totalFederations = federations.length;
+          _activeFederations = federations.where((f) => f.isActive).length;
+          _totalStates = distinctStates.length;
+          _lastSyncedAt = DateTime.now();
           _isLoading = false;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && !silent) {
         setState(() {
           _isLoading = false;
           _error = 'Failed to load dashboard data: $e';
@@ -157,6 +222,9 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
   }
 
   Widget _buildHeader() {
+    final syncedStr = _lastSyncedAt != null
+        ? '${_lastSyncedAt!.hour.toString().padLeft(2, '0')}:${_lastSyncedAt!.minute.toString().padLeft(2, '0')}:${_lastSyncedAt!.second.toString().padLeft(2, '0')}'
+        : 'Syncing';
     return Row(
       children: [
         Container(
@@ -181,7 +249,7 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                 ),
               ),
               Text(
-                'ShramSetu National Administration • India-Wide Control',
+                'ShramSetu National Administration • Live Sync $syncedStr',
                 style: AppTypography.labelSm.copyWith(
                   color: Colors.white38,
                   fontSize: 10,
@@ -189,6 +257,31 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
               ),
             ],
           ),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+          decoration: BoxDecoration(
+            color: const Color(0xFF10B981).withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: const Color(0xFF10B981).withValues(alpha: 0.45)),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.circle, size: 8, color: Color(0xFF10B981)),
+              SizedBox(width: 6),
+              Text(
+                'LIVE',
+                style: TextStyle(color: Color(0xFF10B981), fontSize: 10, fontWeight: FontWeight.w800),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 4),
+        IconButton(
+          onPressed: () => _loadDashboardData(),
+          icon: const Icon(Icons.refresh, color: Colors.white70, size: 20),
+          tooltip: 'Refresh Live Data',
         ),
       ],
     );
@@ -204,6 +297,10 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
             '$_activeFederations active',
             Icons.corporate_fare,
             const Color(0xFF2563EB),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SuperAdminFederationsScreen()),
+            ),
           ),
         ),
         const SizedBox(width: 12),
@@ -214,6 +311,10 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
             'operational',
             Icons.map_outlined,
             const Color(0xFF7C3AED),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SuperAdminFederationsScreen()),
+            ),
           ),
         ),
         const SizedBox(width: 12),
@@ -224,30 +325,55 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
             'authorized',
             Icons.admin_panel_settings,
             const Color(0xFFD97706),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SuperAdminFederationsScreen()),
+            ),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildOverviewCard(String title, String value, String subtitle, IconData icon, Color color) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: AppRadius.radiusMd,
-        border: Border.all(color: color.withValues(alpha: 0.25)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: color, size: 20),
-          const SizedBox(height: 8),
-          Text(value, style: AppTypography.titleLg.copyWith(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 22)),
-          const SizedBox(height: 2),
-          Text(title, style: AppTypography.labelMd.copyWith(color: Colors.white70, fontSize: 11)),
-          Text(subtitle, style: AppTypography.labelSm.copyWith(color: Colors.white38, fontSize: 9)),
-        ],
+  Widget _buildOverviewCard(
+    String title,
+    String value,
+    String subtitle,
+    IconData icon,
+    Color color, {
+    VoidCallback? onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: AppRadius.radiusMd,
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: AppRadius.radiusMd,
+          border: Border.all(color: color.withValues(alpha: 0.25)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, color: color, size: 20),
+            const SizedBox(height: 8),
+            Text(value, style: AppTypography.titleLg.copyWith(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 22)),
+            const SizedBox(height: 2),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.labelMd.copyWith(color: Colors.white70, fontSize: 11),
+            ),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.labelSm.copyWith(color: Colors.white38, fontSize: 9),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -270,11 +396,56 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
       spacing: 12,
       runSpacing: 12,
       children: [
-        _buildStatCard('Total Workers', '$_totalWorkers', Icons.engineering, const Color(0xFF3B82F6)),
-        _buildStatCard('Pending Verification', '$_pendingVerification', Icons.hourglass_top, const Color(0xFFF59E0B)),
-        _buildStatCard('Approved', '$_approvedWorkers', Icons.verified, const Color(0xFF10B981)),
-        _buildStatCard('Suspended', '$_suspendedWorkers', Icons.block, const Color(0xFFEF4444)),
-        _buildStatCard('Total Customers', '$_totalCustomers', Icons.people, const Color(0xFF6366F1)),
+        _buildStatCard(
+          'Total Workers',
+          '$_totalWorkers',
+          Icons.engineering,
+          const Color(0xFF3B82F6),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AdminWorkersScreen(isSuperAdmin: true)),
+          ),
+        ),
+        _buildStatCard(
+          'Pending Verification',
+          '$_pendingVerification',
+          Icons.hourglass_top,
+          const Color(0xFFF59E0B),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AdminWorkersScreen(isSuperAdmin: true)),
+          ),
+        ),
+        _buildStatCard(
+          'Approved',
+          '$_approvedWorkers',
+          Icons.verified,
+          const Color(0xFF10B981),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AdminWorkersScreen(isSuperAdmin: true)),
+          ),
+        ),
+        _buildStatCard(
+          'Suspended',
+          '$_suspendedWorkers',
+          Icons.block,
+          const Color(0xFFEF4444),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AdminWorkersScreen(isSuperAdmin: true)),
+          ),
+        ),
+        _buildStatCard(
+          'Total Customers',
+          '$_totalCustomers',
+          Icons.people,
+          const Color(0xFF6366F1),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AdminCustomersScreen(isSuperAdmin: true)),
+          ),
+        ),
       ],
     );
   }
@@ -284,10 +455,46 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
       spacing: 12,
       runSpacing: 12,
       children: [
-        _buildStatCard('Active Orders', '$_activeBookings', Icons.assignment_turned_in, const Color(0xFF3B82F6)),
-        _buildStatCard('Completed', '$_completedBookings', Icons.check_circle, const Color(0xFF10B981)),
-        _buildStatCard('Cancelled', '$_cancelledBookings', Icons.cancel, const Color(0xFFEF4444)),
-        _buildStatCard('Payments', '$_totalPayments', Icons.payment, const Color(0xFF8B5CF6)),
+        _buildStatCard(
+          'Active Orders',
+          '$_activeBookings',
+          Icons.assignment_turned_in,
+          const Color(0xFF3B82F6),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AdminBookingsScreen(isSuperAdmin: true)),
+          ),
+        ),
+        _buildStatCard(
+          'Completed',
+          '$_completedBookings',
+          Icons.check_circle,
+          const Color(0xFF10B981),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AdminBookingsScreen(isSuperAdmin: true)),
+          ),
+        ),
+        _buildStatCard(
+          'Cancelled',
+          '$_cancelledBookings',
+          Icons.cancel,
+          const Color(0xFFEF4444),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AdminBookingsScreen(isSuperAdmin: true)),
+          ),
+        ),
+        _buildStatCard(
+          'Payments',
+          '$_totalPayments',
+          Icons.payment,
+          const Color(0xFF8B5CF6),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AdminPaymentsScreen(isSuperAdmin: true)),
+          ),
+        ),
         _buildStatCard(
           'Complaints & Tickets',
           '$_totalComplaints',
@@ -296,6 +503,16 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
           onTap: () => Navigator.push(
             context,
             MaterialPageRoute(builder: (_) => const AdminComplaintsScreen(isSuperAdmin: true)),
+          ),
+        ),
+        _buildStatCard(
+          'Bank Requests',
+          '$_pendingBankRequests',
+          Icons.account_balance_outlined,
+          const Color(0xFFEC4899),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const AdminWorkersScreen(isSuperAdmin: true)),
           ),
         ),
       ],
@@ -369,13 +586,20 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
           ),
         ),
         const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.15),
-            borderRadius: BorderRadius.circular(12),
+        Flexible(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Text(
+              status,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.labelSm.copyWith(color: color, fontWeight: FontWeight.bold, fontSize: 10),
+            ),
           ),
-          child: Text(status, style: AppTypography.labelSm.copyWith(color: color, fontWeight: FontWeight.bold, fontSize: 10)),
         ),
       ],
     );

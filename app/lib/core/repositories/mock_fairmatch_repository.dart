@@ -1,4 +1,4 @@
-﻿import '../models/fairmatch_models.dart';
+import '../models/fairmatch_models.dart';
 import '../services/fairmatch_engine.dart';
 import '../../features/customer/data/repositories/mock_customer_repository.dart';
 import 'i_fairmatch_repository.dart';
@@ -58,5 +58,16 @@ class MockFairMatchRepository implements IFairMatchRepository {
       limit: limit,
       algorithm: algorithm,
     );
+  }
+
+  @override
+  Future<Map<String, dynamic>> getFairMatchAnalyticsSummary() async {
+    return {
+      'totalEvaluations': 0,
+      'avgCandidates': 0.0,
+      'avgLatencyMs': 0,
+      'verifiedActiveWorkers': _customerRepo.workers.length,
+      'recentLogs': <Map<String, dynamic>>[],
+    };
   }
 }

@@ -154,13 +154,17 @@ class _WorkerKycScreenState extends State<WorkerKycScreen> {
                       const SizedBox(height: AppSpacing.spacingSm),
                       _buildDocumentTile('IDENTITY', 'Identity Proof (Aadhaar/PAN)', Icons.badge),
                       _buildDocumentTile('ADDRESS', 'Address Proof (Utility Bill/Passport)', Icons.home),
+                      _buildDocumentTile('BANK_PASSBOOK', 'Bank Passbook / Cancelled Cheque', Icons.account_balance),
                       _buildDocumentTile('SKILLS', 'Skill Certificate / Trade License', Icons.school),
                       const SizedBox(height: AppSpacing.spacingXl),
                       if (_worker?.verificationStatus == VerificationStatus.pending)
                         SizedBox(
                           width: double.infinity,
                           child: ElevatedButton(
-                            onPressed: _hasDocument('IDENTITY') && _hasDocument('ADDRESS') && !_isUploading
+                            onPressed: _hasDocument('IDENTITY') &&
+                                    _hasDocument('ADDRESS') &&
+                                    _hasDocument('BANK_PASSBOOK') &&
+                                    !_isUploading
                                 ? _submitVerification
                                 : null,
                             style: ElevatedButton.styleFrom(
@@ -235,6 +239,8 @@ class _WorkerKycScreenState extends State<WorkerKycScreen> {
     final bool hasDoc = _hasDocument(docType);
     final doc = _documents.where((d) => d['document_type'] == docType).firstOrNull;
     final fileName = doc?['file_name']?.toString();
+    final docStatus = (doc?['status']?.toString() ?? '').toUpperCase();
+    final needsReupload = docStatus == 'FLAGGED' || docStatus == 'RESUBMIT' || docStatus == 'RESUBMISSION_REQUESTED';
 
     return Card(
       margin: const EdgeInsets.only(bottom: AppSpacing.spacingMd),
@@ -242,7 +248,11 @@ class _WorkerKycScreenState extends State<WorkerKycScreen> {
       color: AppColors.surfaceContainerLowest,
       shape: RoundedRectangleBorder(
         borderRadius: AppRadius.radiusXl,
-        side: BorderSide(color: hasDoc ? AppColors.tertiaryFixed : AppColors.outlineVariant),
+        side: BorderSide(
+          color: needsReupload
+              ? AppColors.error
+              : (hasDoc ? AppColors.tertiaryFixed : AppColors.outlineVariant),
+        ),
       ),
       child: ListTile(
         contentPadding: const EdgeInsets.all(AppSpacing.spacingMd),
@@ -250,18 +260,29 @@ class _WorkerKycScreenState extends State<WorkerKycScreen> {
         leading: Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
-            color: hasDoc ? AppColors.tertiaryFixed : AppColors.surfaceContainerHigh,
+            color: needsReupload
+                ? AppColors.errorContainer
+                : (hasDoc ? AppColors.tertiaryFixed : AppColors.surfaceContainerHigh),
             shape: BoxShape.circle,
           ),
-          child: Icon(icon, color: hasDoc ? AppColors.onTertiaryFixed : AppColors.onSurfaceVariant),
+          child: Icon(
+            icon,
+            color: needsReupload
+                ? AppColors.error
+                : (hasDoc ? AppColors.onTertiaryFixed : AppColors.onSurfaceVariant),
+          ),
         ),
         title: Text(title, style: AppTypography.titleMd),
         subtitle: Text(
-          hasDoc
-              ? (fileName != null ? 'Uploaded: $fileName (Tap to view)' : 'Uploaded • Verified (Tap to view)')
-              : (kIsWeb ? 'Tap to upload document' : 'Pending Upload'),
+          needsReupload
+              ? 'Action Required ($docStatus): Re-upload document'
+              : (hasDoc
+                  ? (fileName != null ? 'Uploaded: $fileName (Tap to view)' : 'Uploaded • Verified (Tap to view)')
+                  : (kIsWeb ? 'Tap to upload document' : 'Pending Upload')),
           style: AppTypography.bodySm.copyWith(
-            color: hasDoc ? AppColors.tertiary : AppColors.error,
+            color: needsReupload
+                ? AppColors.error
+                : (hasDoc ? AppColors.tertiary : AppColors.error),
           ),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -276,8 +297,20 @@ class _WorkerKycScreenState extends State<WorkerKycScreen> {
                       icon: const Icon(Icons.visibility_outlined, size: 20, color: AppColors.primary),
                       onPressed: () => DocumentViewerModal.show(context, doc: doc),
                     ),
-                  const SizedBox(width: 4),
-                  const Icon(Icons.check_circle, color: AppColors.tertiary),
+                  if (needsReupload)
+                    TextButton.icon(
+                      onPressed: () => _uploadDocument(docType),
+                      icon: const Icon(Icons.upload_file, size: 16),
+                      label: const Text('Re-upload'),
+                    )
+                  else ...[
+                    IconButton(
+                      tooltip: 'Replace / Re-upload Document',
+                      icon: const Icon(Icons.upload_file, size: 18, color: AppColors.outline),
+                      onPressed: () => _uploadDocument(docType),
+                    ),
+                    const Icon(Icons.check_circle, color: AppColors.tertiary),
+                  ],
                 ],
               )
             : TextButton.icon(

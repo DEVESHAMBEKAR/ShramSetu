@@ -1,5 +1,6 @@
 import '../../features/admin/data/models/admin_models.dart';
 import '../../features/worker/data/models/worker_models.dart';
+import '../models/federation_models.dart';
 import '../models/insurance_models.dart';
 
 abstract class IAdminRepository {
@@ -18,6 +19,13 @@ abstract class IAdminRepository {
   /// Update inspection status for a specific uploaded document.
   Future<void> updateDocumentStatus(String documentId, String status, {String? remarks});
 
+  /// Verify, flag, or request resubmission of a worker's payout bank account & passbook.
+  Future<void> updateWorkerBankVerificationStatus(
+    String workerId, {
+    required String status,
+    String? remarks,
+  });
+
   /// Fetch verification history audit trail for a worker.
   Future<List<WorkerVerificationHistoryItem>> getVerificationHistory(String workerId);
 
@@ -27,8 +35,17 @@ abstract class IAdminRepository {
   /// Update worker insurance policy / verification status
   Future<void> updateWorkerInsurance(WorkerInsuranceModel insurance);
 
-  /// Approve worker insurance application, generate policy number and issue policy
+  /// Approve worker insurance application, assign series+serial policy number, and activate
   Future<WorkerInsuranceModel> approveWorkerInsurance(String workerId, {String? remarks});
+
+  /// Cancel/suspend an active worker insurance policy (preserves serial & policy record so admin can restart it)
+  Future<WorkerInsuranceModel> cancelWorkerInsurance(String workerId, {String? remarks});
+
+  /// Restart a previously cancelled or suspended worker insurance policy
+  Future<WorkerInsuranceModel> restartWorkerInsurance(String workerId, {String? remarks});
+
+  /// Reject a pending worker insurance application with admin analysis remarks
+  Future<WorkerInsuranceModel> rejectWorkerInsurance(String workerId, {String? remarks});
 
   /// Update worker designated service areas (by admin)
   Future<void> updateWorkerServiceAreas(String workerId, List<String> serviceAreas);
@@ -64,6 +81,20 @@ abstract class IAdminRepository {
   Future<void> updateComplaintStatus(String complaintId, ComplaintStatus newStatus);
 
   Future<List<WelfareRecord>> getWelfareRecords();
+  Future<WelfareRecord> createWelfareRecord({
+    required String workerId,
+    required String type,
+    required double amount,
+    required String description,
+    String status = 'APPROVED',
+  });
+  Future<void> updateWelfareRecordStatus(
+    String recordId, {
+    required String status,
+    String sourceTable = 'welfare',
+    String? workerId,
+    String? remarks,
+  });
 
   Future<List<AdminCustomerProfile>> getCustomers();
 
@@ -92,6 +123,26 @@ abstract class IAdminRepository {
 
   Future<List<AdminService>> getServices();
   Future<void> toggleServiceStatus(String serviceId);
+  Future<AdminService> addService({
+    required String name,
+    required String icon,
+    String? description,
+    String? category,
+    String? federationId,
+    String? federationName,
+    bool isActive = true,
+  });
+  Future<AdminService> updateService(
+    String serviceId, {
+    required String name,
+    required String icon,
+    String? description,
+    String? category,
+    String? federationId,
+    String? federationName,
+    required bool isActive,
+  });
+  Future<void> deleteService(String serviceId);
 
   /// Transfer a worker to a new cooperative federation (Super Admin action).
   Future<void> transferWorkerFederation(
@@ -139,4 +190,46 @@ abstract class IAdminRepository {
     String? fullName,
     String? phone,
   });
+
+  /// Get trade/skill change tickets (optionally scoped by federationId).
+  Future<List<Map<String, dynamic>>> getSkillChangeTickets({String? federationId});
+
+  /// Inspect & resolve a worker trade skill change ticket.
+  /// Applying the requested trade & skill ONLY happens when isApproved is true.
+  Future<void> resolveSkillChangeTicket({
+    required String ticketId,
+    required String workerId,
+    required bool isApproved,
+    required String requestedTrade,
+    required String requestedSkill,
+    String? remarks,
+  });
+
+  /// Release a payout to a bank-verified worker from their allocated federation
+  /// while assigning/updating the Transfer ID and UTR number.
+  Future<PaymentRecord> releasePaymentPayout({
+    required String paymentId,
+    required String utrNumber,
+    String? transferId,
+  });
+
+  /// Fetch worker bank account verification requests (optionally scoped by federationId).
+  Future<List<Map<String, dynamic>>> getBankChangeRequests({String? federationId});
+
+  /// Inspect and resolve a worker bank account verification request (APPROVED / RESUBMIT / FLAGGED).
+  Future<void> resolveBankChangeRequest({
+    required String requestId,
+    required String workerId,
+    required String status,
+    String? remarks,
+  });
+
+  /// Directly fetch live bank & passbook columns for a worker when inspecting details.
+  Future<Map<String, dynamic>?> getWorkerBankDetails(String workerId);
+
+  /// Fetch all cooperative federations with active status and state metadata.
+  Future<List<FederationModel>> getFederations();
+
+  /// Realtime event stream notifying listeners when any core Super Admin entity changes.
+  Stream<void> watchSuperAdminDashboardChanges();
 }

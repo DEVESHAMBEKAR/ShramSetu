@@ -19,8 +19,8 @@ class AppLoadingView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.spacingXl),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpacing.spacingMd),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           mainAxisAlignment: MainAxisAlignment.center,

@@ -125,6 +125,12 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
   final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _bioController = TextEditingController();
+  final TextEditingController _bankHolderController = TextEditingController();
+  final TextEditingController _bankNameController = TextEditingController();
+  final TextEditingController _bankAccountController = TextEditingController();
+  final TextEditingController _ifscController = TextEditingController();
+  final TextEditingController _branchController = TextEditingController();
+  final TextEditingController _upiController = TextEditingController();
   String _resolvedUserId = '';
   bool _phoneVerified = false;
   bool _emailVerified = false;
@@ -959,6 +965,12 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
     _phoneController.dispose();
     _emailController.dispose();
     _bioController.dispose();
+    _bankHolderController.dispose();
+    _bankNameController.dispose();
+    _bankAccountController.dispose();
+    _ifscController.dispose();
+    _branchController.dispose();
+    _upiController.dispose();
     _dobController.dispose();
     _addressController.dispose();
     _cityController.dispose();
@@ -1101,6 +1113,24 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
               if (worker.membershipId != null && worker.membershipId!.isNotEmpty) {
                 _membershipIdController.text = worker.membershipId!;
               }
+              if (worker.bankAccountHolder != null && worker.bankAccountHolder!.isNotEmpty) {
+                _bankHolderController.text = worker.bankAccountHolder!;
+              }
+              if (worker.bankName != null && worker.bankName!.isNotEmpty) {
+                _bankNameController.text = worker.bankName!;
+              }
+              if (worker.bankAccountNumber != null && worker.bankAccountNumber!.isNotEmpty) {
+                _bankAccountController.text = worker.bankAccountNumber!;
+              }
+              if (worker.ifscCode != null && worker.ifscCode!.isNotEmpty) {
+                _ifscController.text = worker.ifscCode!;
+              }
+              if (worker.branchName != null && worker.branchName!.isNotEmpty) {
+                _branchController.text = worker.branchName!;
+              }
+              if (worker.upiId != null && worker.upiId!.isNotEmpty) {
+                _upiController.text = worker.upiId!;
+              }
               _isAvailable = worker.isAvailable;
               final fed = FederationModel.resolveFederation(
                 federationId: worker.federationRefId,
@@ -1176,6 +1206,8 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
         return 'Identity Proof (Aadhaar / Voter ID / PAN)';
       case 'ADDRESS':
         return 'Address Proof (Electricity Bill / Rent Agreement)';
+      case 'BANK_PASSBOOK':
+        return 'Bank Passbook / Cancelled Cheque';
       case 'SKILL_CERTIFICATE':
         return 'Trade / Skill Certificate (ITI / License)';
       default:
@@ -1200,6 +1232,11 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
 
     if (!widget.isResubmission && !_uploadedFiles.containsKey('ADDRESS')) {
       setState(() => _errorMessage = 'Please attach your Address Proof (Electricity Bill / Rent Agreement).');
+      return;
+    }
+
+    if (!widget.isResubmission && !_uploadedFiles.containsKey('BANK_PASSBOOK')) {
+      setState(() => _errorMessage = 'Please attach your Bank Passbook / Cancelled Cheque for payout verification.');
       return;
     }
 
@@ -1328,6 +1365,14 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
             ? _bioController.text.trim()
             : 'Certified $_selectedSkill artisan serving $_selectedArea with $_selectedExperienceYears years of experience.',
         declarationAccepted: _agreedToCharter,
+        bankAccountHolder: _bankHolderController.text.trim().isNotEmpty ? _bankHolderController.text.trim() : null,
+        bankAccountNumber: _bankAccountController.text.trim().isNotEmpty
+            ? _bankAccountController.text.replaceAll(RegExp(r'\s+'), '')
+            : null,
+        ifscCode: _ifscController.text.trim().isNotEmpty ? _ifscController.text.trim().toUpperCase() : null,
+        bankName: _bankNameController.text.trim().isNotEmpty ? _bankNameController.text.trim() : null,
+        branchName: _branchController.text.trim().isNotEmpty ? _branchController.text.trim() : null,
+        upiId: _upiController.text.trim().isNotEmpty ? _upiController.text.trim() : null,
       );
 
       // Update worker geographic coordinates if captured via GPS or Map Pin
@@ -1361,7 +1406,9 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
             fileBytes: fileBytes,
             mimeType: mimeType,
           );
-        } catch (_) {}
+        } catch (uploadErr) {
+          throw Exception('Failed to upload ${_getDocumentLabel(docType)}: $uploadErr');
+        }
 
         await DI.workerRepo.submitVerificationDocument(
           userId,
@@ -1444,21 +1491,27 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
               ),
             ),
             const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'ShramSetu Federation',
-                  style: AppTypography.titleMd.copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.primary,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'ShramSetu Federation',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.titleMd.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: AppColors.primary,
+                    ),
                   ),
-                ),
-                const Text(
-                  'Artisan Enrollment & Registration',
-                  style: TextStyle(fontSize: 11, color: AppColors.outline),
-                ),
-              ],
+                  const Text(
+                    'Artisan Enrollment & Registration',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: AppColors.outline),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
@@ -1501,6 +1554,8 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
                   _buildTradeDetailsSection(),
                   const SizedBox(height: 16),
                   _buildCooperativeSection(),
+                  const SizedBox(height: 16),
+                  _buildBankPayoutSection(),
                   const SizedBox(height: 16),
                   _buildDocumentUploadSection(),
                   const SizedBox(height: 16),
@@ -1689,11 +1744,15 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
             children: [
               const Icon(Icons.person_outline, color: AppColors.primary, size: 20),
               const SizedBox(width: 8),
-              Text(
-                '1. Basic Information',
-                style: AppTypography.titleMd.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  '1. Basic Information',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ],
@@ -1788,14 +1847,21 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
               Expanded(
                 child: DropdownButtonFormField<String>(
                   initialValue: _genderOptions.contains(_selectedGender) ? _selectedGender : _genderOptions.first,
+                  isExpanded: true,
                   decoration: InputDecoration(
                     labelText: '5. Gender *',
-                    prefixIcon: const Icon(Icons.wc, size: 20),
+                    prefixIcon: const Icon(Icons.wc, size: 18),
+                    prefixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     filled: true,
                     fillColor: AppColors.surfaceContainerLowest,
                   ),
-                  items: _genderOptions.map((g) => DropdownMenuItem(value: g, child: Text(g))).toList(),
+                  items: _genderOptions
+                      .map((g) => DropdownMenuItem(
+                            value: g,
+                            child: Text(g, maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ))
+                      .toList(),
                   onChanged: _isLockedUnderReview
                       ? null
                       : (val) {
@@ -1825,11 +1891,15 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
             children: [
               const Icon(Icons.location_on_outlined, color: AppColors.primary, size: 20),
               const SizedBox(width: 8),
-              Text(
-                '2. Current Address & Geographic Location',
-                style: AppTypography.titleMd.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  '2. Current Address & Geographic Location',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ],
@@ -2219,11 +2289,15 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
             children: [
               const Icon(Icons.handyman_outlined, color: AppColors.primary, size: 20),
               const SizedBox(width: 8),
-              Text(
-                '3. Work & Skill Information',
-                style: AppTypography.titleMd.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  '3. Work & Skill Information',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ],
@@ -2374,19 +2448,26 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.location_on, size: 20, color: AppColors.primary),
-                        const SizedBox(width: 8),
-                        Text(
-                          '15. Service Areas (Max 3) *',
-                          style: AppTypography.titleMd.copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: AppColors.primary,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          const Icon(Icons.location_on, size: 20, color: AppColors.primary),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '15. Service Areas (Max 3) *',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.titleMd.copyWith(
+                                fontWeight: FontWeight.bold,
+                                color: AppColors.primary,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
@@ -2470,12 +2551,16 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
                           children: [
                             Icon(Icons.near_me, size: 15, color: Color(0xFF1565C0)),
                             SizedBox(width: 6),
-                            Text(
-                              'Suggested Nearby Areas (7–10 km & Close):',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF1565C0),
+                            Expanded(
+                              child: Text(
+                                'Suggested Nearby Areas (7–10 km & Close):',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF1565C0),
+                                ),
                               ),
                             ),
                           ],
@@ -2634,11 +2719,15 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
             children: [
               const Icon(Icons.diversity_3_outlined, color: AppColors.primary, size: 20),
               const SizedBox(width: 8),
-              Text(
-                '4. Cooperative / Federation Info',
-                style: AppTypography.titleMd.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  '4. Cooperative / Federation Info',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ],
@@ -2743,6 +2832,160 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
     );
   }
 
+  Widget _buildBankPayoutSection() {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.outlineVariant),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.account_balance_outlined, color: AppColors.primary, size: 20),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '5. Payout Bank Account Details',
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          const Text(
+            'Earnings and cooperative payouts are settled directly to this bank account after Federation Admin verifies your passbook.',
+            style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+          ),
+          const SizedBox(height: 16),
+          TextFormField(
+            controller: _bankHolderController,
+            enabled: !_isLockedUnderReview,
+            decoration: InputDecoration(
+              labelText: 'Account Holder Name *',
+              hintText: 'Exact name printed on bank passbook',
+              prefixIcon: const Icon(Icons.person_outline, size: 20),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              filled: true,
+              fillColor: AppColors.surfaceContainerLowest,
+            ),
+            validator: (val) {
+              if (widget.isResubmission) return null;
+              if (val == null || val.trim().length < 2) {
+                return 'Enter account holder name as per passbook';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 14),
+          TextFormField(
+            controller: _bankNameController,
+            enabled: !_isLockedUnderReview,
+            decoration: InputDecoration(
+              labelText: 'Bank Name *',
+              hintText: 'e.g. State Bank of India, Bank of Maharashtra',
+              prefixIcon: const Icon(Icons.account_balance, size: 20),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              filled: true,
+              fillColor: AppColors.surfaceContainerLowest,
+            ),
+            validator: (val) {
+              if (widget.isResubmission) return null;
+              if (val == null || val.trim().length < 2) {
+                return 'Enter bank name';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 14),
+          TextFormField(
+            controller: _bankAccountController,
+            enabled: !_isLockedUnderReview,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText: 'Bank Account Number *',
+              hintText: 'Enter 9 to 18 digit account number',
+              prefixIcon: const Icon(Icons.numbers, size: 20),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              filled: true,
+              fillColor: AppColors.surfaceContainerLowest,
+            ),
+            validator: (val) {
+              final clean = (val ?? '').replaceAll(RegExp(r'\s+'), '');
+              if (widget.isResubmission && clean.isEmpty) return null;
+              if (!RegExp(r'^\d{9,18}$').hasMatch(clean)) {
+                return 'Enter valid 9-18 digit bank account number';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 14),
+          TextFormField(
+            controller: _ifscController,
+            enabled: !_isLockedUnderReview,
+            textCapitalization: TextCapitalization.characters,
+            decoration: InputDecoration(
+              labelText: 'IFSC Code *',
+              hintText: 'e.g. SBIN0001234',
+              prefixIcon: const Icon(Icons.qr_code_2_outlined, size: 20),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              filled: true,
+              fillColor: AppColors.surfaceContainerLowest,
+            ),
+            validator: (val) {
+              final clean = (val ?? '').trim().toUpperCase();
+              if (widget.isResubmission && clean.isEmpty) return null;
+              if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(clean)) {
+                return 'Enter valid 11-char IFSC (e.g. SBIN0001234)';
+              }
+              return null;
+            },
+          ),
+          const SizedBox(height: 14),
+          TextFormField(
+            controller: _branchController,
+            enabled: !_isLockedUnderReview,
+            decoration: InputDecoration(
+              labelText: 'Branch Name (Optional)',
+              hintText: 'e.g. Kothrud, Pune',
+              prefixIcon: const Icon(Icons.store_mall_directory_outlined, size: 20),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              filled: true,
+              fillColor: AppColors.surfaceContainerLowest,
+            ),
+          ),
+          const SizedBox(height: 14),
+          TextFormField(
+            controller: _upiController,
+            enabled: !_isLockedUnderReview,
+            decoration: InputDecoration(
+              labelText: 'UPI ID (Optional)',
+              hintText: 'e.g. name@okaxis or 9876543210@ybl',
+              prefixIcon: const Icon(Icons.currency_rupee_outlined, size: 20),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              filled: true,
+              fillColor: AppColors.surfaceContainerLowest,
+            ),
+            validator: (val) {
+              final clean = (val ?? '').trim();
+              if (clean.isEmpty) return null;
+              if (!RegExp(r'^[\w.\-]+@[\w.\-]+$').hasMatch(clean)) {
+                return 'Enter a valid UPI ID (e.g. name@bank)';
+              }
+              return null;
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildDocumentUploadSection() {
     return Container(
       padding: const EdgeInsets.all(18),
@@ -2758,11 +3001,15 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
             children: [
               const Icon(Icons.file_copy_outlined, color: AppColors.primary, size: 20),
               const SizedBox(width: 8),
-              Text(
-                '5. Verification Documents',
-                style: AppTypography.titleMd.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  '6. Verification Documents',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ],
@@ -2790,8 +3037,16 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
           ),
           const SizedBox(height: 12),
           _buildUploadTile(
+            docType: 'BANK_PASSBOOK',
+            title: '22. Bank Passbook / Cancelled Cheque *',
+            subtitle: 'Clear front page or cheque leaf showing A/C No., Holder Name & IFSC',
+            icon: Icons.account_balance_outlined,
+            isRequired: true,
+          ),
+          const SizedBox(height: 12),
+          _buildUploadTile(
             docType: 'SKILL_CERTIFICATE',
-            title: '22. Trade / Skill Certificate',
+            title: '23. Trade / Skill Certificate',
             subtitle: 'ITI Certificate, Trade Union ID, or Apprentice Certificate (Optional)',
             icon: Icons.school_outlined,
             isRequired: false,

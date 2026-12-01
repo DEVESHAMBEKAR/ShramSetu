@@ -7,6 +7,7 @@ import 'worker_job_requests_screen.dart';
 import 'worker_earnings_screen.dart';
 import 'worker_profile_settings_screen.dart';
 import 'worker_under_verification_screen.dart';
+import '../widgets/worker_bank_update_dialog.dart';
 import '../../data/models/worker_models.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
@@ -24,6 +25,7 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
   int _currentIndex = 0;
   WorkerProfile? _profile;
   bool _isLoadingProfile = true;
+  bool _bankPopupShownThisSession = false;
   String _workerName = 'Artisan Partner';
   String _workerPhone = '';
   String? _workerAvatar;
@@ -41,6 +43,18 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
   void dispose() {
     LiveLocationTrackingService.instance.stopWorkerTracking();
     super.dispose();
+  }
+
+  Future<void> _openBankPopup(WorkerProfile profile) async {
+    if (!mounted) return;
+    final saved = await showWorkerBankUpdatePopup(
+      context,
+      worker: profile,
+      onSaved: _loadWorkerInfo,
+    );
+    if (saved && mounted) {
+      await _loadWorkerInfo();
+    }
   }
 
   Future<void> _syncPortalLiveTracking(WorkerProfile profile) async {
@@ -84,6 +98,10 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
           _isLoadingProfile = false;
         });
         _syncPortalLiveTracking(profile);
+        if (profile.requiresBankVerificationForWork && !_bankPopupShownThisSession) {
+          _bankPopupShownThisSession = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) => _openBankPopup(profile));
+        }
       }
     } catch (_) {
       if (mounted) {
@@ -92,7 +110,7 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
     }
   }
 
-  final List<Widget> _screens = [
+  final List<Widget> _baseScreens = [
     const WorkerDashboardScreen(),
     const WorkerJobRequestsScreen(),
     const WorkerEarningsScreen(),
@@ -119,6 +137,18 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
       );
     }
 
+    final needsBankSetup = _profile?.requiresBankVerificationForWork == true;
+    final screens = <Widget>[
+      ..._baseScreens,
+      if (needsBankSetup && _profile != null)
+        WorkerBankSetupTab(
+          worker: _profile!,
+          onUpdated: _loadWorkerInfo,
+          onOpenPopup: () => _openBankPopup(_profile!),
+        ),
+    ];
+    final effectiveIndex = _currentIndex.clamp(0, screens.length - 1);
+
     final isWide = MediaQuery.of(context).size.width >= 800;
 
     return ListenableBuilder(
@@ -129,8 +159,8 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
             backgroundColor: AppColors.background,
             body: Row(
               children: [
-                _buildDesktopSidebar(),
-                Expanded(child: _screens[_currentIndex]),
+                _buildDesktopSidebar(needsBankSetup: needsBankSetup),
+                Expanded(child: screens[effectiveIndex]),
               ],
             ),
           );
@@ -138,7 +168,7 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
 
         return Scaffold(
           backgroundColor: AppColors.background,
-          body: _screens[_currentIndex],
+          body: screens[effectiveIndex],
           bottomNavigationBar: Container(
             decoration: BoxDecoration(
               color: Colors.white.withValues(alpha: 0.98),
@@ -163,6 +193,14 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
                     _buildNavItem(1, Icons.assignment_outlined, Icons.assignment, 'Jobs'.tr()),
                     _buildNavItem(2, Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Earnings'.tr()),
                     _buildNavItem(3, Icons.person_outline, Icons.person, 'Profile'.tr()),
+                    if (needsBankSetup)
+                      _buildNavItem(
+                        4,
+                        Icons.account_balance_outlined,
+                        Icons.account_balance,
+                        'Bank',
+                        isAlert: true,
+                      ),
                   ],
                 ),
               ),
@@ -173,7 +211,7 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
     );
   }
 
-  Widget _buildDesktopSidebar() {
+  Widget _buildDesktopSidebar({bool needsBankSetup = false}) {
     return Container(
       width: 260,
       decoration: const BoxDecoration(
@@ -224,6 +262,14 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
           _buildDesktopNavItem(1, Icons.assignment_outlined, Icons.assignment, 'Job Requests'.tr()),
           _buildDesktopNavItem(2, Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Earnings & Payouts'.tr()),
           _buildDesktopNavItem(3, Icons.person_outline, Icons.person, 'Profile & Guild'.tr()),
+          if (needsBankSetup)
+            _buildDesktopNavItem(
+              4,
+              Icons.account_balance_outlined,
+              Icons.account_balance,
+              'Bank Setup (Required)',
+              isAlert: true,
+            ),
           const Spacer(),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -294,64 +340,86 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
     );
   }
 
-  Widget _buildDesktopNavItem(int index, IconData inactiveIcon, IconData activeIcon, String label) {
+  Widget _buildDesktopNavItem(
+    int index,
+    IconData inactiveIcon,
+    IconData activeIcon,
+    String label, {
+    bool isAlert = false,
+  }) {
     final isSelected = _currentIndex == index;
+    final activeTint = isAlert ? const Color(0xFFE65100) : AppColors.primary;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      child: ListTile(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        tileColor: isSelected ? AppColors.primary.withValues(alpha: 0.08) : Colors.transparent,
-        leading: Icon(
-          isSelected ? activeIcon : inactiveIcon,
-          color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
-        ),
-        title: Text(
-          label,
-          style: TextStyle(
-            color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+      child: Material(
+        color: Colors.transparent,
+        child: ListTile(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          tileColor: isSelected
+              ? activeTint.withValues(alpha: 0.1)
+              : (isAlert ? const Color(0xFFFFF8E1) : Colors.transparent),
+          leading: Icon(
+            isSelected ? activeIcon : inactiveIcon,
+            color: isSelected ? activeTint : (isAlert ? const Color(0xFFE65100) : AppColors.onSurfaceVariant),
           ),
+          title: Text(
+            label,
+            style: TextStyle(
+              color: isSelected ? activeTint : (isAlert ? const Color(0xFFBF360C) : AppColors.onSurfaceVariant),
+              fontWeight: isSelected || isAlert ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+          onTap: () => setState(() => _currentIndex = index),
         ),
-        onTap: () => setState(() => _currentIndex = index),
       ),
     );
   }
 
-  Widget _buildNavItem(int index, IconData inactiveIcon, IconData activeIcon, String label) {
+  Widget _buildNavItem(
+    int index,
+    IconData inactiveIcon,
+    IconData activeIcon,
+    String label, {
+    bool isAlert = false,
+  }) {
     final isSelected = _currentIndex == index;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _currentIndex = index),
-      child: Container(
-        width: 72,
-        alignment: Alignment.center,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AnimatedContainer(
-              duration: const Duration(milliseconds: 150),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 3),
-              decoration: BoxDecoration(
-                color: isSelected ? AppColors.primary : Colors.transparent,
-                borderRadius: BorderRadius.circular(16),
+    final tint = isAlert ? const Color(0xFFE65100) : AppColors.primary;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _currentIndex = index),
+        child: Container(
+          alignment: Alignment.center,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 150),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+                decoration: BoxDecoration(
+                  color: isSelected ? tint : (isAlert ? const Color(0xFFFFF3E0) : Colors.transparent),
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Icon(
+                  isSelected ? activeIcon : inactiveIcon,
+                  color: isSelected ? Colors.white : (isAlert ? const Color(0xFFE65100) : AppColors.onSurfaceVariant),
+                  size: 20,
+                ),
               ),
-              child: Icon(
-                isSelected ? activeIcon : inactiveIcon,
-                color: isSelected ? Colors.white : AppColors.onSurfaceVariant,
-                size: 20,
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: isSelected ? tint : (isAlert ? const Color(0xFFE65100) : AppColors.onSurfaceVariant),
+                  fontWeight: isSelected || isAlert ? FontWeight.w800 : FontWeight.w600,
+                  letterSpacing: -0.2,
+                ),
               ),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
-                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                letterSpacing: -0.2,
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

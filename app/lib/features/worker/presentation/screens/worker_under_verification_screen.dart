@@ -1057,6 +1057,8 @@ class _WorkerUnderVerificationScreenState
           const Divider(height: 16),
           _buildDocumentStatusRow('Address Proof (Utility Bill / Passport)', 'ADDRESS'),
           const Divider(height: 16),
+          _buildDocumentStatusRow('Bank Passbook / Cancelled Cheque', 'BANK_PASSBOOK'),
+          const Divider(height: 16),
           _buildDocumentStatusRow('Skill / Trade Certificate', 'SKILL_CERTIFICATE', optional: true),
         ],
       ),

@@ -1,3 +1,4 @@
+import 'dart:async';
 import '../../../../core/repositories/i_admin_repository.dart';
 import '../../../../core/services/shared_booking_store.dart';
 import '../../../../core/models/insurance_models.dart';
@@ -6,6 +7,7 @@ import '../../../../core/config/dependency_injection.dart';
 import '../models/admin_models.dart';
 import '../../../worker/data/models/worker_models.dart';
 import '../../../worker/data/repositories/mock_worker_repository.dart';
+import '../../../../core/services/persistent_ticket_store.dart';
 import '../../../customer/data/models/customer_models.dart';
 import '../../../customer/data/repositories/mock_customer_repository.dart';
 
@@ -16,8 +18,23 @@ class MockAdminRepository implements IAdminRepository {
     _initializeMockData();
   }
 
+  /// Resets in-memory mock data back to defaults for deterministic testing.
+  void resetForTesting() {
+    _history.clear();
+    _mockDocsMap.clear();
+    MockWorkerRepository.resetInsuranceStoreForTesting();
+    _initializeMockData();
+  }
+
   late AdminDashboardStats _dashboardStats;
   List<WorkerProfile> _workers = [];
+  final StreamController<void> _dashboardChangesController = StreamController<void>.broadcast();
+
+  void notifyDashboardChange() {
+    if (!_dashboardChangesController.isClosed) {
+      _dashboardChangesController.add(null);
+    }
+  }
   List<PaymentRecord> _payments = [];
   List<Complaint> _complaints = [];
   List<WelfareRecord> _welfareRecords = [];
@@ -53,12 +70,58 @@ class MockAdminRepository implements IAdminRepository {
   @override
   Future<List<WorkerProfile>> getWorkers() async {
     final federationFilter = await _getFederationFilter();
-    if (federationFilter.isEmpty) {
-      return _workers;
-    }
-    return _workers.where((w) {
-      return w.federationRefId != null && federationFilter.contains(w.federationRefId);
-    }).toList();
+    final filtered = federationFilter.isEmpty
+        ? _workers
+        : _workers.where((w) {
+            return w.federationRefId != null && federationFilter.contains(w.federationRefId);
+          }).toList();
+    return filtered
+        .map(
+          (w) => WorkerProfile(
+            id: w.id,
+            name: w.name,
+            profileImage: w.profileImage,
+            phone: w.phone,
+            email: w.email,
+            skills: w.skills,
+            experience: w.experience,
+            serviceLocation: w.serviceLocation,
+            serviceAreas: w.serviceAreas,
+            district: w.district,
+            city: w.city,
+            state: w.state,
+            pinCode: w.pinCode,
+            guildId: w.guildId,
+            guildName: w.guildName,
+            federationRefId: w.federationRefId,
+            rating: w.rating,
+            completedJobs: w.completedJobs,
+            earnings: w.earnings,
+            isAvailable: w.isAvailable,
+            isVerified: w.isVerified,
+            verificationStatus: w.verificationStatus,
+            verificationRemarks: w.verificationRemarks,
+            trade: w.trade,
+            primarySkill: w.primarySkill,
+            skillLevel: w.skillLevel,
+            membershipId: w.membershipId,
+            address: w.address,
+            latitude: w.latitude,
+            longitude: w.longitude,
+            locationUpdatedAt: w.locationUpdatedAt,
+            registeredAt: w.registeredAt,
+            bankAccountHolder: w.bankAccountHolder,
+            bankAccountNumber: w.bankAccountNumber,
+            ifscCode: w.ifscCode,
+            bankName: w.bankName,
+            branchName: w.branchName,
+            upiId: w.upiId,
+            bankVerified: w.bankVerified,
+            bankVerificationStatus: w.bankVerificationStatus,
+            bankVerificationRemarks: w.bankVerificationRemarks,
+          ),
+        )
+        .toList();
   }
 
   @override
@@ -68,11 +131,179 @@ class MockAdminRepository implements IAdminRepository {
   Stream<List<JobRequest>> watchBookings() => SharedBookingStore.instance.watchAllBookings();
 
   @override
-  Future<List<PaymentRecord>> getPayments() async => _payments;
+  Future<List<PaymentRecord>> getPayments() async {
+    final federationFilter = await _getFederationFilter();
+    final workerById = {for (final w in _workers) w.id: w};
+    return _payments
+        .where((p) {
+          if (federationFilter.isEmpty) return true;
+          final fed = p.federationId ?? workerById[p.workerId]?.federationRefId;
+          return fed == null || federationFilter.contains(fed);
+        })
+        .map((p) {
+          final w = p.workerId != null ? workerById[p.workerId] : null;
+          if (w == null) return p;
+          return PaymentRecord(
+            id: p.id,
+            bookingId: p.bookingId,
+            customerName: p.customerName,
+            workerName: p.workerName,
+            workerId: p.workerId,
+            amount: p.amount,
+            status: p.status,
+            escrowStatus: p.escrowStatus,
+            date: p.date,
+            method: p.method,
+            razorpayOrderId: p.razorpayOrderId,
+            razorpayPaymentId: p.razorpayPaymentId,
+            transferId: p.transferId,
+            utrNumber: p.utrNumber,
+            payoutStatus: p.payoutStatus,
+            payoutReleasedAt: p.payoutReleasedAt,
+            federationId: p.federationId ?? w.federationRefId,
+            federationName: p.federationName ?? w.guildName,
+            workerBankVerified: w.bankVerified,
+            workerBankAccountHolder: w.bankAccountHolder,
+            workerBankName: w.bankName,
+            workerMaskedAccount: w.hasBankDetails ? w.maskedAccountNumber : null,
+            workerIfscCode: w.ifscCode,
+            workerUpiId: w.upiId,
+          );
+        })
+        .toList();
+  }
   @override
   Future<List<Complaint>> getComplaints() async => _complaints;
   @override
-  Future<List<WelfareRecord>> getWelfareRecords() async => _welfareRecords;
+  Future<List<WelfareRecord>> getWelfareRecords() async {
+    final federationFilter = await _getFederationFilter();
+    final combined = List<WelfareRecord>.from(_welfareRecords);
+
+    for (final ins in MockWorkerRepository.sharedInsuranceStore.values) {
+      if (ins.workerId == 'test-worker-01') continue;
+      final workerMatch = _workers.where((w) => w.id == ins.workerId).toList();
+      final worker = workerMatch.isNotEmpty ? workerMatch.first : null;
+      final fedId = worker?.federationRefId ?? '11111111-0000-0000-0000-000000000001';
+      final fedName = worker?.guildName ?? 'Pune District Labour Cooperative Federation';
+      combined.insert(
+        0,
+        WelfareRecord(
+          id: ins.id,
+          title: '${ins.formattedSerial} • ${ins.coverageType} (${ins.policyNumber})',
+          details: 'Provider: ${ins.providerName} • Cover: ₹${ins.coverageAmount.toStringAsFixed(0)}',
+          type: 'Insurance',
+          status: ins.status.toDbString(),
+          workerId: ins.workerId,
+          workerName: worker?.name ?? 'Registered Worker',
+          amount: ins.coverageAmount,
+          federationId: fedId,
+          federationName: fedName,
+          sourceTable: 'insurance',
+          createdAt: ins.startDate,
+          adminRemarks: ins.adminRemarks,
+        ),
+      );
+    }
+
+    for (final item in MockWorkerRepository.sharedWelfareStore) {
+      final wid = item['worker_id']?.toString() ?? '';
+      final worker = _workers.where((w) => w.id == wid).firstOrNull;
+      combined.insert(
+        0,
+        WelfareRecord(
+          id: item['id']?.toString() ?? 'WLF-${wid.hashCode}',
+          title: '${item['type'] ?? 'Welfare Benefit'} Request',
+          details: item['description']?.toString() ?? '',
+          type: item['type']?.toString() ?? 'Tool Upgrade Loan',
+          status: item['status']?.toString() ?? 'PENDING',
+          workerId: wid,
+          workerName: item['worker_name']?.toString() ?? worker?.name ?? 'Registered Worker',
+          amount: double.tryParse(item['amount']?.toString() ?? '0') ?? 0.0,
+          federationId: item['federation_id']?.toString() ?? worker?.federationRefId,
+          federationName: item['federation_name']?.toString() ?? worker?.guildName,
+          sourceTable: 'welfare',
+          createdAt: DateTime.tryParse(item['created_at']?.toString() ?? ''),
+          adminRemarks: item['admin_remarks']?.toString(),
+        ),
+      );
+    }
+
+    if (federationFilter.isEmpty) {
+      return combined;
+    }
+    return combined
+        .where((r) => r.federationId == null || r.federationId!.isEmpty || federationFilter.contains(r.federationId))
+        .toList();
+  }
+
+  @override
+  Future<WelfareRecord> createWelfareRecord({
+    required String workerId,
+    required String type,
+    required double amount,
+    required String description,
+    String status = 'APPROVED',
+  }) async {
+    final workerMatch = _workers.where((w) => w.id == workerId).toList();
+    final worker = workerMatch.isNotEmpty ? workerMatch.first : null;
+    final record = WelfareRecord(
+      id: 'WLF-${DateTime.now().millisecondsSinceEpoch}',
+      title: '$type Benefit',
+      details: description.trim().isNotEmpty ? description.trim() : '$type welfare benefit issued',
+      type: type,
+      status: status,
+      workerId: workerId,
+      workerName: worker?.name ?? 'Registered Worker',
+      amount: amount,
+      federationId: worker?.federationRefId,
+      federationName: worker?.guildName,
+      sourceTable: 'welfare',
+      createdAt: DateTime.now(),
+    );
+    _welfareRecords.insert(0, record);
+    return record;
+  }
+
+  @override
+  Future<void> updateWelfareRecordStatus(
+    String recordId, {
+    required String status,
+    String sourceTable = 'welfare',
+    String? workerId,
+    String? remarks,
+  }) async {
+    final upper = status.trim().toUpperCase();
+    if (sourceTable == 'insurance' && workerId != null) {
+      if (upper == 'APPROVED' || upper == 'ACTIVE') {
+        final existing = MockWorkerRepository.sharedInsuranceStore[workerId];
+        if (existing != null && existing.isCancelled) {
+          await restartWorkerInsurance(workerId, remarks: remarks);
+        } else {
+          await approveWorkerInsurance(workerId, remarks: remarks);
+        }
+      } else if (upper == 'CANCELLED' || upper == 'SUSPENDED') {
+        await cancelWorkerInsurance(workerId, remarks: remarks);
+      } else if (upper == 'REJECTED') {
+        await rejectWorkerInsurance(workerId, remarks: remarks);
+      }
+    }
+    final idx = _welfareRecords.indexWhere((r) => r.id == recordId);
+    if (idx != -1) {
+      _welfareRecords[idx] = _welfareRecords[idx].copyWith(
+        status: upper,
+        adminRemarks: remarks,
+      );
+    }
+    for (final item in MockWorkerRepository.sharedWelfareStore) {
+      if (item['id'] == recordId || (workerId != null && item['worker_id'] == workerId && sourceTable == 'welfare')) {
+        item['status'] = upper;
+        if (remarks != null && remarks.trim().isNotEmpty) {
+          item['admin_remarks'] = remarks.trim();
+        }
+        item['updated_at'] = DateTime.now().toIso8601String();
+      }
+    }
+  }
 
   @override
   Future<List<AdminCustomerProfile>> getCustomers() async {
@@ -184,7 +415,15 @@ class MockAdminRepository implements IAdminRepository {
   }
 
   @override
-  Future<List<AdminService>> getServices() async => _services;
+  Future<List<AdminService>> getServices() async {
+    final federationFilter = await _getFederationFilter();
+    if (federationFilter.isEmpty) {
+      return List<AdminService>.from(_services);
+    }
+    return _services
+        .where((s) => s.federationId == null || s.federationId!.isEmpty || federationFilter.contains(s.federationId))
+        .toList();
+  }
 
   List<WorkerProfile> get pendingVerifications => _workers.where((w) => w.verificationStatus == VerificationStatus.pending).toList();
 
@@ -335,14 +574,100 @@ class MockAdminRepository implements IAdminRepository {
     final index = _services.indexWhere((s) => s.id == serviceId);
     if (index != -1) {
       final old = _services[index];
-      _services[index] = AdminService(
-        id: old.id,
-        name: old.name,
-        icon: old.icon,
+      _services[index] = old.copyWith(
         status: old.status == ServiceStatus.active ? ServiceStatus.inactive : ServiceStatus.active,
       );
-      
     }
+  }
+
+  @override
+  Future<AdminService> addService({
+    required String name,
+    required String icon,
+    String? description,
+    String? category,
+    String? federationId,
+    String? federationName,
+    bool isActive = true,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw Exception('Service name is required.');
+    }
+    String? effectiveFedId = federationId?.trim().isNotEmpty == true ? federationId!.trim() : null;
+    String? effectiveFedName = federationName?.trim().isNotEmpty == true ? federationName!.trim() : null;
+
+    if (effectiveFedId == null) {
+      final filter = await _getFederationFilter();
+      if (filter.isNotEmpty) {
+        effectiveFedId = filter.first;
+      }
+    }
+    if (effectiveFedId != null && effectiveFedName == null) {
+      final match = FederationModel.defaultFederations.where((f) => f.id == effectiveFedId).toList();
+      if (match.isNotEmpty) {
+        effectiveFedName = match.first.name;
+      }
+    }
+
+    final created = AdminService(
+      id: 'S_${DateTime.now().microsecondsSinceEpoch}',
+      name: cleanName,
+      icon: icon.trim().isNotEmpty ? icon.trim() : 'build',
+      status: isActive ? ServiceStatus.active : ServiceStatus.inactive,
+      description: description?.trim().isNotEmpty == true ? description!.trim() : null,
+      category: category?.trim().isNotEmpty == true ? category!.trim() : 'General',
+      federationId: effectiveFedId,
+      federationName: effectiveFedName,
+    );
+    _services.add(created);
+    return created;
+  }
+
+  @override
+  Future<AdminService> updateService(
+    String serviceId, {
+    required String name,
+    required String icon,
+    String? description,
+    String? category,
+    String? federationId,
+    String? federationName,
+    required bool isActive,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) {
+      throw Exception('Service name is required.');
+    }
+    final index = _services.indexWhere((s) => s.id == serviceId);
+    if (index == -1) {
+      throw Exception('Service not found.');
+    }
+    final cleanFedId = federationId?.trim().isNotEmpty == true ? federationId!.trim() : null;
+    String? cleanFedName = federationName?.trim().isNotEmpty == true ? federationName!.trim() : null;
+    if (cleanFedId != null && cleanFedName == null) {
+      final match = FederationModel.defaultFederations.where((f) => f.id == cleanFedId).toList();
+      if (match.isNotEmpty) {
+        cleanFedName = match.first.name;
+      }
+    }
+    final updated = _services[index].copyWith(
+      name: cleanName,
+      icon: icon.trim().isNotEmpty ? icon.trim() : _services[index].icon,
+      status: isActive ? ServiceStatus.active : ServiceStatus.inactive,
+      description: description?.trim().isNotEmpty == true ? description!.trim() : null,
+      category: category?.trim().isNotEmpty == true ? category!.trim() : 'General',
+      federationId: cleanFedId,
+      federationName: cleanFedName,
+      clearFederation: cleanFedId == null,
+    );
+    _services[index] = updated;
+    return updated;
+  }
+
+  @override
+  Future<void> deleteService(String serviceId) async {
+    _services.removeWhere((s) => s.id == serviceId);
   }
 
   @override
@@ -362,6 +687,7 @@ class MockAdminRepository implements IAdminRepository {
       welfarePool: 482000.0,
       fairWorkIndex: 88.0,
     );
+    notifyDashboardChange();
   }
 
   void _initializeMockData() {
@@ -592,8 +918,34 @@ class MockAdminRepository implements IAdminRepository {
 
 
     _payments = [
-      PaymentRecord(id: 'P1', bookingId: 'SS-8942', customerName: 'Neha Sharma', workerName: 'Ganesh Shinde', amount: 800, status: PaymentStatus.paid, date: DateTime.now().subtract(const Duration(days: 1)), method: 'UPI'),
-      PaymentRecord(id: 'P2', bookingId: 'SS-8941', customerName: 'Amit Patil', workerName: 'Ramesh Deshpande', amount: 120, status: PaymentStatus.pending, date: DateTime.now(), method: 'Escrow'),
+      PaymentRecord(
+        id: 'P1',
+        bookingId: 'SS-8942',
+        customerName: 'Neha Sharma',
+        workerName: 'Ganesh Shinde',
+        workerId: 'W1',
+        amount: 800,
+        status: PaymentStatus.paid,
+        escrowStatus: EscrowStatus.held,
+        date: DateTime.now().subtract(const Duration(days: 1)),
+        method: 'UPI',
+        federationId: '11111111-0000-0000-0000-000000000001',
+        federationName: 'Pune District Labour Cooperative Federation',
+      ),
+      PaymentRecord(
+        id: 'P2',
+        bookingId: 'SS-8941',
+        customerName: 'Amit Patil',
+        workerName: 'Ramesh Deshpande',
+        workerId: 'W2',
+        amount: 120,
+        status: PaymentStatus.pending,
+        escrowStatus: EscrowStatus.notFunded,
+        date: DateTime.now(),
+        method: 'Escrow',
+        federationId: '11111111-0000-0000-0000-000000000001',
+        federationName: 'Pune District Labour Cooperative Federation',
+      ),
     ];
 
     _complaints = [
@@ -622,8 +974,34 @@ class MockAdminRepository implements IAdminRepository {
     ];
 
     _welfareRecords = [
-      WelfareRecord(id: 'WLF-01', title: 'Tool Loan Applications', details: '2 requests • Subsidized 4% APR', type: 'Loan', status: 'Pending Review'),
-      WelfareRecord(id: 'WLF-02', title: 'Hospitalization Cover Claim', details: '1 claim • Ward #12 Cashless Pool', type: 'Insurance', status: 'Pending Review'),
+      WelfareRecord(
+        id: 'WLF-01',
+        title: 'Tool Loan Applications',
+        details: '2 requests • Subsidized 4% APR tool kit grant',
+        type: 'Loan',
+        status: 'Pending Review',
+        workerId: 'W1',
+        workerName: 'Ramesh Kulkarni',
+        amount: 15000,
+        federationId: '11111111-0000-0000-0000-000000000001',
+        federationName: 'Pune District Labour Cooperative Federation',
+        sourceTable: 'welfare',
+        createdAt: DateTime.now().subtract(const Duration(hours: 6)),
+      ),
+      WelfareRecord(
+        id: 'WLF-02',
+        title: 'Hospitalization Cover Claim',
+        details: '1 claim • Ward #12 Cashless Pool • ₹5,00,000 Group Cover',
+        type: 'Insurance',
+        status: 'Pending Review',
+        workerId: 'W2',
+        workerName: 'Suresh Pawar',
+        amount: 500000,
+        federationId: '11111111-0000-0000-0000-000000000001',
+        federationName: 'Pune District Labour Cooperative Federation',
+        sourceTable: 'insurance',
+        createdAt: DateTime.now().subtract(const Duration(days: 1)),
+      ),
     ];
 
     _services = [
@@ -656,10 +1034,7 @@ class MockAdminRepository implements IAdminRepository {
 
   @override
   Future<List<Map<String, dynamic>>> getWorkerDocuments(String workerId) async {
-    if (_mockDocsMap.containsKey(workerId)) {
-      return _mockDocsMap[workerId]!;
-    }
-    final docs = [
+    final baseDocs = _mockDocsMap.putIfAbsent(workerId, () => [
       {
         'id': 'doc_${workerId}_01',
         'worker_id': workerId,
@@ -693,9 +1068,19 @@ class MockAdminRepository implements IAdminRepository {
         'status': 'PENDING',
         'created_at': DateTime.now().subtract(const Duration(hours: 3)).toIso8601String(),
       },
-    ];
-    _mockDocsMap[workerId] = docs;
-    return docs;
+    ]);
+
+    final uploaded = await MockWorkerRepository().getVerificationDocuments(workerId);
+    for (final up in uploaded) {
+      final type = up['document_type']?.toString();
+      final idx = baseDocs.indexWhere((d) => d['document_type'] == type);
+      if (idx == -1) {
+        baseDocs.add(Map<String, dynamic>.from(up));
+      } else if (baseDocs[idx]['id'] != up['id']) {
+        baseDocs[idx] = Map<String, dynamic>.from(up);
+      }
+    }
+    return baseDocs;
   }
 
   @override
@@ -723,53 +1108,189 @@ class MockAdminRepository implements IAdminRepository {
               ? 'DOCUMENT_RESUBMISSION_REQUESTED'
               : 'DOCUMENT_FLAGGED';
       _recordHistory(matchedWorkerId, 'PENDING', status, action, remarks ?? 'Document ${docType ?? ''} status changed to $status');
+      if (docType?.toUpperCase() == 'BANK_PASSBOOK') {
+        final norm = status.trim().toUpperCase();
+        final isApp = norm == 'APPROVED';
+        final wIdx = _workers.indexWhere((w) => w.id == matchedWorkerId);
+        if (wIdx != -1) {
+          _workers[wIdx] = _workers[wIdx].copyWith(
+            bankVerified: isApp,
+            bankVerificationStatus: norm,
+            bankVerificationRemarks: remarks ?? _workers[wIdx].bankVerificationRemarks,
+          );
+        }
+        final mockWorkerRepo = MockWorkerRepository();
+        if (mockWorkerRepo.currentWorker.id == matchedWorkerId) {
+          mockWorkerRepo.currentWorker = mockWorkerRepo.currentWorker.copyWith(
+            bankVerified: isApp,
+            bankVerificationStatus: norm,
+            bankVerificationRemarks: remarks ?? mockWorkerRepo.currentWorker.bankVerificationRemarks,
+          );
+        }
+        await PersistentTicketStore.resolveBankRequest(
+          requestId: 'BANK-$matchedWorkerId',
+          workerId: matchedWorkerId,
+          status: norm,
+          remarks: remarks,
+        );
+      }
     }
     await Future.delayed(const Duration(milliseconds: 100));
   }
 
-  static final WorkerInsuranceModel _samplePolicy = WorkerInsuranceModel(
-    workerId: 'test-worker-01',
-    policyNumber: 'NIC-GRP-2026-8941',
-    coverageAmount: 500000.0,
-    status: InsuranceStatus.active,
-    verificationStatus: InsuranceVerificationStatus.verified,
-  );
-
-  final Map<String, WorkerInsuranceModel> _insuranceMap = {
-    'test-worker-01': _samplePolicy,
-  };
+  @override
+  Future<void> updateWorkerBankVerificationStatus(
+    String workerId, {
+    required String status,
+    String? remarks,
+  }) async {
+    final normalized = status.trim().toUpperCase();
+    final isApproved = normalized == 'APPROVED';
+    final idx = _workers.indexWhere((w) => w.id == workerId);
+    if (idx != -1) {
+      _workers[idx] = _workers[idx].copyWith(
+        bankVerified: isApproved,
+        bankVerificationStatus: normalized,
+        bankVerificationRemarks: remarks?.trim(),
+      );
+    }
+    final mockWorkerRepo = MockWorkerRepository();
+    if (mockWorkerRepo.currentWorker.id == workerId) {
+      mockWorkerRepo.currentWorker = mockWorkerRepo.currentWorker.copyWith(
+        bankVerified: isApproved,
+        bankVerificationStatus: normalized,
+        bankVerificationRemarks: remarks?.trim(),
+      );
+    }
+    final docs = await getWorkerDocuments(workerId);
+    for (final d in docs) {
+      if (d['document_type']?.toString().toUpperCase() == 'BANK_PASSBOOK') {
+        d['status'] = normalized;
+        if (remarks != null && remarks.trim().isNotEmpty) {
+          d['rejection_reason'] = remarks.trim();
+          d['admin_remarks'] = remarks.trim();
+        }
+      }
+    }
+    await PersistentTicketStore.resolveBankRequest(
+      requestId: 'BANK-$workerId',
+      workerId: workerId,
+      status: normalized,
+      remarks: remarks?.trim(),
+    );
+    _recordHistory(
+      workerId,
+      'PENDING',
+      normalized,
+      isApproved ? 'BANK_VERIFIED' : 'BANK_$normalized',
+      remarks ?? 'Bank details marked $normalized',
+    );
+  }
 
   @override
   Future<WorkerInsuranceModel?> getWorkerInsurance(String workerId) async {
-    return _insuranceMap[workerId];
+    return MockWorkerRepository.sharedInsuranceStore[workerId];
   }
 
   @override
   Future<void> updateWorkerInsurance(WorkerInsuranceModel insurance) async {
-    _insuranceMap[insurance.workerId] = insurance;
+    MockWorkerRepository.sharedInsuranceStore[insurance.workerId] = insurance;
   }
 
   @override
   Future<WorkerInsuranceModel> approveWorkerInsurance(String workerId, {String? remarks}) async {
-    final year = DateTime.now().year;
-    final suffix = (workerId.hashCode.abs() % 9000 + 1000).toString();
-    final policyNumber = 'POL-$year-$suffix';
+    final existing = MockWorkerRepository.sharedInsuranceStore[workerId];
+    if (existing != null && existing.isApproved && existing.policyNumber.startsWith('POL-')) {
+      return existing;
+    }
+    final serial = existing?.requestSerial ?? MockWorkerRepository.allocateNextInsuranceSerial();
+    final series = existing?.policySeries ?? WorkerInsuranceModel.currentSeriesPrefix();
+    final policyNumber = (existing != null && existing.policyNumber.startsWith('POL-'))
+        ? existing.policyNumber
+        : WorkerInsuranceModel.generateSeriesPolicyNumber(serialNumber: serial);
+
     final approved = WorkerInsuranceModel(
       workerId: workerId,
       policyNumber: policyNumber,
-      coverageAmount: 500000.0,
+      coverageAmount: existing?.coverageAmount ?? 500000.0,
+      coverageType: existing?.coverageType ?? 'Accidental & Medical Health Cover',
       status: InsuranceStatus.active,
       verificationStatus: InsuranceVerificationStatus.verified,
-      providerName: 'Maharashtra State Cooperative Labour Federation Welfare Pool',
+      providerName: existing?.providerName ?? 'Maharashtra State Cooperative Labour Federation Welfare Pool',
       claimSupportPhone: '1800-266-9090',
       claimInstructions: 'In case of workplace injury or hospitalization, notify your local federation secretary within 48 hours with hospital discharge summary.',
       startDate: DateTime.now(),
       expiryDate: DateTime.now().add(const Duration(days: 365)),
       adminRemarks: remarks ?? 'Approved and policy issued by Federation Admin',
       isExternalIntegrationPending: true,
+      requestSerial: serial,
+      policySeries: series,
     );
-    _insuranceMap[workerId] = approved;
+    MockWorkerRepository.sharedInsuranceStore[workerId] = approved;
     return approved;
+  }
+
+  @override
+  Future<WorkerInsuranceModel> cancelWorkerInsurance(String workerId, {String? remarks}) async {
+    final existing = MockWorkerRepository.sharedInsuranceStore[workerId];
+    if (existing == null) {
+      throw Exception('No insurance policy found for this worker.');
+    }
+    final cancelled = existing.copyWith(
+      status: InsuranceStatus.cancelled,
+      adminRemarks: (remarks != null && remarks.trim().isNotEmpty)
+          ? remarks.trim()
+          : 'Policy cancelled by Federation Admin',
+    );
+    MockWorkerRepository.sharedInsuranceStore[workerId] = cancelled;
+    return cancelled;
+  }
+
+  @override
+  Future<WorkerInsuranceModel> restartWorkerInsurance(String workerId, {String? remarks}) async {
+    final existing = MockWorkerRepository.sharedInsuranceStore[workerId];
+    if (existing == null) {
+      return approveWorkerInsurance(workerId, remarks: remarks ?? 'Policy restarted and issued by Federation Admin');
+    }
+    final serial = existing.requestSerial ?? MockWorkerRepository.allocateNextInsuranceSerial();
+    final series = existing.policySeries ?? WorkerInsuranceModel.currentSeriesPrefix();
+    final policyNumber = (existing.policyNumber.startsWith('POL-') && existing.policyNumber != 'PENDING_APPROVAL')
+        ? existing.policyNumber
+        : WorkerInsuranceModel.generateSeriesPolicyNumber(serialNumber: serial);
+
+    final restarted = existing.copyWith(
+      policyNumber: policyNumber,
+      requestSerial: serial,
+      policySeries: series,
+      status: InsuranceStatus.active,
+      verificationStatus: InsuranceVerificationStatus.verified,
+      startDate: DateTime.now(),
+      expiryDate: DateTime.now().add(const Duration(days: 365)),
+      adminRemarks: (remarks != null && remarks.trim().isNotEmpty)
+          ? remarks.trim()
+          : 'Policy restarted by Federation Admin',
+    );
+    MockWorkerRepository.sharedInsuranceStore[workerId] = restarted;
+    return restarted;
+  }
+
+  @override
+  Future<WorkerInsuranceModel> rejectWorkerInsurance(String workerId, {String? remarks}) async {
+    final existing = MockWorkerRepository.sharedInsuranceStore[workerId];
+    final rejected = (existing ??
+            WorkerInsuranceModel(
+              workerId: workerId,
+              policyNumber: 'PENDING_APPROVAL',
+            ))
+        .copyWith(
+      status: InsuranceStatus.suspended,
+      verificationStatus: InsuranceVerificationStatus.rejected,
+      adminRemarks: (remarks != null && remarks.trim().isNotEmpty)
+          ? remarks.trim()
+          : 'Application rejected after review',
+    );
+    MockWorkerRepository.sharedInsuranceStore[workerId] = rejected;
+    return rejected;
   }
 
   @override
@@ -1050,5 +1571,224 @@ class MockAdminRepository implements IAdminRepository {
     if (isApproved && approvedAreas.isNotEmpty) {
       await updateWorkerServiceAreas(workerId, approvedAreas);
     }
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getSkillChangeTickets({String? federationId}) async {
+    return PersistentTicketStore.getSkillTickets(federationId: federationId);
+  }
+
+  @override
+  Future<void> resolveSkillChangeTicket({
+    required String ticketId,
+    required String workerId,
+    required bool isApproved,
+    required String requestedTrade,
+    required String requestedSkill,
+    String? remarks,
+  }) async {
+    await PersistentTicketStore.resolveSkillTicket(
+      ticketId: ticketId,
+      workerId: workerId,
+      isApproved: isApproved,
+      requestedTrade: requestedTrade,
+      requestedSkill: requestedSkill,
+      remarks: remarks,
+    );
+
+    if (isApproved) {
+      await updateWorkerSkills(
+        workerId,
+        trade: requestedTrade,
+        primarySkill: requestedSkill,
+      );
+      final docs = await getWorkerDocuments(workerId);
+      for (final d in docs) {
+        if ((d['document_type']?.toString() ?? '').toUpperCase() == 'SKILL_CERTIFICATE') {
+          d['status'] = 'APPROVED';
+          if (remarks != null && remarks.trim().isNotEmpty) {
+            d['admin_remarks'] = remarks.trim();
+          }
+        }
+      }
+    } else {
+      final docs = await getWorkerDocuments(workerId);
+      for (final d in docs) {
+        if ((d['document_type']?.toString() ?? '').toUpperCase() == 'SKILL_CERTIFICATE') {
+          d['status'] = 'FLAGGED';
+          if (remarks != null && remarks.trim().isNotEmpty) {
+            d['rejection_reason'] = remarks.trim();
+          }
+        }
+      }
+    }
+
+    _recordHistory(
+      workerId,
+      'PENDING',
+      isApproved ? 'SKILL_UPDATED' : 'SKILL_REJECTED',
+      isApproved ? 'SKILL_TICKET_APPROVED' : 'SKILL_TICKET_REJECTED',
+      remarks ??
+          (isApproved
+              ? 'Trade skill updated to $requestedTrade after supporting certificate verification.'
+              : 'Trade skill change ticket rejected.'),
+    );
+  }
+
+  @override
+  Future<PaymentRecord> releasePaymentPayout({
+    required String paymentId,
+    required String utrNumber,
+    String? transferId,
+  }) async {
+    final cleanUtr = utrNumber.trim().toUpperCase();
+    if (cleanUtr.length < 6) {
+      throw Exception('Please enter a valid UTR / transaction reference (at least 6 characters).');
+    }
+
+    final idx = _payments.indexWhere((p) => p.id == paymentId);
+    if (idx == -1) {
+      throw Exception('Payment record not found.');
+    }
+    final old = _payments[idx];
+    final w = old.workerId != null
+        ? _workers.where((worker) => worker.id == old.workerId).firstOrNull
+        : null;
+
+    final federationFilter = await _getFederationFilter();
+    final targetFedId = old.federationId ?? w?.federationRefId;
+    if (federationFilter.isNotEmpty && targetFedId != null && !federationFilter.contains(targetFedId)) {
+      throw Exception('Unauthorized: You can only release payouts for workers in your allocated federation.');
+    }
+
+    final isBankVerified = w?.bankVerified ?? old.workerBankVerified;
+    if (!isBankVerified) {
+      throw Exception('Worker bank account & passbook must be verified before releasing payout.');
+    }
+
+    final assignedTransferId = (transferId != null && transferId.trim().isNotEmpty)
+        ? transferId.trim().toUpperCase()
+        : old.allocatedTransferId;
+
+    final updated = PaymentRecord(
+      id: old.id,
+      bookingId: old.bookingId,
+      customerName: old.customerName,
+      workerName: old.workerName,
+      workerId: old.workerId,
+      amount: old.amount,
+      status: PaymentStatus.paid,
+      escrowStatus: EscrowStatus.released,
+      date: old.date,
+      method: old.method,
+      razorpayOrderId: old.razorpayOrderId,
+      razorpayPaymentId: old.razorpayPaymentId,
+      transferId: assignedTransferId,
+      utrNumber: cleanUtr,
+      payoutStatus: 'RELEASED',
+      payoutReleasedAt: DateTime.now(),
+      federationId: targetFedId,
+      federationName: old.federationName ?? w?.guildName,
+      workerBankVerified: true,
+      workerBankAccountHolder: w?.bankAccountHolder ?? old.workerBankAccountHolder,
+      workerBankName: w?.bankName ?? old.workerBankName,
+      workerMaskedAccount: w != null && w.hasBankDetails ? w.maskedAccountNumber : old.workerMaskedAccount,
+      workerIfscCode: w?.ifscCode ?? old.workerIfscCode,
+      workerUpiId: w?.upiId ?? old.workerUpiId,
+    );
+    _payments[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getBankChangeRequests({String? federationId}) async {
+    final all = await PersistentTicketStore.getBankRequests(federationId: federationId);
+    final filter = await _getFederationFilter();
+    if (filter.isEmpty) return all;
+    return all.where((r) {
+      final fId = r['federation_id']?.toString();
+      return fId == null || fId.isEmpty || filter.contains(fId);
+    }).toList();
+  }
+
+  @override
+  Future<void> resolveBankChangeRequest({
+    required String requestId,
+    required String workerId,
+    required String status,
+    String? remarks,
+  }) async {
+    await PersistentTicketStore.resolveBankRequest(
+      requestId: requestId,
+      workerId: workerId,
+      status: status,
+      remarks: remarks,
+    );
+    final requests = await PersistentTicketStore.getBankRequests();
+    final match = requests.where((r) => r['worker_id'] == workerId).firstOrNull;
+    if (match != null) {
+      final idx = _workers.indexWhere((w) => w.id == workerId);
+      if (idx != -1) {
+        _workers[idx] = _workers[idx].copyWith(
+          bankAccountHolder: match['bank_account_holder']?.toString(),
+          bankAccountNumber: match['bank_account_number']?.toString(),
+          ifscCode: match['ifsc_code']?.toString(),
+          bankName: match['bank_name']?.toString(),
+          branchName: match['branch_name']?.toString(),
+          upiId: match['upi_id']?.toString(),
+        );
+      }
+    }
+    await updateWorkerBankVerificationStatus(
+      workerId,
+      status: status,
+      remarks: remarks,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>?> getWorkerBankDetails(String workerId) async {
+    final requests = await PersistentTicketStore.getBankRequests();
+    final match = requests.where((r) => r['worker_id'] == workerId).firstOrNull;
+    final w = _workers.where((item) => item.id == workerId).firstOrNull;
+    if (match != null) {
+      final matchStatus = (match['status']?.toString().trim().toUpperCase() ?? 'PENDING');
+      final resolvedStatus = matchStatus.isNotEmpty ? matchStatus : (w?.bankVerificationStatus ?? 'PENDING');
+      return {
+        'bank_account_holder': match['bank_account_holder'] ?? w?.bankAccountHolder,
+        'bank_account_number': match['bank_account_number'] ?? w?.bankAccountNumber,
+        'ifsc_code': match['ifsc_code'] ?? w?.ifscCode,
+        'bank_name': match['bank_name'] ?? w?.bankName,
+        'branch_name': match['branch_name'] ?? w?.branchName,
+        'upi_id': match['upi_id'] ?? w?.upiId,
+        'bank_verified': resolvedStatus == 'APPROVED',
+        'bank_verification_status': resolvedStatus,
+        'bank_verification_remarks': match['admin_remarks'] ?? w?.bankVerificationRemarks,
+      };
+    }
+    if (w != null && w.hasBankDetails) {
+      return {
+        'bank_account_holder': w.bankAccountHolder,
+        'bank_account_number': w.bankAccountNumber,
+        'ifsc_code': w.ifscCode,
+        'bank_name': w.bankName,
+        'branch_name': w.branchName,
+        'upi_id': w.upiId,
+        'bank_verified': w.bankVerified,
+        'bank_verification_status': w.bankVerificationStatus,
+        'bank_verification_remarks': w.bankVerificationRemarks,
+      };
+    }
+    return null;
+  }
+
+  @override
+  Future<List<FederationModel>> getFederations() async {
+    return List<FederationModel>.from(FederationModel.defaultFederations);
+  }
+
+  @override
+  Stream<void> watchSuperAdminDashboardChanges() {
+    return _dashboardChangesController.stream;
   }
 }

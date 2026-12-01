@@ -7,6 +7,7 @@ import '../../../../shared/widgets/document_viewer/document_viewer_modal.dart';
 import '../../../../core/models/insurance_models.dart';
 import '../../../../core/models/federation_models.dart';
 import '../../../worker/data/models/worker_models.dart';
+import '../../../worker/presentation/widgets/worker_id_card_widget.dart';
 
 class AdminWorkerVerificationDetailScreen extends StatefulWidget {
   final WorkerProfile worker;
@@ -29,6 +30,7 @@ class _AdminWorkerVerificationDetailScreenState
   List<Map<String, dynamic>> _documents = [];
   List<WorkerVerificationHistoryItem> _history = [];
   List<Map<String, dynamic>> _areaTickets = [];
+  List<Map<String, dynamic>> _skillTickets = [];
   WorkerInsuranceModel? _insurance;
   bool _isLoading = true;
   bool _isProcessingAction = false;
@@ -113,13 +115,48 @@ class _AdminWorkerVerificationDetailScreenState
         }).toList();
       } catch (_) {}
 
+      List<Map<String, dynamic>> skillTickets = [];
+      try {
+        final allSkillTickets = await DI.adminRepo.getSkillChangeTickets(federationId: _worker.federationRefId);
+        skillTickets = allSkillTickets.where((t) => t['worker_id']?.toString() == _worker.id).toList();
+      } catch (_) {}
+
+      var resolvedWorker = fresh ?? _worker;
+      try {
+        final bankDetails = await DI.adminRepo.getWorkerBankDetails(resolvedWorker.id);
+        if (bankDetails != null) {
+          final bHolder = (bankDetails['bank_account_holder']?.toString() ?? '').trim();
+          final bAcct = (bankDetails['bank_account_number']?.toString() ?? '').trim();
+          final bIfsc = (bankDetails['ifsc_code']?.toString() ?? '').trim();
+          final bName = (bankDetails['bank_name']?.toString() ?? '').trim();
+          final bBranch = (bankDetails['branch_name']?.toString() ?? '').trim();
+          final bUpi = (bankDetails['upi_id']?.toString() ?? '').trim();
+          final bStatus = (bankDetails['bank_verification_status']?.toString() ?? '').trim().toUpperCase();
+          final bVerified = bankDetails['bank_verified'] == true || bStatus == 'APPROVED';
+          final bRemarks = (bankDetails['bank_verification_remarks']?.toString() ?? '').trim();
+
+          resolvedWorker = resolvedWorker.copyWith(
+            bankAccountHolder: bHolder.isNotEmpty ? bHolder : resolvedWorker.bankAccountHolder,
+            bankAccountNumber: bAcct.isNotEmpty ? bAcct : resolvedWorker.bankAccountNumber,
+            ifscCode: bIfsc.isNotEmpty ? bIfsc : resolvedWorker.ifscCode,
+            bankName: bName.isNotEmpty ? bName : resolvedWorker.bankName,
+            branchName: bBranch.isNotEmpty ? bBranch : resolvedWorker.branchName,
+            upiId: bUpi.isNotEmpty ? bUpi : resolvedWorker.upiId,
+            bankVerified: bVerified,
+            bankVerificationStatus: bStatus.isNotEmpty ? bStatus : resolvedWorker.bankVerificationStatus,
+            bankVerificationRemarks: bRemarks.isNotEmpty ? bRemarks : resolvedWorker.bankVerificationRemarks,
+          );
+        }
+      } catch (_) {}
+
       if (mounted) {
         setState(() {
           _documents = docs;
           _history = history;
           _insurance = insurance;
           _areaTickets = areaTickets;
-          if (fresh != null) _worker = fresh;
+          _skillTickets = skillTickets;
+          _worker = resolvedWorker;
           _isLoading = false;
         });
       }
@@ -246,6 +283,9 @@ class _AdminWorkerVerificationDetailScreenState
         await DI.adminRepo.updateDocumentStatus(docId, newStatus, remarks: remarksController.text.trim());
         final freshDocs = await DI.adminRepo.getWorkerDocuments(_worker.id);
         final freshHistory = await DI.adminRepo.getVerificationHistory(_worker.id);
+        final bankDetails = (doc['document_type']?.toString().toUpperCase() ?? '') == 'BANK_PASSBOOK'
+            ? await DI.adminRepo.getWorkerBankDetails(_worker.id)
+            : null;
         if (mounted) {
           setState(() {
             _documents = freshDocs.isNotEmpty ? freshDocs : _documents;
@@ -254,6 +294,16 @@ class _AdminWorkerVerificationDetailScreenState
               _documents[idx] = Map<String, dynamic>.from(_documents[idx])..['status'] = newStatus;
             }
             _history = freshHistory;
+            if (bankDetails != null) {
+              final bStatus = (bankDetails['bank_verification_status']?.toString() ?? '').trim().toUpperCase();
+              final bVerified = bankDetails['bank_verified'] == true || bStatus == 'APPROVED';
+              final bRemarks = (bankDetails['bank_verification_remarks']?.toString() ?? '').trim();
+              _worker = _worker.copyWith(
+                bankVerified: bVerified,
+                bankVerificationStatus: bStatus.isNotEmpty ? bStatus : _worker.bankVerificationStatus,
+                bankVerificationRemarks: bRemarks.isNotEmpty ? bRemarks : _worker.bankVerificationRemarks,
+              );
+            }
           });
         }
         if (mounted) {
@@ -294,7 +344,7 @@ class _AdminWorkerVerificationDetailScreenState
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             backgroundColor: const Color(0xFF2E7D32),
-            content: Text('✓ Insurance approved! Policy ${approved.policyNumber} generated.'),
+            content: Text('✓ Insurance approved (${approved.formattedSerial})! Policy ${approved.policyNumber} assigned.'),
           ),
         );
       }
@@ -309,6 +359,121 @@ class _AdminWorkerVerificationDetailScreenState
         );
       }
     }
+  }
+
+  Future<void> _cancelInsurance() async {
+    final remarks = await _promptInsuranceRemarks(
+      title: 'Cancel Worker Insurance',
+      hint: 'Reason for cancelling active group policy...',
+      confirmLabel: 'Cancel Insurance',
+      confirmColor: AppColors.error,
+    );
+    if (remarks == null) return;
+    setState(() => _isProcessingAction = true);
+    try {
+      final cancelled = await DI.adminRepo.cancelWorkerInsurance(
+        _worker.id,
+        remarks: remarks.isNotEmpty ? remarks : null,
+      );
+      if (mounted) {
+        setState(() {
+          _insurance = cancelled;
+          _isProcessingAction = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: AppColors.error,
+            content: Text('Insurance policy cancelled. Admin can restart it anytime.'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isProcessingAction = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to cancel insurance: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _restartInsurance() async {
+    setState(() => _isProcessingAction = true);
+    try {
+      final restarted = await DI.adminRepo.restartWorkerInsurance(
+        _worker.id,
+        remarks: 'Policy restarted by Federation Admin',
+      );
+      if (mounted) {
+        setState(() {
+          _insurance = restarted;
+          _isProcessingAction = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF2E7D32),
+            content: Text('✓ Insurance policy restarted! Active Policy: ${restarted.policyNumber}'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isProcessingAction = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to restart insurance: $e')),
+        );
+      }
+    }
+  }
+
+  Future<void> _rejectInsurance() async {
+    final remarks = await _promptInsuranceRemarks(
+      title: 'Reject Insurance Request',
+      hint: 'Reason for rejecting request (e.g. KYC incomplete)...',
+      confirmLabel: 'Reject Request',
+      confirmColor: AppColors.error,
+    );
+    if (remarks == null) return;
+    setState(() => _isProcessingAction = true);
+    try {
+      final rejected = await DI.adminRepo.rejectWorkerInsurance(
+        _worker.id,
+        remarks: remarks.isNotEmpty ? remarks : null,
+      );
+      if (mounted) {
+        setState(() {
+          _insurance = rejected;
+          _isProcessingAction = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Insurance request rejected.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isProcessingAction = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to reject insurance: $e')),
+        );
+      }
+    }
+  }
+
+  Future<String?> _promptInsuranceRemarks({
+    required String title,
+    required String hint,
+    required String confirmLabel,
+    required Color confirmColor,
+  }) async {
+    return showDialog<String>(
+      context: context,
+      builder: (_) => _InsuranceRemarksDialog(
+        title: title,
+        hint: hint,
+        confirmLabel: confirmLabel,
+        confirmColor: confirmColor,
+      ),
+    );
   }
 
   String _formatBytes(int bytes) {
@@ -365,7 +530,166 @@ class _AdminWorkerVerificationDetailScreenState
     }
   }
 
+  List<String> _getApprovalBlockers() {
+    final blockers = <String>[];
+    if (!_worker.hasBankDetails) {
+      blockers.add('Payout bank account details are missing.');
+    } else if (!_worker.bankVerified && _worker.bankVerificationStatus.toUpperCase() != 'APPROVED') {
+      blockers.add('Bank account details are ${_worker.bankVerificationStatus} (Verify Bank & Passbook first).');
+    }
+
+    String docStatusFor(String type) {
+      final doc = _documents.where((d) => (d['document_type']?.toString() ?? '').toUpperCase() == type).firstOrNull;
+      return (doc?['status']?.toString() ?? 'MISSING').toUpperCase();
+    }
+
+    for (final reqDoc in const ['IDENTITY', 'ADDRESS', 'BANK_PASSBOOK']) {
+      final st = docStatusFor(reqDoc);
+      if (st == 'MISSING') {
+        blockers.add('Required document ${reqDoc.replaceAll('_', ' ')} is not uploaded.');
+      } else if (st != 'APPROVED') {
+        blockers.add('Document ${reqDoc.replaceAll('_', ' ')} is $st (must be APPROVED).');
+      }
+    }
+    return blockers;
+  }
+
+  Future<void> _updateBankVerification(String status) async {
+    final remarksController = TextEditingController();
+    final isApprove = status == 'APPROVED';
+    final isResubmit = status == 'RESUBMIT';
+    final label = isApprove
+        ? 'Verify Bank & Passbook'
+        : isResubmit
+            ? 'Request Bank Resubmission'
+            : 'Flag Bank Account Issue';
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(
+              isApprove ? Icons.verified_outlined : Icons.account_balance_outlined,
+              color: isApprove
+                  ? const Color(0xFF2E7D32)
+                  : isResubmit
+                      ? AppColors.secondary
+                      : AppColors.error,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(label)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isApprove
+                  ? 'Confirm that ${_worker.bankName ?? 'Bank'} A/C (${_worker.maskedAccountNumber}, IFSC: ${_worker.ifscCode ?? '—'}) matches the uploaded passbook for ${_worker.name}?'
+                  : 'Provide clear remarks explaining what needs correction on the bank account or passbook.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: remarksController,
+              decoration: InputDecoration(
+                labelText: isApprove ? 'Verification Remarks (Optional)' : 'Remarks / Reason *',
+                border: const OutlineInputBorder(),
+                hintText: isApprove
+                    ? 'e.g. Account holder & IFSC matched with passbook front page'
+                    : 'e.g. Account number mismatch with passbook image',
+              ),
+              maxLines: 2,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: isApprove
+                  ? const Color(0xFF2E7D32)
+                  : isResubmit
+                      ? AppColors.secondary
+                      : AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              if (!isApprove && remarksController.text.trim().isEmpty) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(content: Text('Please enter remarks explaining the issue.')),
+                );
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
+            child: Text(isApprove ? 'Verify Bank' : isResubmit ? 'Request Resubmit' : 'Flag Issue'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await _executeAction(
+        actionName: label,
+        action: () => DI.adminRepo.updateWorkerBankVerificationStatus(
+          _worker.id,
+          status: status,
+          remarks: remarksController.text.trim().isNotEmpty ? remarksController.text.trim() : null,
+        ),
+      );
+    }
+    remarksController.dispose();
+  }
+
   Future<void> _handleApprove() async {
+    final blockers = _getApprovalBlockers();
+    if (blockers.isNotEmpty) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.gpp_maybe_outlined, color: Color(0xFFE65100)),
+              SizedBox(width: 8),
+              Expanded(child: Text('Complete Verification Before Approval')),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Federation policy requires verified Identity Proof, Address Proof, Bank Account details, and Bank Passbook before authorizing an artisan for work & payouts:',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 10),
+              ...blockers.map(
+                (b) => Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('• ', style: TextStyle(color: AppColors.error, fontWeight: FontWeight.bold)),
+                      Expanded(child: Text(b, style: const TextStyle(fontSize: 12, color: AppColors.error))),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Inspect Bank & Documents'),
+            ),
+          ],
+        ),
+      );
+      return;
+    }
+
     final remarksController = TextEditingController();
     final confirmed = await showDialog<bool>(
       context: context,
@@ -760,6 +1084,14 @@ class _AdminWorkerVerificationDetailScreenState
           ),
         ),
         actions: [
+          TextButton.icon(
+            onPressed: () => showWorkerIdCardModal(context, _worker),
+            icon: const Icon(Icons.badge_outlined, size: 18, color: Color(0xFF0D3557)),
+            label: const Text(
+              'ID Card',
+              style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF0D3557)),
+            ),
+          ),
           IconButton(
             tooltip: 'Refresh file',
             icon: const Icon(Icons.refresh, color: AppColors.primary),
@@ -825,6 +1157,8 @@ class _AdminWorkerVerificationDetailScreenState
                           _buildCooperativeCard(),
                           const SizedBox(height: 16),
                           _buildInsuranceWelfareCard(),
+                          const SizedBox(height: 16),
+                          _buildBankPayoutCard(),
                           const SizedBox(height: 16),
                           _buildDocumentsCard(),
                           const SizedBox(height: 16),
@@ -998,11 +1332,15 @@ class _AdminWorkerVerificationDetailScreenState
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Verification Actions',
-                style: AppTypography.titleMd.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  'Verification Actions',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
               if (_isProcessingAction)
@@ -1100,11 +1438,15 @@ class _AdminWorkerVerificationDetailScreenState
             children: [
               const Icon(Icons.person_outline, size: 20, color: AppColors.primary),
               const SizedBox(width: 8),
-              Text(
-                'Personal & Address Information',
-                style: AppTypography.titleMd.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  'Personal & Address Information',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ],
@@ -1112,8 +1454,6 @@ class _AdminWorkerVerificationDetailScreenState
           const SizedBox(height: 14),
           _buildInfoRow('Full Name', _worker.name),
           _buildInfoRow('Phone Number', _worker.phone),
-          _buildInfoRow('Date of Birth', _worker.dob?.isNotEmpty == true ? _worker.dob! : 'Not specified'),
-          _buildInfoRow('Gender', _worker.gender?.isNotEmpty == true ? _worker.gender! : 'Not specified'),
           _buildInfoRow('Current Address', _worker.address?.isNotEmpty == true ? _worker.address! : _worker.serviceLocation),
           _buildInfoRow('District', _worker.district?.isNotEmpty == true ? _worker.district! : 'Pune District'),
           _buildInfoRow('PIN Code', _worker.pincode?.isNotEmpty == true ? _worker.pincode! : 'Not specified'),
@@ -1122,13 +1462,100 @@ class _AdminWorkerVerificationDetailScreenState
     );
   }
 
+  Future<void> _handleResolveSkillTicket(Map<String, dynamic> ticket, bool isApproved) async {
+    final remarksCtrl = TextEditingController();
+    final ticketId = ticket['id']?.toString() ?? '';
+    final reqTrade = (ticket['requested_trade'] ?? ticket['requested_skill'] ?? '').toString();
+    final reqSkill = (ticket['requested_skill'] ?? reqTrade).toString();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(
+              isApproved ? Icons.verified_outlined : Icons.cancel_outlined,
+              color: isApproved ? const Color(0xFF2E7D32) : AppColors.error,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(isApproved ? 'Verify Certificate & Apply Trade Skill' : 'Reject Trade Skill Request'),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isApproved
+                  ? 'Confirm supporting certificate "${ticket['supporting_doc_name'] ?? 'Skill Certificate'}" is valid and change ${_worker.name}\'s trade skill to "$reqTrade"?'
+                  : 'Reject the requested trade skill change to "$reqTrade" for ${_worker.name}?',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: remarksCtrl,
+              decoration: InputDecoration(
+                labelText: isApproved ? 'Verification Remarks (Optional)' : 'Rejection Reason *',
+                border: const OutlineInputBorder(),
+              ),
+              maxLines: 2,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: isApproved ? const Color(0xFF2E7D32) : AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              if (!isApproved && remarksCtrl.text.trim().isEmpty) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(content: Text('Please provide a rejection reason.')),
+                );
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
+            child: Text(isApproved ? 'Verify & Apply Skill' : 'Reject'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true) {
+      await _executeAction(
+        actionName: isApproved ? 'Trade Skill Verified & Updated' : 'Trade Skill Ticket Rejected',
+        action: () => DI.adminRepo.resolveSkillChangeTicket(
+          ticketId: ticketId,
+          workerId: _worker.id,
+          isApproved: isApproved,
+          requestedTrade: reqTrade,
+          requestedSkill: reqSkill,
+          remarks: remarksCtrl.text.trim().isNotEmpty ? remarksCtrl.text.trim() : null,
+        ),
+      );
+    }
+    remarksCtrl.dispose();
+  }
+
   Widget _buildWorkSkillsCard() {
+    final pendingSkillTicket = _skillTickets.where((t) => (t['status']?.toString().toUpperCase() ?? '') == 'PENDING').firstOrNull;
+    final matchingSkillDoc = _documents
+        .where((d) => (d['document_type']?.toString() ?? '').toUpperCase() == 'SKILL_CERTIFICATE')
+        .firstOrNull;
+
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.outlineVariant),
+        border: Border.all(
+          color: pendingSkillTicket != null ? const Color(0xFFFFB74D) : AppColors.outlineVariant,
+          width: pendingSkillTicket != null ? 1.5 : 1.0,
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1136,19 +1563,26 @@ class _AdminWorkerVerificationDetailScreenState
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.handyman_outlined, size: 20, color: AppColors.primary),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Trade & Skill Qualifications',
-                    style: AppTypography.titleMd.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.primary,
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.handyman_outlined, size: 20, color: AppColors.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Trade & Skill Qualifications',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.titleMd.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primary,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -1189,6 +1623,99 @@ class _AdminWorkerVerificationDetailScreenState
                 : _worker.serviceLocation,
           ),
           _buildInfoRow('Dispatch Availability', _worker.isAvailable ? 'Available for Bookings' : 'Currently Offline'),
+          if (pendingSkillTicket != null) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF8E1),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFFB74D)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.workspace_premium_outlined, color: Color(0xFFE65100), size: 18),
+                      SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Pending Trade Skill Change Ticket',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFFBF360C)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Requested Trade: ${pendingSkillTicket['requested_trade'] ?? pendingSkillTicket['requested_skill']}',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AppColors.primary),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Reason: ${pendingSkillTicket['reason'] ?? 'Not specified'}',
+                    style: const TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      const Icon(Icons.attach_file, size: 14, color: AppColors.primary),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          'Supporting Certificate: ${pendingSkillTicket['supporting_doc_name'] ?? 'Skill Certificate'}',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.primary),
+                        ),
+                      ),
+                      TextButton.icon(
+                        onPressed: () => _viewDocument(
+                          matchingSkillDoc ??
+                              {
+                                'id': pendingSkillTicket['id'],
+                                'worker_id': _worker.id,
+                                'document_type': 'SKILL_CERTIFICATE',
+                                'storage_path': pendingSkillTicket['supporting_doc_path'] ?? '',
+                                'file_name': pendingSkillTicket['supporting_doc_name'] ?? 'skill_certificate.pdf',
+                                'mime_type': pendingSkillTicket['supporting_doc_mime'] ?? 'application/pdf',
+                                'status': 'PENDING',
+                              },
+                        ),
+                        icon: const Icon(Icons.visibility_outlined, size: 14),
+                        label: const Text('Inspect Cert', style: TextStyle(fontSize: 11)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF2E7D32),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
+                        onPressed: _isProcessingAction ? null : () => _handleResolveSkillTicket(pendingSkillTicket, true),
+                        icon: const Icon(Icons.verified_outlined, size: 16),
+                        label: const Text('Verify Cert & Apply Skill', style: TextStyle(fontSize: 12)),
+                      ),
+                      const SizedBox(width: 10),
+                      OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.error,
+                          side: const BorderSide(color: AppColors.error),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        ),
+                        onPressed: _isProcessingAction ? null : () => _handleResolveSkillTicket(pendingSkillTicket, false),
+                        icon: const Icon(Icons.cancel_outlined, size: 16),
+                        label: const Text('Reject', style: TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -1222,23 +1749,30 @@ class _AdminWorkerVerificationDetailScreenState
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    Icons.map,
-                    size: 20,
-                    color: pendingTicket != null ? const Color(0xFFE65100) : AppColors.primary,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Territorial Jurisdiction & Service Areas',
-                    style: AppTypography.titleMd.copyWith(
-                      fontWeight: FontWeight.bold,
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.map,
+                      size: 20,
                       color: pendingTicket != null ? const Color(0xFFE65100) : AppColors.primary,
                     ),
-                  ),
-                ],
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Territorial Jurisdiction & Service Areas',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.titleMd.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: pendingTicket != null ? const Color(0xFFE65100) : AppColors.primary,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -1827,11 +2361,15 @@ class _AdminWorkerVerificationDetailScreenState
             children: [
               const Icon(Icons.account_balance_outlined, size: 20, color: AppColors.primary),
               const SizedBox(width: 8),
-              Text(
-                'Cooperative & Federation Affiliation',
-                style: AppTypography.titleMd.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  'Cooperative & Federation Affiliation',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ],
@@ -1889,6 +2427,8 @@ class _AdminWorkerVerificationDetailScreenState
     final ins = _insurance;
     final isPending = ins?.isPendingApproval ?? false;
     final isApproved = ins?.isApproved ?? false;
+    final isCancelled = ins?.isCancelled ?? false;
+    final isRejected = ins?.isRejected ?? false;
 
     Color badgeBg;
     Color badgeText;
@@ -1902,17 +2442,32 @@ class _AdminWorkerVerificationDetailScreenState
       badgeBg = AppColors.warningContainer;
       badgeText = AppColors.onWarningContainer;
       badgeLabel = 'Pending Approval';
+    } else if (isCancelled) {
+      badgeBg = const Color(0xFFFFEBEE);
+      badgeText = AppColors.error;
+      badgeLabel = 'Cancelled';
+    } else if (isRejected) {
+      badgeBg = const Color(0xFFFFEBEE);
+      badgeText = AppColors.error;
+      badgeLabel = 'Rejected';
     } else {
       badgeBg = const Color(0xFFF3F4F6);
       badgeText = const Color(0xFF4B5563);
       badgeLabel = 'Not Applied';
     }
 
-    final policyNum = isApproved
-        ? ins!.maskedPolicyNumber
-        : (isPending ? 'Pending Issuance (Requires Admin Approval)' : 'Not Applied');
+    final policyNum = (isApproved || isCancelled) && ins != null && ins.policyNumber.startsWith('POL-')
+        ? ins.policyNumber
+        : (isPending ? 'Pending Serial Assignment' : 'Not Applied');
+    final serialLabel = ins != null && ins.requestSerial != null
+        ? ins.formattedSerial
+        : 'Assigned on request';
+    final seriesLabel = ins?.policySeries ?? WorkerInsuranceModel.currentSeriesPrefix();
     final provider = ins?.providerName ?? 'Maharashtra State Cooperative Labour Federation Welfare Pool';
     final amt = '₹${(ins?.coverageAmount ?? 500000.0).toStringAsFixed(0)}';
+
+    final kycOk = _worker.isVerified || _worker.verificationStatus == VerificationStatus.approved;
+    final bankOk = _worker.bankVerified || _worker.bankVerificationStatus.toUpperCase() == 'APPROVED';
 
     return Container(
       padding: const EdgeInsets.all(18),
@@ -1927,18 +2482,22 @@ class _AdminWorkerVerificationDetailScreenState
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.health_and_safety_outlined, size: 20, color: AppColors.primary),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Welfare & Group Insurance',
-                    style: AppTypography.titleMd.copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.primary,
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.health_and_safety_outlined, size: 20, color: AppColors.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Welfare & Group Insurance',
+                        style: AppTypography.titleMd.copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primary,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -1972,28 +2531,136 @@ class _AdminWorkerVerificationDetailScreenState
                 Expanded(
                   child: Text(
                     isApproved
-                        ? 'External insurance provider integration pending. Group coverage active via Federation Welfare Fund.'
+                        ? 'Approved & Active (${ins?.formattedSerial ?? ''}). Worker does not need to apply again. You can cancel or suspend if required.'
                         : (isPending
-                            ? 'Worker submitted group insurance application. Admin approval required to generate policy number and issue certificate.'
-                            : 'Worker has not applied for group insurance coverage yet. Coverage is not automatically active until applied and approved.'),
+                            ? 'Worker applied for group insurance (${ins?.formattedSerial ?? 'Queued'}). Analyze readiness below and approve to assign serial policy number in series $seriesLabel.'
+                            : (isCancelled
+                                ? 'Policy ${ins?.policyNumber ?? ''} is currently Cancelled. Click Restart Insurance below to reactivate it immediately.'
+                                : 'Worker has not applied for group insurance coverage yet.')),
                     style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          // Proper Pre-Approval Analysis Box
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.outlineVariant),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Eligibility & Risk Analysis',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.primary),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    _buildAnalysisChip('KYC ${kycOk ? 'Verified' : 'Pending'}', kycOk),
+                    _buildAnalysisChip('Bank ${bankOk ? 'Verified' : 'Pending'}', bankOk),
+                    _buildAnalysisChip('Federation: ${_worker.guildName}', _worker.federationRefId != null),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          _buildInfoRow('Request Serial', serialLabel),
+          _buildInfoRow('Policy Series', seriesLabel),
           _buildInfoRow('Insurance Scheme', ins?.coverageType ?? 'Accidental & Medical Health Cover'),
           _buildInfoRow('Policy Number', policyNum),
           _buildInfoRow('Welfare Provider', provider),
           _buildInfoRow('Coverage Limit', amt),
           _buildInfoRow('Emergency Support', ins?.claimSupportPhone ?? '1800-266-9090'),
-          if (isApproved && ins != null) ...[
+          if (ins?.adminRemarks != null && ins!.adminRemarks!.isNotEmpty)
+            _buildInfoRow('Admin Remarks', ins.adminRemarks!),
+          if ((isApproved || isCancelled) && ins != null) ...[
             _buildInfoRow('Effective From', ins.startDate.toIso8601String().split('T').first),
             _buildInfoRow('Valid Until', ins.expiryDate.toIso8601String().split('T').first),
           ],
-          if (!isApproved) ...[
-            const SizedBox(height: 16),
+          const SizedBox(height: 16),
+          if (isApproved)
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.error,
+                  side: const BorderSide(color: AppColors.error),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                icon: const Icon(Icons.cancel_outlined, size: 18),
+                label: const Text(
+                  'Cancel Insurance Policy',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+                onPressed: _isProcessingAction ? null : _cancelInsurance,
+              ),
+            )
+          else if (isCancelled)
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                icon: const Icon(Icons.restart_alt, size: 18),
+                label: const Text(
+                  'Restart Insurance Policy',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                ),
+                onPressed: _isProcessingAction ? null : _restartInsurance,
+              ),
+            )
+          else if (isPending)
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2E7D32),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    icon: const Icon(Icons.verified_user_outlined, size: 18),
+                    label: const Text(
+                      'Approve & Generate Serial Policy',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                    ),
+                    onPressed: _isProcessingAction ? null : _approveInsurance,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.error,
+                      side: const BorderSide(color: AppColors.error),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    icon: const Icon(Icons.close, size: 16),
+                    label: const Text('Reject', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    onPressed: _isProcessingAction ? null : _rejectInsurance,
+                  ),
+                ),
+              ],
+            )
+          else
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
@@ -2004,14 +2671,226 @@ class _AdminWorkerVerificationDetailScreenState
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                 ),
                 icon: const Icon(Icons.verified_user_outlined, size: 18),
-                label: Text(
-                  isPending
-                      ? 'Approve Insurance & Generate Policy'
-                      : 'Enroll Worker & Issue Group Policy',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                label: const Text(
+                  'Enroll Worker & Issue Group Policy',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                 ),
                 onPressed: _isProcessingAction ? null : _approveInsurance,
               ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAnalysisChip(String label, bool passed) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: passed ? const Color(0xFFE8F5E9) : const Color(0xFFFFF8E1),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            passed ? Icons.check_circle : Icons.pending_outlined,
+            size: 13,
+            color: passed ? const Color(0xFF2E7D32) : const Color(0xFFE65100),
+          ),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: passed ? const Color(0xFF1B5E20) : const Color(0xFFE65100),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBankPayoutCard() {
+    final bankStatus = _worker.bankVerificationStatus.toUpperCase();
+    final isBankApproved = _worker.bankVerified || bankStatus == 'APPROVED';
+    final isFlagged = bankStatus == 'FLAGGED';
+    final isResubmit = bankStatus == 'RESUBMIT' || bankStatus == 'RESUBMISSION_REQUESTED';
+
+    final passbookDoc = _documents
+        .where((d) => (d['document_type']?.toString() ?? '').toUpperCase() == 'BANK_PASSBOOK')
+        .firstOrNull;
+    final passbookStatus = (passbookDoc?['status']?.toString() ?? '').toUpperCase();
+
+    Color badgeBg;
+    Color badgeText;
+    String badgeLabel;
+    if (!_worker.hasBankDetails) {
+      badgeBg = AppColors.surfaceContainerHigh;
+      badgeText = AppColors.onSurfaceVariant;
+      badgeLabel = 'NOT PROVIDED';
+    } else if (isBankApproved) {
+      badgeBg = AppColors.tertiaryContainer;
+      badgeText = AppColors.onTertiaryContainer;
+      badgeLabel = 'BANK VERIFIED';
+    } else if (isFlagged) {
+      badgeBg = AppColors.errorContainer;
+      badgeText = AppColors.error;
+      badgeLabel = 'FLAGGED';
+    } else if (isResubmit) {
+      badgeBg = AppColors.secondaryContainer;
+      badgeText = AppColors.onSecondaryContainer;
+      badgeLabel = 'RESUBMIT';
+    } else {
+      badgeBg = AppColors.warningContainer;
+      badgeText = AppColors.onWarningContainer;
+      badgeLabel = 'PENDING CHECK';
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isBankApproved
+              ? const Color(0xFF81C784)
+              : isFlagged
+                  ? AppColors.error.withValues(alpha: 0.5)
+                  : AppColors.outlineVariant,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.account_balance_outlined, size: 20, color: AppColors.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Bank & Payout Inspection',
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  badgeLabel,
+                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: badgeText),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          _buildInfoRow('Account Holder', _worker.bankAccountHolder ?? 'Not provided'),
+          _buildInfoRow('Bank Name', _worker.bankName ?? 'Not provided'),
+          _buildInfoRow('Account Number', _worker.bankAccountNumber ?? 'Not provided'),
+          _buildInfoRow('IFSC Code', _worker.ifscCode ?? 'Not provided'),
+          if (_worker.branchName != null && _worker.branchName!.isNotEmpty)
+            _buildInfoRow('Branch Name', _worker.branchName!),
+          if (_worker.upiId != null && _worker.upiId!.isNotEmpty)
+            _buildInfoRow('UPI ID', _worker.upiId!),
+          if (_worker.bankVerificationRemarks != null && _worker.bankVerificationRemarks!.isNotEmpty)
+            _buildInfoRow('Inspection Remarks', _worker.bankVerificationRemarks!),
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: AppColors.outlineVariant),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  passbookDoc != null ? Icons.menu_book_outlined : Icons.warning_amber_rounded,
+                  color: passbookDoc != null ? AppColors.primary : const Color(0xFFE65100),
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Bank Passbook / Cancelled Cheque',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AppColors.primary),
+                      ),
+                      Text(
+                        passbookDoc != null
+                            ? '${passbookDoc['file_name'] ?? 'Passbook uploaded'} • ${passbookStatus.isEmpty ? 'PENDING' : passbookStatus}'
+                            : 'No passbook document uploaded by worker yet',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: passbookDoc != null ? AppColors.onSurfaceVariant : AppColors.error,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (passbookDoc != null)
+                  OutlinedButton.icon(
+                    onPressed: () => _viewDocument(passbookDoc),
+                    icon: const Icon(Icons.open_in_new, size: 14),
+                    label: const Text('Inspect', style: TextStyle(fontSize: 12)),
+                  ),
+              ],
+            ),
+          ),
+          if (_worker.hasBankDetails) ...[
+            const SizedBox(height: 14),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (!isBankApproved)
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2E7D32),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    ),
+                    onPressed: _isProcessingAction ? null : () => _updateBankVerification('APPROVED'),
+                    icon: const Icon(Icons.verified_outlined, size: 15),
+                    label: const Text('Verify Bank & Passbook', style: TextStyle(fontSize: 12)),
+                  ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    foregroundColor: AppColors.secondary,
+                    side: BorderSide(color: AppColors.secondary.withValues(alpha: 0.6)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onPressed: _isProcessingAction ? null : () => _updateBankVerification('RESUBMIT'),
+                  icon: const Icon(Icons.replay_rounded, size: 15),
+                  label: const Text('Resubmit', style: TextStyle(fontSize: 12)),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    foregroundColor: AppColors.error,
+                    side: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onPressed: _isProcessingAction ? null : () => _updateBankVerification('FLAGGED'),
+                  icon: const Icon(Icons.flag_outlined, size: 15),
+                  label: const Text('Flag Issue', style: TextStyle(fontSize: 12)),
+                ),
+              ],
             ),
           ],
         ],
@@ -2034,11 +2913,15 @@ class _AdminWorkerVerificationDetailScreenState
             children: [
               const Icon(Icons.folder_shared_outlined, size: 20, color: AppColors.primary),
               const SizedBox(width: 8),
-              Text(
-                'Verification Documents',
-                style: AppTypography.titleMd.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  'Verification Documents',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ],
@@ -2191,70 +3074,60 @@ class _AdminWorkerVerificationDetailScreenState
                     ),
                     // Action row
                     Container(
+                      width: double.infinity,
                       padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
-                      child: Row(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
                         children: [
                           // VIEW button
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                side: BorderSide(color: AppColors.primary.withValues(alpha: 0.5)),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                              ),
-                              onPressed: () => _viewDocument(d),
-                              icon: const Icon(Icons.open_in_new, size: 14),
-                              label: const Text('View', style: TextStyle(fontSize: 12)),
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              side: BorderSide(color: AppColors.primary.withValues(alpha: 0.5)),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                             ),
+                            onPressed: () => _viewDocument(d),
+                            icon: const Icon(Icons.open_in_new, size: 14),
+                            label: const Text('View', style: TextStyle(fontSize: 12)),
                           ),
-                          const SizedBox(width: 6),
                           // APPROVE button: Shown ONLY when document is NOT approved
-                          if (!isApproved) ...[
-                            Expanded(
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: const Color(0xFF2E7D32),
-                                  foregroundColor: Colors.white,
-                                  padding: const EdgeInsets.symmetric(vertical: 8),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                ),
-                                onPressed: () => _updateDocumentStatus(d, 'APPROVED'),
-                                icon: const Icon(Icons.check, size: 14),
-                                label: const Text('Approve', style: TextStyle(fontSize: 12)),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                          ],
-                          // RESUBMIT button: Shown when document IS approved (Approve button hidden)
-                          if (isApproved) ...[
-                            Expanded(
-                              child: OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  padding: const EdgeInsets.symmetric(vertical: 8),
-                                  foregroundColor: AppColors.secondary,
-                                  side: BorderSide(color: AppColors.secondary.withValues(alpha: 0.7)),
-                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                ),
-                                onPressed: () => _updateDocumentStatus(d, 'RESUBMIT'),
-                                icon: const Icon(Icons.replay_rounded, size: 14),
-                                label: const Text('Resubmit', style: TextStyle(fontSize: 12)),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                          ],
-                          // FLAG QUERIES button
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              style: OutlinedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                foregroundColor: AppColors.error,
-                                side: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
+                          if (!isApproved)
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF2E7D32),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                               ),
-                              onPressed: () => _updateDocumentStatus(d, 'FLAGGED'),
-                              icon: const Icon(Icons.flag_outlined, size: 14),
-                              label: const Text('Flag Queries', style: TextStyle(fontSize: 12)),
+                              onPressed: () => _updateDocumentStatus(d, 'APPROVED'),
+                              icon: const Icon(Icons.check, size: 14),
+                              label: const Text('Approve', style: TextStyle(fontSize: 12)),
                             ),
+                          // RESUBMIT button: Shown when document IS approved (Approve button hidden)
+                          if (isApproved)
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                foregroundColor: AppColors.secondary,
+                                side: BorderSide(color: AppColors.secondary.withValues(alpha: 0.7)),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                              ),
+                              onPressed: () => _updateDocumentStatus(d, 'RESUBMIT'),
+                              icon: const Icon(Icons.replay_rounded, size: 14),
+                              label: const Text('Resubmit', style: TextStyle(fontSize: 12)),
+                            ),
+                          // FLAG QUERIES button
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                              foregroundColor: AppColors.error,
+                              side: BorderSide(color: AppColors.error.withValues(alpha: 0.5)),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                            ),
+                            onPressed: () => _updateDocumentStatus(d, 'FLAGGED'),
+                            icon: const Icon(Icons.flag_outlined, size: 14),
+                            label: const Text('Flag Queries', style: TextStyle(fontSize: 12)),
                           ),
                         ],
                       ),
@@ -2283,11 +3156,15 @@ class _AdminWorkerVerificationDetailScreenState
             children: [
               const Icon(Icons.history, size: 20, color: AppColors.primary),
               const SizedBox(width: 8),
-              Text(
-                'Verification Audit History',
-                style: AppTypography.titleMd.copyWith(
-                  fontWeight: FontWeight.bold,
-                  color: AppColors.primary,
+              Expanded(
+                child: Text(
+                  'Verification Audit History',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(
+                    fontWeight: FontWeight.bold,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
             ],
@@ -2385,6 +3262,60 @@ class _AdminWorkerVerificationDetailScreenState
           ),
         ],
       ),
+    );
+  }
+}
+
+class _InsuranceRemarksDialog extends StatefulWidget {
+  final String title;
+  final String hint;
+  final String confirmLabel;
+  final Color confirmColor;
+
+  const _InsuranceRemarksDialog({
+    required this.title,
+    required this.hint,
+    required this.confirmLabel,
+    required this.confirmColor,
+  });
+
+  @override
+  State<_InsuranceRemarksDialog> createState() => _InsuranceRemarksDialogState();
+}
+
+class _InsuranceRemarksDialogState extends State<_InsuranceRemarksDialog> {
+  final _ctrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+      content: TextField(
+        controller: _ctrl,
+        maxLines: 2,
+        decoration: InputDecoration(
+          labelText: 'Admin Remarks (Optional)',
+          hintText: widget.hint,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Back')),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: widget.confirmColor,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+          child: Text(widget.confirmLabel),
+        ),
+      ],
     );
   }
 }

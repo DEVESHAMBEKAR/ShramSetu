@@ -337,22 +337,26 @@ class _AdminProfileScreenState extends State<AdminProfileScreen> {
   Widget _buildMenuCard(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: AppColors.surfaceContainerLowest,
         borderRadius: AppRadius.radiusXl,
         boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 4)],
       ),
-      child: Column(
-        children: [
-          _buildMenuItem(context, Icons.engineering, 'Worker Management', () => Navigator.push(context, MaterialPageRoute(builder: (_) => AdminWorkersScreen(isSuperAdmin: _isSuperAdmin)))),
-          const Divider(height: 1, indent: 56),
-          _buildMenuItem(context, Icons.group, 'Customer Management', () => Navigator.push(context, MaterialPageRoute(builder: (_) => AdminCustomersScreen(isSuperAdmin: _isSuperAdmin)))),
-          const Divider(height: 1, indent: 56),
-          _buildMenuItem(context, Icons.support_agent, 'Complaints & Support', () => Navigator.push(context, MaterialPageRoute(builder: (_) => AdminComplaintsScreen(isSuperAdmin: _isSuperAdmin)))),
-          const Divider(height: 1, indent: 56),
-          _buildMenuItem(context, Icons.volunteer_activism, 'Welfare & Benefits', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminWelfareScreen()))),
-          const Divider(height: 1, indent: 56),
-          _buildMenuItem(context, Icons.analytics, 'Platform Analytics', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminAnalyticsScreen()))),
-        ],
+      child: Material(
+        color: AppColors.surfaceContainerLowest,
+        borderRadius: AppRadius.radiusXl,
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          children: [
+            _buildMenuItem(context, Icons.engineering, 'Worker Management', () => Navigator.push(context, MaterialPageRoute(builder: (_) => AdminWorkersScreen(isSuperAdmin: _isSuperAdmin)))),
+            const Divider(height: 1, indent: 56),
+            _buildMenuItem(context, Icons.group, 'Customer Management', () => Navigator.push(context, MaterialPageRoute(builder: (_) => AdminCustomersScreen(isSuperAdmin: _isSuperAdmin)))),
+            const Divider(height: 1, indent: 56),
+            _buildMenuItem(context, Icons.support_agent, 'Complaints & Support', () => Navigator.push(context, MaterialPageRoute(builder: (_) => AdminComplaintsScreen(isSuperAdmin: _isSuperAdmin)))),
+            const Divider(height: 1, indent: 56),
+            _buildMenuItem(context, Icons.volunteer_activism, 'Welfare & Benefits', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminWelfareScreen()))),
+            const Divider(height: 1, indent: 56),
+            _buildMenuItem(context, Icons.analytics, 'Platform Analytics', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminAnalyticsScreen()))),
+          ],
+        ),
       ),
     );
   }

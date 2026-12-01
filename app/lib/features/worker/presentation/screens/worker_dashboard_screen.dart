@@ -5,6 +5,8 @@ import '../../../../core/theme/app_spacing.dart';
 import '../../data/models/worker_models.dart';
 import '../../../../core/config/dependency_injection.dart';
 import 'worker_job_detail_screen.dart';
+import '../widgets/worker_bank_update_dialog.dart';
+import '../widgets/worker_id_card_widget.dart';
 import '../widgets/worker_top_app_bar_actions.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
@@ -86,6 +88,7 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
 
         final worker = snapshot.data![0] as WorkerProfile;
         final allBookings = snapshot.data![1] as List<JobRequest>;
+        final bankLocked = worker.requiresBankVerificationForWork;
 
         final activeRequests = allBookings
             .where((j) => j.status == BookingStatus.pending)
@@ -111,9 +114,13 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  if (bankLocked) ...[
+                    _buildBankVerificationLockBanner(worker),
+                    const SizedBox(height: AppSpacing.spacingMd),
+                  ],
                   _buildIdentityAndDutyCard(worker),
                   const SizedBox(height: AppSpacing.spacingMd),
-                  if (activeRequests.isNotEmpty && worker.isAvailable) ...[
+                  if (activeRequests.isNotEmpty && worker.isAvailable && !bankLocked) ...[
                     _buildUrgentJobAlertCard(activeRequests.first),
                     const SizedBox(height: AppSpacing.spacingMd),
                   ],
@@ -209,8 +216,79 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
     );
   }
 
+  Widget _buildBankVerificationLockBanner(WorkerProfile worker) {
+    final missingBank = !worker.hasBankDetails;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: missingBank ? const Color(0xFFFFEBEE) : const Color(0xFFFFF8E1),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: missingBank ? AppColors.error.withValues(alpha: 0.45) : const Color(0xFFFFB74D),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.account_balance_outlined,
+                color: missingBank ? AppColors.error : const Color(0xFFE65100),
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  missingBank
+                      ? 'Bank Account Missing — Work Paused'
+                      : 'Bank & Passbook Verification Pending',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: missingBank ? AppColors.error : const Color(0xFFBF360C),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            missingBank
+                ? 'Please update your payout Bank Account details and Passbook copy. You cannot go online or accept work until verified by your Federation Admin.'
+                : 'Your bank details are submitted for inspection. Work & job dispatch unlock automatically once your Federation Admin verifies your passbook.',
+            style: const TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant, height: 1.3),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: missingBank ? AppColors.error : const Color(0xFFE65100),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+              onPressed: () async {
+                final saved = await showWorkerBankUpdatePopup(
+                  context,
+                  worker: worker,
+                  onSaved: _refreshData,
+                );
+                if (saved && mounted) _refreshData();
+              },
+              icon: const Icon(Icons.edit_note, size: 18),
+              label: Text(missingBank ? 'Update Bank Details & Passbook' : 'View / Update Bank Details'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildIdentityAndDutyCard(WorkerProfile worker) {
-    final isOnline = worker.isAvailable;
+    final bankLocked = worker.requiresBankVerificationForWork;
+    final isOnline = !bankLocked && worker.isAvailable;
     return Container(
       padding: const EdgeInsets.all(AppSpacing.spacingMd),
       decoration: BoxDecoration(
@@ -340,19 +418,23 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: AppColors.background,
-                            border: Border.all(color: AppColors.outlineVariant),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Text(
-                            'Guild #${worker.guildId}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: AppColors.onSurfaceVariant,
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: AppColors.background,
+                              border: Border.all(color: AppColors.outlineVariant),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Text(
+                              'ID ${worker.formattedWorkerId}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: AppColors.onSurfaceVariant,
+                              ),
                             ),
                           ),
                         ),
@@ -361,90 +443,134 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                   ],
                 ),
               ),
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: AppColors.background,
-                  border: Border.all(color: AppColors.outlineVariant),
+              Tooltip(
+                message: 'Digital Worker ID Card',
+                child: InkWell(
                   borderRadius: BorderRadius.circular(12),
+                  onTap: () => showWorkerIdCardModal(context, worker),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      border: Border.all(color: AppColors.outlineVariant),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Icon(Icons.badge_outlined, color: AppColors.primary, size: 20),
+                  ),
                 ),
-                child: const Icon(Icons.badge_outlined, color: AppColors.primary, size: 20),
               ),
             ],
           ),
           const SizedBox(height: AppSpacing.spacingSm),
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: AppColors.background,
-              border: Border.all(color: AppColors.outlineVariant),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(
-                        color: isOnline ? AppColors.onTertiaryContainer : AppColors.onSurfaceVariant,
-                        shape: BoxShape.circle,
-                        boxShadow: isOnline
-                            ? [
-                                BoxShadow(
-                                  color: AppColors.onTertiaryContainer.withValues(alpha: 0.4),
-                                  blurRadius: 6,
-                                  spreadRadius: 2,
-                                )
-                              ]
-                            : null,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+          GestureDetector(
+            onTap: bankLocked
+                ? () async {
+                    final saved = await showWorkerBankUpdatePopup(
+                      context,
+                      worker: worker,
+                      onSaved: _refreshData,
+                    );
+                    if (saved && mounted) _refreshData();
+                  }
+                : null,
+            child: Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.background,
+                border: Border.all(color: AppColors.outlineVariant),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Row(
                       children: [
-                        Row(
-                          children: [
-                            Text(
-                              (isOnline ? 'ONLINE' : 'OFFLINE').tr(),
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                                color: isOnline ? AppColors.onTertiaryContainer : AppColors.onSurfaceVariant,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                            Text(
-                              isOnline ? ' • Receiving Jobs in ${worker.serviceLocation}' : ' • On Break',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                color: AppColors.onSurfaceVariant,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ],
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: isOnline ? AppColors.onTertiaryContainer : AppColors.onSurfaceVariant,
+                            shape: BoxShape.circle,
+                            boxShadow: isOnline
+                                ? [
+                                    BoxShadow(
+                                      color: AppColors.onTertiaryContainer.withValues(alpha: 0.4),
+                                      blurRadius: 6,
+                                      spreadRadius: 2,
+                                    )
+                                  ]
+                                : null,
+                          ),
                         ),
-                        const SizedBox(height: 1),
-                        Text(
-                          isOnline ? '3.5 km priority radius • Instant alerts' : 'Tap switch to resume shifts',
-                          style: const TextStyle(
-                            fontSize: 11,
-                            color: AppColors.onSurfaceVariant,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    bankLocked ? 'BANK LOCKED' : (isOnline ? 'ONLINE' : 'OFFLINE').tr(),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w800,
+                                      color: bankLocked
+                                          ? AppColors.error
+                                          : (isOnline ? AppColors.onTertiaryContainer : AppColors.onSurfaceVariant),
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                                  Flexible(
+                                    child: Text(
+                                      bankLocked
+                                          ? ' • Verify bank account'
+                                          : (isOnline ? ' • Receiving Jobs in ${worker.serviceLocation}' : ' • On Break'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: AppColors.onSurfaceVariant,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 1),
+                              Text(
+                                bankLocked
+                                    ? 'Update & verify Bank Passbook to enable duty mode'
+                                    : (isOnline ? '3.5 km priority radius • Instant alerts' : 'Tap switch to resume shifts'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: AppColors.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
-                  ],
-                ),
-                GestureDetector(
-                  onTap: () async {
-                    await DI.workerRepo.updateWorkerAvailability(worker.id, !worker.isAvailable);
-                    _refreshData();
-                  },
+                  ),
+                  const SizedBox(width: 8),
+                  GestureDetector(
+                    onTap: () async {
+                      if (bankLocked) {
+                        final saved = await showWorkerBankUpdatePopup(
+                          context,
+                          worker: worker,
+                          onSaved: _refreshData,
+                        );
+                        if (saved && mounted) _refreshData();
+                        return;
+                      }
+                      await DI.workerRepo.updateWorkerAvailability(worker.id, !worker.isAvailable);
+                      _refreshData();
+                    },
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 200),
                     width: 52,
@@ -473,6 +599,7 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
               ],
             ),
           ),
+        ),
         ],
       ),
     );
@@ -839,12 +966,18 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                 letterSpacing: 0.5,
               ),
             ),
-            Text(
-              'Guild Cycle #${worker.guildId}',
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: AppColors.onSurfaceVariant,
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                'Guild Cycle #${worker.guildId}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.end,
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: AppColors.onSurfaceVariant,
+                ),
               ),
             ),
           ],
@@ -940,14 +1073,19 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                  color: AppColors.onSurfaceVariant,
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.onSurfaceVariant,
+                  ),
                 ),
               ),
+              const SizedBox(width: 4),
               Icon(icon, size: 16, color: iconColor),
             ],
           ),
@@ -1041,37 +1179,44 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(
-              children: [
-                Text(
-                  'COMPLETED TODAY'.tr(),
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.primary,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  width: 20,
-                  height: 20,
-                  decoration: const BoxDecoration(
-                    color: AppColors.outlineVariant,
-                    shape: BoxShape.circle,
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    completedJobs.length.toString(),
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.primary,
+            Expanded(
+              child: Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      'COMPLETED TODAY'.tr(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.primary,
+                        letterSpacing: 0.5,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 8),
+                  Container(
+                    width: 20,
+                    height: 20,
+                    decoration: const BoxDecoration(
+                      color: AppColors.outlineVariant,
+                      shape: BoxShape.circle,
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      completedJobs.length.toString(),
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.primary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
+            const SizedBox(width: 8),
             Text(
               'Full History →'.tr(),
               style: const TextStyle(
@@ -1275,45 +1420,54 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF8F9FA),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFE5E5EA)),
-                    ),
-                    child: const Icon(
-                      Icons.health_and_safety,
-                      color: AppColors.primary,
-                      size: 18,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  const Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Cooperative Safety Net',
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.primary,
-                        ),
+              Expanded(
+                child: Row(
+                  children: [
+                    Container(
+                      width: 32,
+                      height: 32,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8F9FA),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFE5E5EA)),
                       ),
-                      Text(
-                        'Pune District Trade Union Trust',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppColors.onSurfaceVariant,
-                        ),
+                      child: const Icon(
+                        Icons.health_and_safety,
+                        color: AppColors.primary,
+                        size: 18,
                       ),
-                    ],
-                  ),
-                ],
+                    ),
+                    const SizedBox(width: 10),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Cooperative Safety Net',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                          Text(
+                            'Pune District Trade Union Trust',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppColors.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -1351,20 +1505,27 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Row(
-                  children: [
-                    Icon(Icons.call, size: 16, color: AppColors.onSurfaceVariant),
-                    SizedBox(width: 6),
-                    Text(
-                      'Union Helpline: 1800-209-4092',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppColors.primary,
-                        fontWeight: FontWeight.w600,
+                const Expanded(
+                  child: Row(
+                    children: [
+                      Icon(Icons.call, size: 16, color: AppColors.onSurfaceVariant),
+                      SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Union Helpline: 1800-209-4092',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(

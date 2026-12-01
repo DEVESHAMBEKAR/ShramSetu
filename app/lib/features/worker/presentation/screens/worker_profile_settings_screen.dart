@@ -13,6 +13,11 @@ import '../../../../shared/widgets/map_location_picker_screen.dart';
 import '../../../../core/utils/distance_calculator.dart';
 import '../../../../core/services/india_geography_service.dart';
 import 'worker_kyc_screen.dart';
+import 'package:file_picker/file_picker.dart';
+import '../../../../shared/widgets/document_viewer/document_viewer_modal.dart';
+import '../widgets/worker_bank_update_dialog.dart';
+import '../widgets/worker_id_card_widget.dart';
+import '../../../../core/services/worker_photo_crop_service.dart';
 
 class _ProfileAreaSuggestion {
   final String name;
@@ -52,7 +57,9 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
     
     if (pickedFile != null) {
       try {
-        final Uint8List fileBytes = await pickedFile.readAsBytes();
+        final Uint8List rawBytes = await pickedFile.readAsBytes();
+        // Normalize & crop EVERY uploaded worker photo to exact uniform 4:5 ID ratio (480x600 JPEG)
+        final Uint8List fileBytes = WorkerPhotoCropService.cropToIdCardRatio(rawBytes);
         // Path in storage bucket: {worker_id}/avatar.jpg
         final storagePath = '${worker.id}/avatar.jpg';
         
@@ -180,7 +187,7 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                       decoration: BoxDecoration(color: AppColors.primary.withValues(alpha: 0.05), borderRadius: AppRadius.radiusFull),
-                      child: Text('Guild ${worker.guildId}', style: AppTypography.labelSm.copyWith(color: AppColors.onPrimaryFixedVariant)),
+                      child: Text('ID ${worker.formattedWorkerId}', style: AppTypography.labelSm.copyWith(color: AppColors.onPrimaryFixedVariant)),
                     ),
                   ],
                 ),
@@ -222,11 +229,24 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
           _buildAvailabilityToggle(worker),
           const Divider(height: 1, indent: 56),
           ListTile(
+            leading: const Icon(Icons.badge_outlined, color: Color(0xFF0D3557)),
+            title: Text('Digital Worker ID Card', style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold)),
+            subtitle: Text(
+              'ID ${worker.formattedWorkerId} • View QR & Download PDF',
+              style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+            ),
+            trailing: const Icon(Icons.qr_code_2, color: Color(0xFFF58220)),
+            onTap: () => showWorkerIdCardModal(context, worker),
+          ),
+          const Divider(height: 1, indent: 56),
+          ListTile(
             leading: const Icon(Icons.verified_user_outlined, color: AppColors.primary),
-            title: Row(
+            title: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text('Account Credentials', style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold)),
-                const SizedBox(width: 8),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                   decoration: BoxDecoration(
@@ -257,28 +277,52 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
             },
           ),
           const Divider(height: 1, indent: 56),
+          _buildBankAccountTile(worker),
+          const Divider(height: 1, indent: 56),
           ListTile(
             leading: const Icon(Icons.handyman, color: AppColors.secondary),
-            title: Text('Trade Skills', style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold)),
+            title: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('Trade Skills', style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold)),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF8E1),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(color: const Color(0xFFFFB74D)),
+                  ),
+                  child: const Text(
+                    'Certificate Required',
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFE65100)),
+                  ),
+                ),
+              ],
+            ),
             subtitle: Text(
-              (worker.skills.isNotEmpty && worker.skills.first != 'General Services' && worker.skills.first != 'General Service')
+              '${(worker.skills.isNotEmpty && worker.skills.first != 'General Services' && worker.skills.first != 'General Service')
                   ? worker.skills.join(', ')
                   : (worker.trade != null && worker.trade != 'General Services' && worker.trade != 'General Service'
                       ? worker.trade!
-                      : 'Plumbing & Pipe Fitting'),
-              style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                      : 'Plumbing & Pipe Fitting')}\nRaise ticket + upload skill certificate for Admin approval',
+              style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant, height: 1.3),
             ),
-            trailing: const Icon(Icons.edit_outlined, color: AppColors.primary, size: 20),
+            isThreeLine: true,
+            trailing: const Icon(Icons.chevron_right, color: AppColors.outline),
             onTap: () => _showEditTradeSkillsDialog(worker),
           ),
           const Divider(height: 1, indent: 56),
           ListTile(
             leading: const Icon(Icons.location_on, color: AppColors.primary),
-            title: Row(
+            title: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text('Service Areas', style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold)),
-                if (worker.isVerified) ...[
-                  const SizedBox(width: 8),
+                if (worker.isVerified)
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(
@@ -295,7 +339,6 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
                       ],
                     ),
                   ),
-                ],
               ],
             ),
             subtitle: Text(
@@ -332,8 +375,17 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
       currentTrade = match;
     }
 
+    final formKey = GlobalKey<FormState>();
+    final reasonCtrl = TextEditingController();
     String selectedTrade = currentTrade;
     bool isSaving = false;
+    bool isUploadingCert = false;
+    bool ticketsLoaded = false;
+    List<Map<String, dynamic>> skillTickets = [];
+    String? uploadedPath;
+    String? uploadedName;
+    String? uploadedMime;
+    int? uploadedSize;
 
     showModalBottomSheet(
       context: context,
@@ -344,7 +396,18 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
       ),
       builder: (ctx) {
         return StatefulBuilder(
-          builder: (context, setModalState) {
+          builder: (modalCtx, setModalState) {
+            if (!ticketsLoaded) {
+              ticketsLoaded = true;
+              DI.workerRepo.getSkillChangeTickets(worker.id).then((list) {
+                if (!modalCtx.mounted) return;
+                setModalState(() => skillTickets = list);
+              }).catchError((_) {});
+            }
+
+            final pendingTicket = skillTickets.where((t) => (t['status']?.toString().toUpperCase() ?? '') == 'PENDING').firstOrNull;
+            final rejectedTicket = skillTickets.where((t) => (t['status']?.toString().toUpperCase() ?? '') == 'REJECTED').firstOrNull;
+
             return Padding(
               padding: EdgeInsets.only(
                 left: AppSpacing.marginMobile,
@@ -352,95 +415,280 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
                 top: AppSpacing.spacingMd,
                 bottom: MediaQuery.of(ctx).viewInsets.bottom + AppSpacing.spacingMd,
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              child: SingleChildScrollView(
+                child: Form(
+                  key: formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Icon(Icons.handyman, color: AppColors.secondary, size: 22),
-                          const SizedBox(width: 8),
-                          Text('Select Trade Skill', style: AppTypography.titleMd.copyWith(fontWeight: FontWeight.bold)),
+                          Row(
+                            children: [
+                              const Icon(Icons.handyman, color: AppColors.secondary, size: 22),
+                              const SizedBox(width: 8),
+                              Text('Request Trade Skill Change', style: AppTypography.titleMd.copyWith(fontWeight: FontWeight.bold)),
+                            ],
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.close, size: 20),
+                            onPressed: () => Navigator.pop(ctx),
+                          ),
                         ],
                       ),
-                      IconButton(
-                        icon: const Icon(Icons.close, size: 20),
-                        onPressed: () => Navigator.pop(ctx),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Current verified trade: $currentTrade. Changing your trade skill requires raising a ticket with a supporting Skill Certificate verified by Federation Admins.',
+                        style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                      ),
+                      if (pendingTicket != null) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF8E1),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFFFB74D)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(Icons.hourglass_top, size: 16, color: Color(0xFFE65100)),
+                                  SizedBox(width: 6),
+                                  Text(
+                                    'Trade Skill Change Ticket Pending Admin Review',
+                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFBF360C)),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Requested: ${pendingTicket['requested_trade'] ?? pendingTicket['requested_skill']}\nCertificate: ${pendingTicket['supporting_doc_name'] ?? 'Attached'}',
+                                style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ] else if (rejectedTicket != null) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFEBEE),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            'Last ticket (${rejectedTicket['requested_trade']}) rejected: ${rejectedTicket['admin_remarks'] ?? 'Certificate verification failed'}',
+                            style: const TextStyle(fontSize: 11, color: AppColors.error),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      DropdownButtonFormField<String>(
+                        initialValue: tradeOptions.contains(selectedTrade) ? selectedTrade : tradeOptions.first,
+                        decoration: InputDecoration(
+                          labelText: 'Requested Trade Skill *',
+                          prefixIcon: const Icon(Icons.construction, size: 20, color: AppColors.primary),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        items: tradeOptions.map((t) {
+                          return DropdownMenuItem(value: t, child: Text(t, style: const TextStyle(fontSize: 14)));
+                        }).toList(),
+                        onChanged: pendingTicket != null
+                            ? null
+                            : (val) {
+                                if (val != null) {
+                                  setModalState(() => selectedTrade = val);
+                                }
+                              },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: reasonCtrl,
+                        enabled: pendingTicket == null,
+                        maxLines: 2,
+                        decoration: InputDecoration(
+                          labelText: 'Certification & Reason Note *',
+                          hintText: 'e.g. Completed ITI Electrician Wireman certification',
+                          prefixIcon: const Icon(Icons.description_outlined, size: 20),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        validator: (val) {
+                          if (val == null || val.trim().length < 5) {
+                            return 'Please explain your qualification (min 5 chars).';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: uploadedPath != null ? const Color(0xFFF1F8E9) : Colors.white,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: uploadedPath != null ? const Color(0xFF81C784) : AppColors.outlineVariant,
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  uploadedPath != null ? Icons.verified_outlined : Icons.school_outlined,
+                                  size: 18,
+                                  color: uploadedPath != null ? const Color(0xFF2E7D32) : AppColors.primary,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Supporting Skill Certificate *',
+                                    style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              uploadedName ?? 'Upload ITI / Trade License / Government Skill Certificate (PDF, JPG, PNG)',
+                              style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton.icon(
+                                onPressed: (pendingTicket != null || isUploadingCert)
+                                    ? null
+                                    : () async {
+                                        final files = await FilePicker.pickFiles(
+                                          type: FileType.custom,
+                                          allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
+                                        );
+                                        if (files.isEmpty) return;
+                                        final picked = files.first;
+                                        setModalState(() => isUploadingCert = true);
+                                        try {
+                                          final bytes = await picked.readAsBytes();
+                                          final ext = picked.extension?.toLowerCase() ?? 'jpg';
+                                          final mimeType = ext == 'pdf' ? 'application/pdf' : 'image/$ext';
+                                          final ts = DateTime.now().millisecondsSinceEpoch;
+                                          final storagePath = '${worker.id}/SKILL_CERTIFICATE-$ts.$ext';
+
+                                          await DI.storageRepo.uploadFile(
+                                            bucket: StorageBucket.workerDocuments,
+                                            path: storagePath,
+                                            fileBytes: bytes,
+                                            mimeType: mimeType,
+                                          );
+                                          if (modalCtx.mounted) {
+                                            setModalState(() {
+                                              uploadedPath = storagePath;
+                                              uploadedName = picked.name;
+                                              uploadedMime = mimeType;
+                                              uploadedSize = bytes.length;
+                                              isUploadingCert = false;
+                                            });
+                                          }
+                                        } catch (e) {
+                                          if (modalCtx.mounted) {
+                                            setModalState(() => isUploadingCert = false);
+                                            ScaffoldMessenger.of(modalCtx).showSnackBar(
+                                              SnackBar(content: Text('Certificate upload failed: $e')),
+                                            );
+                                          }
+                                        }
+                                      },
+                                icon: isUploadingCert
+                                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                                    : const Icon(Icons.upload_file, size: 16),
+                                label: Text(uploadedPath == null ? 'Upload Skill Certificate *' : 'Replace Skill Certificate'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          onPressed: (pendingTicket != null || isSaving)
+                              ? null
+                              : () async {
+                                  if (!formKey.currentState!.validate()) return;
+                                  if (selectedTrade == currentTrade) {
+                                    ScaffoldMessenger.of(modalCtx).showSnackBar(
+                                      const SnackBar(content: Text('Select a different Trade Skill to request a change.')),
+                                    );
+                                    return;
+                                  }
+                                  if (uploadedPath == null || uploadedName == null) {
+                                    ScaffoldMessenger.of(modalCtx).showSnackBar(
+                                      const SnackBar(content: Text('Please upload a supporting Skill Certificate before submitting.')),
+                                    );
+                                    return;
+                                  }
+                                  setModalState(() => isSaving = true);
+                                  try {
+                                    await DI.workerRepo.raiseSkillChangeTicket(
+                                      workerId: worker.id,
+                                      requestedTrade: selectedTrade,
+                                      requestedSkill: selectedTrade,
+                                      supportingDocPath: uploadedPath!,
+                                      supportingDocName: uploadedName!,
+                                      supportingDocMime: uploadedMime,
+                                      supportingDocSize: uploadedSize,
+                                      reason: reasonCtrl.text.trim(),
+                                    );
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    _refreshData();
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(
+                                          content: Text('Trade Skill ticket for $selectedTrade raised with supporting certificate! Skill updates once verified by Admin.'),
+                                          backgroundColor: const Color(0xFF2E7D32),
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    if (modalCtx.mounted) setModalState(() => isSaving = false);
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Failed to submit trade ticket: $e')),
+                                      );
+                                    }
+                                  }
+                                },
+                          child: isSaving
+                              ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
+                              : Text(
+                                  pendingTicket != null ? 'Ticket Pending Admin Review' : 'Raise Trade Skill Ticket',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                                ),
+                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Select your certified trade. Customers booking this service in your allocated operating area will be matched with you via FairMatch.',
-                    style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
-                  ),
-                  const SizedBox(height: 16),
-                  DropdownButtonFormField<String>(
-                    value: tradeOptions.contains(selectedTrade) ? selectedTrade : tradeOptions.first,
-                    decoration: InputDecoration(
-                      labelText: 'Primary Trade Skill *',
-                      prefixIcon: const Icon(Icons.construction, size: 20, color: AppColors.primary),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                    ),
-                    items: tradeOptions.map((t) {
-                      return DropdownMenuItem(value: t, child: Text(t, style: const TextStyle(fontSize: 14)));
-                    }).toList(),
-                    onChanged: (val) {
-                      if (val != null) {
-                        setModalState(() => selectedTrade = val);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    width: double.infinity,
-                    height: 48,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                      ),
-                      onPressed: isSaving
-                          ? null
-                          : () async {
-                              setModalState(() => isSaving = true);
-                              try {
-                                await DI.workerRepo.updateWorkerTrade(worker.id, selectedTrade);
-                                if (ctx.mounted) Navigator.pop(ctx);
-                                _refreshData();
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(
-                                      content: Text('Trade skill updated to $selectedTrade!'),
-                                      backgroundColor: const Color(0xFF2E7D32),
-                                    ),
-                                  );
-                                }
-                              } catch (e) {
-                                setModalState(() => isSaving = false);
-                                if (mounted) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Failed to update trade: $e')),
-                                  );
-                                }
-                              }
-                            },
-                      child: isSaving
-                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                          : const Text('Save Trade Skill', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                    ),
-                  ),
-                ],
+                ),
               ),
             );
           },
         );
       },
-    );
+    ).whenComplete(reasonCtrl.dispose);
   }
 
   void _showEditCredentialsDialog(WorkerProfile worker) {
@@ -1093,18 +1341,486 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
   }
 
   Widget _buildAvailabilityToggle(WorkerProfile worker) {
-    final isAvailable = worker.isAvailable;
+    final bankLocked = worker.requiresBankVerificationForWork;
+    final isAvailable = worker.isAvailable && !bankLocked;
     return Material(
       color: Colors.transparent,
       child: SwitchListTile(
         value: isAvailable,
-        onChanged: (val) async { await DI.workerRepo.updateWorkerAvailability(worker.id, val); _refreshData(); },
+        onChanged: (val) async {
+          if (bankLocked) {
+            await showWorkerBankUpdatePopup(
+              context,
+              worker: worker,
+              onSaved: _refreshData,
+            );
+            return;
+          }
+          await DI.workerRepo.updateWorkerAvailability(worker.id, val);
+          _refreshData();
+        },
         activeThumbColor: AppColors.onTertiaryContainer,
-        secondary: Icon(isAvailable ? Icons.notifications_active : Icons.notifications_off, color: isAvailable ? AppColors.onTertiaryContainer : AppColors.outline),
+        secondary: Icon(
+          bankLocked
+              ? Icons.lock_outline
+              : (isAvailable ? Icons.notifications_active : Icons.notifications_off),
+          color: bankLocked
+              ? const Color(0xFFE65100)
+              : (isAvailable ? AppColors.onTertiaryContainer : AppColors.outline),
+        ),
         title: Text('Active Duty Status', style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold)),
-        subtitle: Text(isAvailable ? 'Receiving local job requests' : 'Currently offline', style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant)),
+        subtitle: Text(
+          bankLocked
+              ? 'Bank verification required before going online'
+              : (isAvailable ? 'Receiving local job requests' : 'Currently offline'),
+          style: AppTypography.bodySm.copyWith(
+            color: bankLocked ? const Color(0xFFE65100) : AppColors.onSurfaceVariant,
+          ),
+        ),
       ),
     );
+  }
+
+  Widget _buildBankAccountTile(WorkerProfile worker) {
+    final bankStatus = worker.bankVerificationStatus.toUpperCase();
+    final isVerified = worker.bankVerified || bankStatus == 'APPROVED';
+    final isFlagged = bankStatus == 'FLAGGED' || bankStatus == 'RESUBMIT' || bankStatus == 'RESUBMISSION_REQUESTED';
+
+    Color badgeBg;
+    Color badgeText;
+    String badgeLabel;
+    if (!worker.hasBankDetails) {
+      badgeBg = const Color(0xFFFFF3E0);
+      badgeText = const Color(0xFFE65100);
+      badgeLabel = 'Not Added';
+    } else if (isVerified) {
+      badgeBg = const Color(0xFFE8F5E9);
+      badgeText = const Color(0xFF2E7D32);
+      badgeLabel = 'Verified';
+    } else if (isFlagged) {
+      badgeBg = const Color(0xFFFFEBEE);
+      badgeText = AppColors.error;
+      badgeLabel = 'Action Required';
+    } else {
+      badgeBg = const Color(0xFFFFF8E1);
+      badgeText = const Color(0xFFE65100);
+      badgeLabel = 'Pending Admin';
+    }
+
+    final subtitleText = worker.hasBankDetails
+        ? '${worker.bankName ?? 'Bank Account'} (${worker.maskedAccountNumber}) • IFSC: ${worker.ifscCode ?? '—'}'
+            '${worker.bankVerificationRemarks != null && worker.bankVerificationRemarks!.isNotEmpty ? '\nAdmin note: ${worker.bankVerificationRemarks}' : ''}'
+        : 'Add bank account & passbook for payouts';
+
+    return ListTile(
+      leading: const Icon(Icons.account_balance, color: AppColors.primary),
+      title: Row(
+        children: [
+          Expanded(
+            child: Text('Bank & Payout Account', style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold)),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            decoration: BoxDecoration(
+              color: badgeBg,
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Text(
+              badgeLabel,
+              style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: badgeText),
+            ),
+          ),
+        ],
+      ),
+      subtitle: Text(
+        subtitleText,
+        style: AppTypography.bodySm.copyWith(
+          color: isFlagged ? AppColors.error : AppColors.onSurfaceVariant,
+          height: 1.3,
+        ),
+      ),
+      isThreeLine: worker.bankVerificationRemarks != null && worker.bankVerificationRemarks!.isNotEmpty,
+      trailing: const Icon(Icons.edit_outlined, color: AppColors.primary, size: 20),
+      onTap: () => _showEditBankDetailsSheet(worker),
+    );
+  }
+
+  Future<void> _showEditBankDetailsSheet(WorkerProfile worker) async {
+    final formKey = GlobalKey<FormState>();
+    final holderCtrl = TextEditingController(text: worker.bankAccountHolder ?? worker.name);
+    final bankNameCtrl = TextEditingController(text: worker.bankName ?? '');
+    final accountCtrl = TextEditingController(text: worker.bankAccountNumber ?? '');
+    final ifscCtrl = TextEditingController(text: worker.ifscCode ?? '');
+    final branchCtrl = TextEditingController(text: worker.branchName ?? '');
+    final upiCtrl = TextEditingController(text: worker.upiId ?? '');
+    bool isSaving = false;
+    bool isUploadingPassbook = false;
+    bool docLoaded = false;
+    Map<String, dynamic>? passbookDoc;
+
+    final bankStatus = worker.bankVerificationStatus.toUpperCase();
+    final isVerified = worker.bankVerified || bankStatus == 'APPROVED';
+    final isFlagged = bankStatus == 'FLAGGED' || bankStatus == 'RESUBMIT' || bankStatus == 'RESUBMISSION_REQUESTED';
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            if (!docLoaded) {
+              docLoaded = true;
+              DI.workerRepo.getVerificationDocuments(worker.id).then((docs) {
+                if (!ctx.mounted) return;
+                final found = docs.where((d) => d['document_type'] == 'BANK_PASSBOOK').firstOrNull;
+                setModalState(() => passbookDoc = found);
+              }).catchError((_) {});
+            }
+
+            final passbookStatus = (passbookDoc?['status']?.toString() ?? '').toUpperCase();
+
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 20,
+                right: 20,
+                top: 20,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: SingleChildScrollView(
+                child: Form(
+                  key: formKey,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(
+                            'Bank & Payout Account',
+                            style: AppTypography.titleMd.copyWith(fontWeight: FontWeight.bold, color: AppColors.primary),
+                          ),
+                          IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Updating bank details or uploading a new passbook submits it to the Federation Admin for payout verification.',
+                        style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                      ),
+                      if (worker.hasBankDetails) ...[
+                        const SizedBox(height: 10),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: isVerified
+                                ? const Color(0xFFE8F5E9)
+                                : isFlagged
+                                    ? const Color(0xFFFFEBEE)
+                                    : const Color(0xFFFFF8E1),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                isVerified
+                                    ? 'Bank Account & Passbook Verified'
+                                    : isFlagged
+                                        ? 'Verification Issue ($bankStatus)'
+                                        : 'Pending Federation Admin Inspection',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: isVerified
+                                      ? const Color(0xFF2E7D32)
+                                      : isFlagged
+                                          ? AppColors.error
+                                          : const Color(0xFFE65100),
+                                ),
+                              ),
+                              if (worker.bankVerificationRemarks != null && worker.bankVerificationRemarks!.isNotEmpty) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  worker.bankVerificationRemarks!,
+                                  style: const TextStyle(fontSize: 11, color: AppColors.onSurface),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: holderCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Account Holder Name *',
+                          prefixIcon: const Icon(Icons.person_outline, size: 20),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        validator: (v) => (v == null || v.trim().length < 2) ? 'Enter account holder name' : null,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: bankNameCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Bank Name *',
+                          prefixIcon: const Icon(Icons.account_balance, size: 20),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        validator: (v) => (v == null || v.trim().length < 2) ? 'Enter bank name' : null,
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: accountCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: InputDecoration(
+                          labelText: 'Bank Account Number *',
+                          prefixIcon: const Icon(Icons.numbers, size: 20),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        validator: (v) {
+                          final clean = (v ?? '').replaceAll(RegExp(r'\s+'), '');
+                          if (!RegExp(r'^\d{9,18}$').hasMatch(clean)) {
+                            return 'Enter valid 9-18 digit account number';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: ifscCtrl,
+                        textCapitalization: TextCapitalization.characters,
+                        decoration: InputDecoration(
+                          labelText: 'IFSC Code *',
+                          hintText: 'e.g. SBIN0001234',
+                          prefixIcon: const Icon(Icons.qr_code_2_outlined, size: 20),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        validator: (v) {
+                          final clean = (v ?? '').trim().toUpperCase();
+                          if (!RegExp(r'^[A-Z]{4}0[A-Z0-9]{6}$').hasMatch(clean)) {
+                            return 'Enter valid 11-char IFSC (e.g. SBIN0001234)';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: branchCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Branch Name (Optional)',
+                          prefixIcon: const Icon(Icons.store_mall_directory_outlined, size: 20),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextFormField(
+                        controller: upiCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'UPI ID (Optional)',
+                          hintText: 'e.g. name@okicici',
+                          prefixIcon: const Icon(Icons.currency_rupee_outlined, size: 20),
+                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        validator: (v) {
+                          final clean = (v ?? '').trim();
+                          if (clean.isEmpty) return null;
+                          if (!RegExp(r'^[\w.\-]+@[\w.\-]+$').hasMatch(clean)) {
+                            return 'Enter a valid UPI ID';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceContainerLowest,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.outlineVariant),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                const Icon(Icons.menu_book_outlined, size: 18, color: AppColors.primary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Bank Passbook / Cancelled Cheque',
+                                    style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold),
+                                  ),
+                                ),
+                                if (passbookStatus.isNotEmpty)
+                                  Text(
+                                    passbookStatus,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.bold,
+                                      color: passbookStatus == 'APPROVED'
+                                          ? const Color(0xFF2E7D32)
+                                          : (passbookStatus == 'FLAGGED' || passbookStatus == 'RESUBMIT')
+                                              ? AppColors.error
+                                              : const Color(0xFFE65100),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              passbookDoc != null
+                                  ? 'File: ${passbookDoc!['file_name'] ?? 'Passbook uploaded'}'
+                                  : 'No passbook uploaded yet (PDF, JPG, PNG)',
+                              style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                if (passbookDoc != null) ...[
+                                  OutlinedButton.icon(
+                                    onPressed: () => DocumentViewerModal.show(ctx, doc: passbookDoc!),
+                                    icon: const Icon(Icons.visibility_outlined, size: 16),
+                                    label: const Text('View'),
+                                  ),
+                                  const SizedBox(width: 8),
+                                ],
+                                Expanded(
+                                  child: OutlinedButton.icon(
+                                    onPressed: isUploadingPassbook
+                                        ? null
+                                        : () async {
+                                            final files = await FilePicker.pickFiles(
+                                              type: FileType.custom,
+                                              allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
+                                            );
+                                            if (files.isEmpty) return;
+                                            final picked = files.first;
+                                            setModalState(() => isUploadingPassbook = true);
+                                            try {
+                                              final bytes = await picked.readAsBytes();
+                                              final ext = picked.extension?.toLowerCase() ?? 'jpg';
+                                              final mimeType = ext == 'pdf' ? 'application/pdf' : 'image/$ext';
+                                              final ts = DateTime.now().millisecondsSinceEpoch;
+                                              final storagePath = '${worker.id}/BANK_PASSBOOK-$ts.$ext';
+
+                                              await DI.storageRepo.uploadFile(
+                                                bucket: StorageBucket.workerDocuments,
+                                                path: storagePath,
+                                                fileBytes: bytes,
+                                                mimeType: mimeType,
+                                              );
+                                              await DI.workerRepo.submitVerificationDocument(
+                                                worker.id,
+                                                'BANK_PASSBOOK',
+                                                storagePath,
+                                                picked.name,
+                                                mimeType,
+                                                bytes.length,
+                                              );
+                                              final docs = await DI.workerRepo.getVerificationDocuments(worker.id);
+                                              if (ctx.mounted) {
+                                                setModalState(() {
+                                                  passbookDoc = docs.where((d) => d['document_type'] == 'BANK_PASSBOOK').firstOrNull;
+                                                  isUploadingPassbook = false;
+                                                });
+                                              }
+                                              _refreshData();
+                                            } catch (e) {
+                                              if (ctx.mounted) {
+                                                setModalState(() => isUploadingPassbook = false);
+                                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                                  SnackBar(content: Text('Passbook upload failed: $e')),
+                                                );
+                                              }
+                                            }
+                                          },
+                                    icon: isUploadingPassbook
+                                        ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                                        : const Icon(Icons.upload_file, size: 16),
+                                    label: Text(passbookDoc == null ? 'Upload Passbook' : 'Replace Passbook'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 18),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.primary,
+                            foregroundColor: AppColors.onPrimary,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                          onPressed: isSaving
+                              ? null
+                              : () async {
+                                  if (!formKey.currentState!.validate()) return;
+                                  setModalState(() => isSaving = true);
+                                  try {
+                                    await DI.workerRepo.updateWorkerBankDetails(
+                                      worker.id,
+                                      accountHolderName: holderCtrl.text.trim(),
+                                      accountNumber: accountCtrl.text.replaceAll(RegExp(r'\s+'), ''),
+                                      ifscCode: ifscCtrl.text.trim().toUpperCase(),
+                                      bankName: bankNameCtrl.text.trim(),
+                                      branchName: branchCtrl.text.trim().isNotEmpty ? branchCtrl.text.trim() : null,
+                                      upiId: upiCtrl.text.trim().isNotEmpty ? upiCtrl.text.trim() : null,
+                                    );
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                    _refreshData();
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(
+                                          content: Text('Bank details saved and submitted for Federation Admin verification.'),
+                                          backgroundColor: AppColors.primary,
+                                        ),
+                                      );
+                                    }
+                                  } catch (e) {
+                                    setModalState(() => isSaving = false);
+                                    if (mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Failed to update bank details: $e')),
+                                      );
+                                    }
+                                  }
+                                },
+                          child: isSaving
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                )
+                              : const Text('Save Bank Details', style: TextStyle(fontWeight: FontWeight.bold)),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    holderCtrl.dispose();
+    bankNameCtrl.dispose();
+    accountCtrl.dispose();
+    ifscCtrl.dispose();
+    branchCtrl.dispose();
+    upiCtrl.dispose();
   }
 
   Widget _buildLogoutButton() {

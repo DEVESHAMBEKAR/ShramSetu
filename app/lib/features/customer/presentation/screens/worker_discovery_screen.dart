@@ -691,33 +691,40 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-                      decoration: BoxDecoration(
-                        color: AppColors.secondary,
-                        borderRadius: AppRadius.radiusFull,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 5,
-                            height: 5,
-                            decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            'LIVE DIRECTORY',
-                            style: AppTypography.labelSm.copyWith(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 9,
-                              letterSpacing: 0.8,
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                        decoration: BoxDecoration(
+                          color: AppColors.secondary,
+                          borderRadius: AppRadius.radiusFull,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 5,
+                              height: 5,
+                              decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                'LIVE DIRECTORY',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.labelSm.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 9,
+                                  letterSpacing: 0.8,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 8),
                     Text(
                       'DPI-NIC Registry v4.2',
                       style: AppTypography.labelSm.copyWith(
@@ -837,23 +844,30 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                widget.isEmergency
-                    ? 'Emergency ${_currentCategory.name} Specialists'
-                    : '${_currentCategory.name} Specialists in $_customerArea',
-                style: AppTypography.titleMd.copyWith(fontWeight: FontWeight.bold, color: AppColors.primary),
-              ),
-              Text(
-                widget.isEmergency
-                    ? 'Available for immediate dispatch to your location'
-                    : 'Govt-verified Union professionals in your service area',
-                style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 11),
-              ),
-            ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.isEmergency
+                      ? 'Emergency ${_currentCategory.name} Specialists'
+                      : '${_currentCategory.name} Specialists in $_customerArea',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(fontWeight: FontWeight.bold, color: AppColors.primary),
+                ),
+                Text(
+                  widget.isEmergency
+                      ? 'Available for immediate dispatch to your location'
+                      : 'Govt-verified Union professionals in your service area',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 11),
+                ),
+              ],
+            ),
           ),
+          const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
             decoration: BoxDecoration(color: AppColors.secondaryFixed, borderRadius: AppRadius.radiusSm),
@@ -1176,45 +1190,50 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                LocaleController.instance.isMarathi
-                                    ? 'शासकीय तपासणी शुल्क'
-                                    : (LocaleController.instance.isHindi
-                                        ? 'शासकीय जांच शुल्क'
-                                        : 'Diagnostic Tariff'),
-                                style: AppTypography.labelSm.copyWith(
-                                  color: AppColors.onSurfaceVariant,
-                                  fontSize: 9.5,
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  LocaleController.instance.isMarathi
+                                      ? 'शासकीय तपासणी शुल्क'
+                                      : (LocaleController.instance.isHindi
+                                          ? 'शासकीय जांच शुल्क'
+                                          : 'Diagnostic Tariff'),
+                                  style: AppTypography.labelSm.copyWith(
+                                    color: AppColors.onSurfaceVariant,
+                                    fontSize: 9.5,
+                                  ),
                                 ),
-                              ),
-                              Text.rich(
-                                TextSpan(
-                                  children: [
-                                    TextSpan(
-                                      text: '₹${worker.rate.toStringAsFixed(0)} ',
-                                      style: AppTypography.titleMd.copyWith(
-                                        color: AppColors.primary,
-                                        fontWeight: FontWeight.bold,
+                                Text.rich(
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text: '₹${worker.rate.toStringAsFixed(0)} ',
+                                        style: AppTypography.titleMd.copyWith(
+                                          color: AppColors.primary,
+                                          fontWeight: FontWeight.bold,
+                                        ),
                                       ),
-                                    ),
-                                    TextSpan(
-                                      text: LocaleController.instance.isMarathi
-                                          ? '/ प्रथम भेट + अहवाल'
-                                          : (LocaleController.instance.isHindi
-                                              ? '/ प्रथम मुलाकात + रिपोर्ट'
-                                              : '/ Visit & Report'),
-                                      style: AppTypography.labelSm.copyWith(
-                                        color: AppColors.onSurfaceVariant,
+                                      TextSpan(
+                                        text: LocaleController.instance.isMarathi
+                                            ? '/ प्रथम भेट + अहवाल'
+                                            : (LocaleController.instance.isHindi
+                                                ? '/ प्रथम मुलाकात + रिपोर्ट'
+                                                : '/ Visit & Report'),
+                                        style: AppTypography.labelSm.copyWith(
+                                          color: AppColors.onSurfaceVariant,
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                             decoration: BoxDecoration(

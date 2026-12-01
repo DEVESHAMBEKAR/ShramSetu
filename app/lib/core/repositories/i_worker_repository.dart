@@ -34,6 +34,23 @@ abstract class IWorkerRepository {
     String? membershipId,
     String? bio,
     bool declarationAccepted = true,
+    String? bankAccountHolder,
+    String? bankAccountNumber,
+    String? ifscCode,
+    String? bankName,
+    String? branchName,
+    String? upiId,
+  });
+
+  /// Update or add worker payout bank account details (marks bank status PENDING for admin review)
+  Future<void> updateWorkerBankDetails(
+    String workerId, {
+    required String accountHolderName,
+    required String accountNumber,
+    required String ifscCode,
+    required String bankName,
+    String? branchName,
+    String? upiId,
   });
 
   /// Update worker designated service areas (by admin or verified ticket approval)
@@ -56,8 +73,24 @@ abstract class IWorkerRepository {
     required String email,
   });
 
-  /// Update worker trade / primary skill
+  /// Update worker trade / primary skill (for initial setup / admin approval)
   Future<void> updateWorkerTrade(String workerId, String trade);
+
+  /// Raise a trade/skill change ticket with supporting certificate for Admin verification.
+  /// Worker's active trade skill only updates after Admin verifies the certificate and approves.
+  Future<void> raiseSkillChangeTicket({
+    required String workerId,
+    required String requestedTrade,
+    required String requestedSkill,
+    required String supportingDocPath,
+    required String supportingDocName,
+    String? supportingDocMime,
+    int? supportingDocSize,
+    required String reason,
+  });
+
+  /// Get pending/resolved trade skill change tickets for a worker
+  Future<List<Map<String, dynamic>>> getSkillChangeTickets(String workerId);
 
   /// Resubmit worker application after changes requested (transitions CHANGES_REQUIRED -> UNDER_REVIEW)
   Future<void> resubmitForVerification(String workerId);
@@ -91,4 +124,19 @@ abstract class IWorkerRepository {
 
   /// Submit application for worker welfare & group insurance coverage
   Future<WorkerInsuranceModel> applyForInsurance(String workerId, {String? coverageType, double? coverageAmount});
+
+  /// Verify a worker publicly via QR token, formatted worker_code, or ID.
+  /// Returns public non-PII worker card verification details or null if not found.
+  Future<Map<String, dynamic>?> verifyWorkerByToken(String tokenOrCode);
+
+  /// Fetch welfare benefit records (such as Tool Upgrade Loan applications) for a worker.
+  Future<List<Map<String, dynamic>>> getWelfareBenefits(String workerId);
+
+  /// Submit a 0% interest cooperative Tool Upgrade Loan application (up to ₹20,000).
+  Future<Map<String, dynamic>> applyForToolLoan({
+    required String workerId,
+    required double amount,
+    required String purpose,
+    String? toolCategory,
+  });
 }

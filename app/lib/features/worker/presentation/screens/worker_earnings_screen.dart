@@ -8,20 +8,24 @@ import '../../../../core/models/payment_models.dart';
 import '../../../../core/models/insurance_models.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../widgets/worker_top_app_bar_actions.dart';
+import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
+import '../../../../core/services/worker_earnings_slip_service.dart';
 
 class _EarningsData {
   final WorkerProfile worker;
   final List<PaymentModel> releasedPayments;
   final List<JobRequest> allBookings;
   final WorkerInsuranceModel? insurance;
+  final List<Map<String, dynamic>> welfareBenefits;
 
   _EarningsData({
     required this.worker,
     required this.releasedPayments,
     required this.allBookings,
     this.insurance,
+    this.welfareBenefits = const [],
   });
 }
 
@@ -52,6 +56,7 @@ class WorkerEarningsScreen extends StatefulWidget {
 
 class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
   int _selectedPeriod = 1; // 0: Today, 1: This Week, 2: This Month
+  bool _isDownloadingSlip = false;
   late Future<_EarningsData> _earningsDataFuture;
   StreamSubscription<List<JobRequest>>? _jobsSubscription;
 
@@ -81,7 +86,10 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
 
   Future<_EarningsData> _loadData() async {
     final user = await DI.authRepo.getCurrentUser();
-    final workerId = (user != null && user.id.isNotEmpty) ? user.id : 'mock-worker-id';
+    final storedId = LocalStorageService.getString('active_user_id');
+    final workerId = (user != null && user.id.isNotEmpty)
+        ? user.id
+        : (storedId != null && storedId.isNotEmpty ? storedId : 'mock-worker-id');
 
     WorkerProfile worker;
     try {
@@ -107,9 +115,11 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
       );
     }
 
+    final effectiveWorkerId = worker.id.isNotEmpty ? worker.id : workerId;
+
     List<PaymentModel> releasedPayments;
     try {
-      releasedPayments = await DI.paymentRepo.getWorkerReleasedPayments(workerId);
+      releasedPayments = await DI.paymentRepo.getWorkerReleasedPayments(effectiveWorkerId);
     } catch (e) {
       debugPrint('[WorkerEarnings] getWorkerReleasedPayments fallback: $e');
       releasedPayments = [];
@@ -125,9 +135,16 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
 
     WorkerInsuranceModel? insurance;
     try {
-      insurance = await DI.workerRepo.getWorkerInsurance(workerId);
+      insurance = await DI.workerRepo.getWorkerInsurance(effectiveWorkerId);
     } catch (e) {
       debugPrint('[WorkerEarnings] getWorkerInsurance fallback: $e');
+    }
+
+    List<Map<String, dynamic>> welfareBenefits = [];
+    try {
+      welfareBenefits = await DI.workerRepo.getWelfareBenefits(effectiveWorkerId);
+    } catch (e) {
+      debugPrint('[WorkerEarnings] getWelfareBenefits fallback: $e');
     }
 
     return _EarningsData(
@@ -135,6 +152,7 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
       releasedPayments: releasedPayments,
       allBookings: allBookings,
       insurance: insurance,
+      welfareBenefits: welfareBenefits,
     );
   }
 
@@ -221,9 +239,14 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
 
           final matchingBk = allBookings.where((b) => b.id == p.bookingId).firstOrNull;
           final serviceName = matchingBk?.serviceName;
-          final subtitle = serviceName != null && serviceName.isNotEmpty
+          final transferInfo = [
+            if (p.transferId != null && p.transferId!.isNotEmpty) 'Transfer: ${p.transferId}',
+            if (p.utrNumber != null && p.utrNumber!.isNotEmpty) 'UTR: ${p.utrNumber}',
+          ].join(' • ');
+          final baseSub = serviceName != null && serviceName.isNotEmpty
               ? 'Escrow Released • ${p.paymentMethod ?? "UPI"} • $serviceName'
               : 'Escrow Released • ${p.paymentMethod ?? "UPI"}';
+          final subtitle = transferInfo.isNotEmpty ? '$baseSub\n$transferInfo' : baseSub;
 
           allSettledItems.add(_SettledPayoutItem(
             id: p.id,
@@ -321,21 +344,41 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
                     periodEarnings: periodEarnings,
                     insurance: data.insurance,
                     workerId: worker.id,
+                    welfareBenefits: data.welfareBenefits,
                   ),
                   Container(
                     width: double.infinity,
                     margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                     child: ElevatedButton.icon(
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('PDF generation coming soon')),
-                        );
-                      },
-                      icon: const Icon(Icons.download, size: 18),
-                      label: const Column(
+                      onPressed: _isDownloadingSlip
+                          ? null
+                          : () => _handleDownloadTaxSlip(
+                                worker: worker,
+                                periodEarnings: periodEarnings,
+                                periodJobsCount: periodJobsCount,
+                                periodItems: periodItems,
+                                insurance: data.insurance,
+                                toolLoan: _findLatestToolLoan(data.welfareBenefits),
+                              ),
+                      icon: _isDownloadingSlip
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.download, size: 18),
+                      label: Column(
                         children: [
-                          Text('Download Tax & Earnings Slip (PDF)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-                          Text('GST & Union Welfare Compliant', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w400)),
+                          Text(
+                            _isDownloadingSlip
+                                ? 'Generating Tax & Earnings Slip...'
+                                : 'Download Tax & Earnings Slip (PDF)',
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                          ),
+                          const Text(
+                            'GST & Union Welfare Compliant',
+                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w400),
+                          ),
                         ],
                       ),
                       style: ElevatedButton.styleFrom(
@@ -370,41 +413,49 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
         children: [
           Image.asset('assets/images/logo.jpg', height: 32, width: 32, fit: BoxFit.contain),
           const SizedBox(width: AppSpacing.spacingXs),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Container(
-                    width: 7,
-                    height: 7,
-                    decoration: const BoxDecoration(
-                      color: AppColors.onTertiaryContainer,
-                      shape: BoxShape.circle,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: const BoxDecoration(
+                        color: AppColors.onTertiaryContainer,
+                        shape: BoxShape.circle,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 5),
-                  Text(
-                    '$guildDistrict GUILD #$guildId',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.onSurfaceVariant,
-                      letterSpacing: -0.2,
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        '$guildDistrict GUILD #$guildId',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.onSurfaceVariant,
+                          letterSpacing: -0.2,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
-              ),
-              Text(
-                'Worker Earnings'.tr(),
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.primary,
-                  letterSpacing: -0.3,
+                  ],
                 ),
-              ),
-            ],
+                Text(
+                  'Worker Earnings'.tr(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.primary,
+                    letterSpacing: -0.3,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -471,11 +522,6 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
     required int jobsCount,
     required WorkerProfile worker,
   }) {
-    final phoneDigits = worker.phone.replaceAll(RegExp(r'\D'), '');
-    final lastDigits = phoneDigits.length >= 4
-        ? phoneDigits.substring(phoneDigits.length - 4)
-        : '4892';
-
     return Container(
       padding: const EdgeInsets.all(AppSpacing.spacingMd),
       decoration: BoxDecoration(
@@ -496,21 +542,28 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  const Icon(Icons.account_balance_wallet, color: AppColors.secondary, size: 18),
-                  const SizedBox(width: 6),
-                  Text(
-                    _periodTitle,
-                    style: const TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.onSurfaceVariant,
-                      letterSpacing: 0.5,
+              Expanded(
+                child: Row(
+                  children: [
+                    const Icon(Icons.account_balance_wallet, color: AppColors.secondary, size: 18),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        _periodTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.onSurfaceVariant,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -586,8 +639,12 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
               Expanded(
                 child: Text(
                   earnings > 0
-                      ? 'Disbursed to Bank of Maharashtra (A/C **$lastDigits) via UPI'
-                      : 'No payouts settled for this period • Auto-settled via UPI on escrow release',
+                      ? (worker.hasBankDetails
+                          ? 'Disbursed to ${worker.bankName ?? 'Bank Account'} (${worker.maskedAccountNumber})${worker.upiId != null && worker.upiId!.isNotEmpty ? ' • ${worker.upiId}' : ''}'
+                          : 'Disbursed to linked payout account (Update Bank Details in Profile Settings)')
+                      : (worker.hasBankDetails
+                          ? 'No payouts settled for this period • Linked: ${worker.bankName ?? 'Bank'} (${worker.maskedAccountNumber})'
+                          : 'No payouts settled for this period • Add Bank Account in Profile Settings'),
                   style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
                 ),
               ),
@@ -618,7 +675,10 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           const Text(
                             '0% Commission Guarantee',
@@ -628,7 +688,6 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
                               color: AppColors.primary,
                             ),
                           ),
-                          const SizedBox(width: 6),
                           Text(
                             '• ${worker.trade != null && worker.trade!.isNotEmpty ? worker.trade! : "Union Member"}',
                             style: const TextStyle(
@@ -659,7 +718,7 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
               crossAxisCount: 2,
               mainAxisSpacing: 8,
               crossAxisSpacing: 8,
-              mainAxisExtent: 92.0 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35),
+              mainAxisExtent: 108.0 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35),
             ),
             children: [
               _buildMetricCard('Completed Jobs'.tr(), '$jobsCount', 'Jobs'.tr(), null),
@@ -704,15 +763,20 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Recent Settled Payouts'.tr(),
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.primary,
-                  letterSpacing: -0.2,
+              Expanded(
+                child: Text(
+                  'Recent Settled Payouts'.tr(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.primary,
+                    letterSpacing: -0.2,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -825,6 +889,8 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
         children: [
           Text(
             title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w600,
@@ -835,21 +901,29 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Text(
-                value,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.primary,
+              Flexible(
+                child: Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.primary,
+                  ),
                 ),
               ),
               const SizedBox(width: 4),
-              Text(
-                subtitle,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: badgeColor != null ? FontWeight.w800 : FontWeight.w600,
-                  color: badgeColor ?? AppColors.onSurfaceVariant,
+              Flexible(
+                child: Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: badgeColor != null ? FontWeight.w800 : FontWeight.w600,
+                    color: badgeColor ?? AppColors.onSurfaceVariant,
+                  ),
                 ),
               ),
             ],
@@ -902,24 +976,31 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Daily Income Breakdown'.tr(),
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.primary,
-                      letterSpacing: -0.2,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Daily Income Breakdown'.tr(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.primary,
+                        letterSpacing: -0.2,
+                      ),
                     ),
-                  ),
-                  const Text(
-                    'Pune Fair Wage Index Benchmark: ₹1,500/day',
-                    style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
-                  ),
-                ],
+                    const Text(
+                      'Pune Fair Wage Index Benchmark: ₹1,500/day',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Row(
                 children: [
                   CircleAvatar(radius: 4, backgroundColor: AppColors.secondary),
@@ -1036,13 +1117,16 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
     required double periodEarnings,
     required String workerId,
     WorkerInsuranceModel? insurance,
+    List<Map<String, dynamic>> welfareBenefits = const [],
   }) {
     final int cessAccrued = (periodEarnings * 0.02).round();
     final String cessBadge = cessAccrued > 0 ? '+₹$cessAccrued this mo' : '₹0 this mo';
 
     final bool isApproved = insurance?.isApproved ?? false;
     final bool isPending = insurance?.isPendingApproval ?? false;
-    final bool isNotApplied = insurance == null || insurance.isNotApplied;
+    final bool isCancelled = insurance?.isCancelled ?? false;
+    final bool isRejected = insurance?.isRejected ?? false;
+    final bool canApply = insurance == null || insurance.isNotApplied || isRejected;
 
     const headerBadgeBg = AppColors.tertiaryContainer;
     const headerBadgeBorder = AppColors.tertiaryFixed;
@@ -1050,20 +1134,30 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
     const headerBadgeLabel = '100% Protected';
 
     final coverageAmountFormatted = '₹${(insurance?.coverageAmount ?? 500000.0).toStringAsFixed(0)}';
-    final policyMasked = insurance?.maskedPolicyNumber ?? 'Pending Issuance';
+    final policyNoDisplay = (insurance != null && insurance.policyNumber.startsWith('POL-'))
+        ? insurance.policyNumber
+        : (insurance?.maskedPolicyNumber ?? 'Pending Issuance');
     final provider = insurance?.providerName ?? 'Maharashtra State Cooperative Labour Federation Welfare Pool';
 
     String bannerText;
     IconData bannerIcon;
     Color bannerIconColor;
     if (isApproved) {
-      bannerText = 'External insurance provider integration pending. Group coverage active via Federation Welfare Fund.';
+      bannerText = 'Policy Approved & Active (${insurance?.formattedSerial ?? ''}) — No further application required.';
       bannerIcon = Icons.verified_user_outlined;
       bannerIconColor = AppColors.onTertiaryContainer;
     } else if (isPending) {
-      bannerText = 'Group insurance application submitted. Awaiting Federation Admin approval and policy issuance.';
+      bannerText = 'Group insurance request (${insurance?.formattedSerial ?? ''}) submitted. Awaiting Federation Admin analysis & serial policy issuance.';
       bannerIcon = Icons.hourglass_top_rounded;
       bannerIconColor = AppColors.onWarningContainer;
+    } else if (isCancelled) {
+      bannerText = 'Your group policy (${insurance?.policyNumber ?? ''}) was paused/cancelled by Federation Admin. Contact Admin to restart it.';
+      bannerIcon = Icons.pause_circle_outline;
+      bannerIconColor = AppColors.error;
+    } else if (isRejected) {
+      bannerText = 'Previous application was declined (${insurance?.adminRemarks ?? 'See remarks'}). You can re-apply below.';
+      bannerIcon = Icons.error_outline;
+      bannerIconColor = AppColors.error;
     } else {
       bannerText = 'Artisan group welfare insurance available. Submit your application below to get covered up to ₹5,00,000.';
       bannerIcon = Icons.info_outline;
@@ -1074,10 +1168,16 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
     String insuranceCardDesc;
     if (isApproved) {
       insuranceCardBadge = 'Active Policy';
-      insuranceCardDesc = '$provider\nPolicy: $policyMasked • Helpline: ${insurance?.claimSupportPhone ?? "1800-266-9090"}';
+      insuranceCardDesc = '$provider\nPolicy No: $policyNoDisplay • Serial: ${insurance?.formattedSerial ?? 'REQ-0001'}\nHelpline: ${insurance?.claimSupportPhone ?? "1800-266-9090"}';
     } else if (isPending) {
       insuranceCardBadge = 'Pending Approval';
-      insuranceCardDesc = '$provider\nPolicy: Awaiting Admin Issuance • Application Status: Under Verification';
+      insuranceCardDesc = '$provider\nRequest: ${insurance?.formattedSerial ?? 'Queued'} • Policy: Awaiting Admin Serial Issuance';
+    } else if (isCancelled) {
+      insuranceCardBadge = 'Cancelled by Admin';
+      insuranceCardDesc = '$provider\nPolicy No: $policyNoDisplay • Reason: ${insurance?.adminRemarks ?? 'Paused by Admin'}';
+    } else if (isRejected) {
+      insuranceCardBadge = 'Rejected';
+      insuranceCardDesc = '$provider\nReason: ${insurance?.adminRemarks ?? 'Declined by Admin'}';
     } else {
       insuranceCardBadge = 'Not Applied';
       insuranceCardDesc = '$provider\n100% Federation sponsored medical and accident cover for registered artisans.';
@@ -1102,30 +1202,39 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.verified, color: AppColors.onTertiaryContainer, size: 18),
-                      const SizedBox(width: 5),
-                      Text(
-                        'Partner Welfare & Protection'.tr(),
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.primary,
-                          letterSpacing: -0.2,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.verified, color: AppColors.onTertiaryContainer, size: 18),
+                        const SizedBox(width: 5),
+                        Expanded(
+                          child: Text(
+                            'Partner Welfare & Protection'.tr(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.primary,
+                              letterSpacing: -0.2,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                  Text(
-                    '$workerName • ShramSetu Member #$guildId',
-                    style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
-                  ),
-                ],
+                      ],
+                    ),
+                    Text(
+                      '$workerName • ShramSetu Member #$guildId',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
+                    ),
+                  ],
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -1182,7 +1291,7 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
             amount: coverageAmountFormatted,
             desc: insuranceCardDesc,
           ),
-          if (isNotApplied) ...[
+          if (canApply) ...[
             const SizedBox(height: 10),
             SizedBox(
               width: double.infinity,
@@ -1221,14 +1330,62 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
             desc: '₹100/mo matched 1:1 by Central Union Subsidy.',
           ),
           const SizedBox(height: 8),
-          _buildWelfareCard(
-            icon: Icons.handyman,
-            iconColor: const Color(0xFFAC3400),
-            iconBgColor: const Color(0xFFFFEDD5),
-            title: 'Tool Upgrade Loan',
-            badge: 'Eligible',
-            amount: 'Up to ₹20k',
-            desc: '0% interest cooperative loan for approved trade tools.',
+          Builder(
+            builder: (context) {
+              final loan = _findLatestToolLoan(welfareBenefits);
+              final loanStatus = (loan?['status']?.toString().toUpperCase() ?? '');
+              final isLoanPending = loanStatus == 'PENDING' || loanStatus == 'UNDER_REVIEW';
+              final isLoanApproved = loanStatus == 'APPROVED' || loanStatus == 'DISBURSED' || loanStatus == 'ACTIVE';
+              final isLoanRejected = loanStatus == 'REJECTED';
+              final loanAmtNum = double.tryParse(loan?['amount']?.toString() ?? '0') ?? 0;
+              final loanAmtLabel = loanAmtNum > 0 ? '₹${loanAmtNum.toStringAsFixed(0)}' : 'Up to ₹20k';
+
+              String badgeLabel = 'Eligible';
+              Color badgeBg = AppColors.tertiaryContainer;
+              Color badgeText = AppColors.onTertiaryContainer;
+              String descText = '0% interest cooperative loan for approved trade tools. Tap to apply.';
+              String hintText = 'Apply Now →';
+
+              if (isLoanPending) {
+                badgeLabel = 'Pending Review';
+                badgeBg = const Color(0xFFFFF3E0);
+                badgeText = const Color(0xFFE65100);
+                descText = '0% loan request submitted to Federation Admin.\n${loan?['description'] ?? ''}';
+                hintText = 'View Request Status →';
+              } else if (isLoanApproved) {
+                badgeLabel = loanStatus == 'DISBURSED' ? 'Disbursed' : 'Approved';
+                badgeBg = AppColors.tertiaryContainer;
+                badgeText = AppColors.onTertiaryContainer;
+                final rem = loan?['admin_remarks']?.toString().trim();
+                descText = (rem != null && rem.isNotEmpty)
+                    ? '0% Cooperative Loan Approved • $rem'
+                    : '0% Cooperative Loan Approved by Federation Admin.';
+                hintText = 'View Loan Details →';
+              } else if (isLoanRejected) {
+                badgeLabel = 'Re-apply Allowed';
+                badgeBg = AppColors.errorContainer;
+                badgeText = AppColors.error;
+                final rem = loan?['admin_remarks']?.toString().trim();
+                descText = (rem != null && rem.isNotEmpty)
+                    ? 'Previous request declined ($rem). Tap to submit revised application.'
+                    : 'Previous request declined. Tap to re-apply.';
+                hintText = 'Re-apply →';
+              }
+
+              return _buildWelfareCard(
+                icon: Icons.handyman,
+                iconColor: const Color(0xFFAC3400),
+                iconBgColor: const Color(0xFFFFEDD5),
+                title: 'Tool Upgrade Loan',
+                badge: badgeLabel,
+                badgeBg: badgeBg,
+                badgeTextColor: badgeText,
+                amount: loanAmtLabel,
+                desc: descText,
+                actionHint: hintText,
+                onTap: () => _handleToolLoanCardTap(workerId, loan),
+              );
+            },
           ),
         ],
       ),
@@ -1243,13 +1400,19 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
     required String badge,
     String? amount,
     required String desc,
+    Color? badgeBg,
+    Color? badgeTextColor,
+    String? actionHint,
+    VoidCallback? onTap,
   }) {
-    return Container(
+    final cardContent = Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: AppColors.surfaceContainerLow,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.outlineVariant),
+        border: Border.all(
+          color: onTap != null ? AppColors.primary.withValues(alpha: 0.25) : AppColors.outlineVariant,
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1271,26 +1434,31 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
+                    Expanded(
+                      child: Text(
+                        title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 6),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
                       decoration: BoxDecoration(
-                        color: AppColors.tertiaryContainer,
+                        color: badgeBg ?? AppColors.tertiaryContainer,
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
                         badge,
-                        style: const TextStyle(
+                        style: TextStyle(
                           fontSize: 10,
                           fontWeight: FontWeight.w800,
-                          color: AppColors.onTertiaryContainer,
+                          color: badgeTextColor ?? AppColors.onTertiaryContainer,
                         ),
                       ),
                     ),
@@ -1312,12 +1480,176 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
                   desc,
                   style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
                 ),
+                if (actionHint != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    actionHint,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
         ],
       ),
     );
+
+    if (onTap == null) return cardContent;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: cardContent,
+      ),
+    );
+  }
+
+  Map<String, dynamic>? _findLatestToolLoan(List<Map<String, dynamic>> benefits) {
+    for (final item in benefits) {
+      final tp = (item['type']?.toString().toLowerCase() ?? '');
+      if (tp.contains('tool') || tp.contains('loan')) {
+        return item;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _handleDownloadTaxSlip({
+    required WorkerProfile worker,
+    required double periodEarnings,
+    required int periodJobsCount,
+    required List<_SettledPayoutItem> periodItems,
+    WorkerInsuranceModel? insurance,
+    Map<String, dynamic>? toolLoan,
+  }) async {
+    setState(() => _isDownloadingSlip = true);
+    try {
+      final slipItems = periodItems
+          .map(
+            (i) => EarningsSlipPayoutItem(
+              title: i.title,
+              bookingId: i.bookingId,
+              subtitle: i.subtitle,
+              amount: i.amount,
+              date: i.date,
+            ),
+          )
+          .toList();
+      final fileName = await WorkerEarningsSlipService.downloadOrPrintSlip(
+        worker: worker,
+        periodLabel: _periodTitle,
+        periodEarnings: periodEarnings,
+        periodJobsCount: periodJobsCount,
+        items: slipItems,
+        insurance: insurance,
+        toolLoan: toolLoan,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF2E7D32),
+            content: Text('✓ Tax & Earnings Slip ready: $fileName'),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.error,
+            content: Text('Failed to generate earnings slip: $e'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isDownloadingSlip = false);
+      }
+    }
+  }
+
+  Future<void> _handleToolLoanCardTap(
+    String workerId,
+    Map<String, dynamic>? existingLoan,
+  ) async {
+    final existingStatus = (existingLoan?['status']?.toString().toUpperCase() ?? '');
+    if (existingLoan != null &&
+        existingStatus != 'REJECTED' &&
+        existingStatus != 'CANCELLED') {
+      final amt = double.tryParse(existingLoan['amount']?.toString() ?? '0') ?? 0;
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.handyman, color: Color(0xFFAC3400)),
+              SizedBox(width: 8),
+              Expanded(child: Text('Tool Upgrade Loan Status', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Loan Amount: ₹${amt.toStringAsFixed(0)} (0% Interest)', style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 6),
+              Text('Status: $existingStatus'),
+              const SizedBox(height: 6),
+              Text('Details: ${existingLoan['description'] ?? 'Approved Trade Tools'}'),
+              if ((existingLoan['admin_remarks']?.toString().trim().isNotEmpty ?? false)) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Admin Remarks: ${existingLoan['admin_remarks']}',
+                  style: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.primary),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ],
+        ),
+      );
+      return;
+    }
+
+    final result = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (_) => const _ToolLoanApplicationDialog(),
+    );
+    if (result == null) return;
+
+    try {
+      await DI.workerRepo.applyForToolLoan(
+        workerId: workerId,
+        amount: (result['amount'] as num).toDouble(),
+        purpose: result['purpose']?.toString() ?? '',
+        toolCategory: result['category']?.toString(),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Color(0xFF2E7D32),
+            content: Text('✓ Tool Upgrade Loan application submitted! Sent to Federation Admin for approval.'),
+          ),
+        );
+        _refreshData();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: AppColors.error,
+            content: Text('Failed to submit loan request: $e'),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _handleApplyForInsurance(String workerId) async {
@@ -1421,6 +1753,163 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
         }
       }
     }
+  }
+}
+
+class _ToolLoanApplicationDialog extends StatefulWidget {
+  const _ToolLoanApplicationDialog();
+
+  @override
+  State<_ToolLoanApplicationDialog> createState() => _ToolLoanApplicationDialogState();
+}
+
+class _ToolLoanApplicationDialogState extends State<_ToolLoanApplicationDialog> {
+  final _amountController = TextEditingController(text: '10000');
+  final _purposeController = TextEditingController();
+  String _selectedCategory = 'Approved Trade Tools';
+  double _selectedPreset = 10000;
+
+  static const List<String> _categories = [
+    'Approved Trade Tools',
+    'Electrical Diagnostic & Safety Kit',
+    'Plumbing & Pipe Fitting Equipment',
+    'Carpentry Power Tools',
+    'Painting & Spray Equipment',
+  ];
+
+  @override
+  void dispose() {
+    _amountController.dispose();
+    _purposeController.dispose();
+    super.dispose();
+  }
+
+  void _selectPreset(double amt) {
+    setState(() {
+      _selectedPreset = amt;
+      _amountController.text = amt.toStringAsFixed(0);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.handyman, color: Color(0xFFAC3400)),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Apply for Tool Upgrade Loan',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '0% interest cooperative equipment finance up to ₹20,000 for verified artisans.',
+                style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [5000.0, 10000.0, 15000.0, 20000.0].map((amt) {
+                  final selected = _selectedPreset == amt;
+                  return ChoiceChip(
+                    label: Text('₹${amt.toStringAsFixed(0)}'),
+                    selected: selected,
+                    onSelected: (_) => _selectPreset(amt),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _amountController,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'Loan Amount (₹1,000 – ₹20,000) *',
+                  prefixText: '₹ ',
+                  border: OutlineInputBorder(),
+                ),
+                onChanged: (v) {
+                  final parsed = double.tryParse(v.trim());
+                  if (parsed != null) {
+                    setState(() => _selectedPreset = parsed);
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: _selectedCategory,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Tool Category',
+                  border: OutlineInputBorder(),
+                ),
+                items: _categories
+                    .map((c) => DropdownMenuItem(value: c, child: Text(c, style: const TextStyle(fontSize: 13))))
+                    .toList(),
+                onChanged: (val) {
+                  if (val != null) setState(() => _selectedCategory = val);
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _purposeController,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Tools / Equipment Needed *',
+                  hintText: 'e.g. Digital clamp meter, rotary hammer drill & insulated toolkit',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () {
+            final amt = double.tryParse(_amountController.text.trim()) ?? 0;
+            final purpose = _purposeController.text.trim();
+            if (amt < 1000 || amt > 20000) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Please enter an amount between ₹1,000 and ₹20,000.')),
+              );
+              return;
+            }
+            if (purpose.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Please describe the tools you plan to upgrade.')),
+              );
+              return;
+            }
+            Navigator.pop(context, {
+              'amount': amt,
+              'category': _selectedCategory,
+              'purpose': purpose,
+            });
+          },
+          child: const Text('Submit Loan Request'),
+        ),
+      ],
+    );
   }
 }
 

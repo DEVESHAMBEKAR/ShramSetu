@@ -24,16 +24,22 @@ class FailingFairMatchRepository implements IFairMatchRepository {
   }) async {
     throw Exception('Simulated FairMatch RPC timeout or network partition');
   }
+
+  @override
+  Future<Map<String, dynamic>> getFairMatchAnalyticsSummary() async {
+    throw Exception('Simulated FairMatch analytics summary failure');
+  }
 }
 
 class FailingDemandForecastRepository implements IDemandForecastRepository {
   @override
   Future<List<DailyDemandPoint>> getHistoricalDemand({
     String? serviceId,
+    String? serviceName,
     String? locationKey,
     DateTime? startDate,
     DateTime? endDate,
-    bool useSyntheticBenchmarkIfSparse = true,
+    bool useSyntheticBenchmarkIfSparse = false,
   }) async {
     throw Exception('Simulated database connection failure');
   }
@@ -53,6 +59,7 @@ class FailingDemandForecastRepository implements IDemandForecastRepository {
   @override
   Future<Map<String, ForecastEvaluationMetrics>> getModelComparison({
     String? serviceId,
+    String? serviceName,
     String? locationKey,
   }) async {
     throw Exception('Simulated evaluation failure');
@@ -138,7 +145,7 @@ void main() {
 
       // Assert: contains customer-relevant badges
       expect(tags, contains('Verified Guild Artisan'));
-      expect(tags, contains('Nearby Specialist'));
+      expect(tags, contains('Within 3.5 km Ward'));
       expect(tags, contains('High Community Rating'));
       expect(tags, contains('Punctual Availability'));
       expect(tags, contains('Fair Opportunity Policy'));

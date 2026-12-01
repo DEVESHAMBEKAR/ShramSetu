@@ -16,6 +16,18 @@ class SupabaseStorageRepository implements IStorageRepository {
     }
   }
 
+  String _normalizePath(String bucketName, String rawPath) {
+    var clean = rawPath.trim();
+    while (clean.startsWith('/')) {
+      clean = clean.substring(1);
+    }
+    final prefix = '$bucketName/';
+    if (clean.startsWith(prefix)) {
+      clean = clean.substring(prefix.length);
+    }
+    return clean;
+  }
+
   @override
   Future<String> uploadFile({
     required StorageBucket bucket,
@@ -24,9 +36,10 @@ class SupabaseStorageRepository implements IStorageRepository {
     String? mimeType,
   }) async {
     final bucketName = _getBucketName(bucket);
+    final cleanPath = _normalizePath(bucketName, path);
 
     await _client.storage.from(bucketName).uploadBinary(
-      path,
+      cleanPath,
       fileBytes,
       fileOptions: FileOptions(
         upsert: true,
@@ -35,9 +48,9 @@ class SupabaseStorageRepository implements IStorageRepository {
     );
 
     if (bucket == StorageBucket.profileImages) {
-      return _client.storage.from(bucketName).getPublicUrl(path);
+      return _client.storage.from(bucketName).getPublicUrl(cleanPath);
     } else {
-      return path; // Return path for private buckets to generate signed URLs later
+      return cleanPath; // Return path for private buckets to generate signed URLs later
     }
   }
 
@@ -47,7 +60,8 @@ class SupabaseStorageRepository implements IStorageRepository {
     required String path,
   }) async {
     final bucketName = _getBucketName(bucket);
-    await _client.storage.from(bucketName).remove([path]);
+    final cleanPath = _normalizePath(bucketName, path);
+    await _client.storage.from(bucketName).remove([cleanPath]);
   }
 
   @override
@@ -57,6 +71,7 @@ class SupabaseStorageRepository implements IStorageRepository {
     int expiresIn = 3600,
   }) async {
     final bucketName = _getBucketName(bucket);
-    return await _client.storage.from(bucketName).createSignedUrl(path, expiresIn);
+    final cleanPath = _normalizePath(bucketName, path);
+    return await _client.storage.from(bucketName).createSignedUrl(cleanPath, expiresIn);
   }
 }

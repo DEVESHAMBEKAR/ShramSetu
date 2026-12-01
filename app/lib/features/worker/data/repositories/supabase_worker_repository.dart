@@ -375,7 +375,9 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       serviceLocation: resolvedServiceAreas.isNotEmpty ? resolvedServiceAreas.first : (workerRes?['location_tag'] ?? 'Pune, Maharashtra'),
       serviceAreas: resolvedServiceAreas,
       guildName: resolvedFed.name,
-      guildId: workerRes?['membership_id'] as String? ?? 'Pending Assignment',
+      guildId: (workerRes?['worker_code'] as String?) ??
+          (workerRes?['membership_id'] as String?) ??
+          'Pending Assignment',
       latitude: (workerRes?['latitude'] as num?)?.toDouble(),
       longitude: (workerRes?['longitude'] as num?)?.toDouble(),
       locationUpdatedAt: workerRes?['location_updated_at'] != null
@@ -391,14 +393,228 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       trade: resolvedSkill,
       primarySkill: resolvedSkill,
       skillLevel: workerRes?['skill_level'] as String? ?? 'Intermediate',
-      membershipId: workerRes?['membership_id'] as String?,
+      membershipId: (workerRes?['worker_code'] as String?) ?? (workerRes?['membership_id'] as String?),
+      workerSerial: (workerRes?['worker_serial'] as num?)?.toInt(),
+      workerCode: (workerRes?['worker_code'] as String?)?.trim(),
+      countryCode: (workerRes?['country_code'] as String?)?.trim() ?? 'IN',
+      verificationToken: (workerRes?['verification_token'] as String?)?.trim(),
       verificationRemarks: rejectionReason,
       registeredAt: workerRes?['created_at'] != null
           ? DateTime.tryParse(workerRes!['created_at'].toString())
           : null,
       federationRefId: resolvedFed.id,
+      bankAccountHolder: (workerRes?['bank_account_holder'] as String?)?.trim() ??
+          LocalStorageService.getString('worker_bank_holder_$effectiveId'),
+      bankAccountNumber: (workerRes?['bank_account_number'] as String?)?.trim() ??
+          LocalStorageService.getString('worker_bank_acct_$effectiveId'),
+      ifscCode: (workerRes?['ifsc_code'] as String?)?.trim() ??
+          LocalStorageService.getString('worker_bank_ifsc_$effectiveId'),
+      bankName: (workerRes?['bank_name'] as String?)?.trim() ??
+          LocalStorageService.getString('worker_bank_name_$effectiveId'),
+      branchName: (workerRes?['branch_name'] as String?)?.trim() ??
+          LocalStorageService.getString('worker_bank_branch_$effectiveId'),
+      upiId: (workerRes?['upi_id'] as String?)?.trim() ??
+          LocalStorageService.getString('worker_bank_upi_$effectiveId'),
+      bankVerified: workerRes?['bank_verified'] == true,
+      bankVerificationStatus:
+          (workerRes?['bank_verification_status'] as String?)?.trim().toUpperCase() ??
+              'PENDING',
+      bankVerificationRemarks:
+          (workerRes?['bank_verification_remarks'] as String?)?.trim(),
     );
 
+  }
+
+  void _cacheLocalBankDetails(
+    String workerId, {
+    String? holder,
+    String? accountNumber,
+    String? ifsc,
+    String? bankName,
+    String? branch,
+    String? upiId,
+  }) {
+    if (holder != null && holder.trim().isNotEmpty) {
+      LocalStorageService.setString('worker_bank_holder_$workerId', holder.trim());
+    }
+    if (accountNumber != null && accountNumber.trim().isNotEmpty) {
+      LocalStorageService.setString(
+        'worker_bank_acct_$workerId',
+        accountNumber.replaceAll(RegExp(r'\s+'), ''),
+      );
+    }
+    if (ifsc != null && ifsc.trim().isNotEmpty) {
+      LocalStorageService.setString('worker_bank_ifsc_$workerId', ifsc.trim().toUpperCase());
+    }
+    if (bankName != null && bankName.trim().isNotEmpty) {
+      LocalStorageService.setString('worker_bank_name_$workerId', bankName.trim());
+    }
+    if (branch != null && branch.trim().isNotEmpty) {
+      LocalStorageService.setString('worker_bank_branch_$workerId', branch.trim());
+    }
+    if (upiId != null && upiId.trim().isNotEmpty) {
+      LocalStorageService.setString('worker_bank_upi_$workerId', upiId.trim());
+    }
+  }
+
+  @override
+  Future<void> updateWorkerBankDetails(
+    String workerId, {
+    required String accountHolderName,
+    required String accountNumber,
+    required String ifscCode,
+    required String bankName,
+    String? branchName,
+    String? upiId,
+  }) async {
+    final cleanHolder = accountHolderName.trim();
+    final cleanAcct = accountNumber.replaceAll(RegExp(r'\s+'), '');
+    final cleanIfsc = ifscCode.trim().toUpperCase();
+    final cleanBank = bankName.trim();
+    final cleanBranch = branchName?.trim();
+    final cleanUpi = upiId?.trim();
+
+    _cacheLocalBankDetails(
+      workerId,
+      holder: cleanHolder,
+      accountNumber: cleanAcct,
+      ifsc: cleanIfsc,
+      bankName: cleanBank,
+      branch: cleanBranch,
+      upiId: cleanUpi,
+    );
+
+    final isUuid = RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    ).hasMatch(workerId);
+    if (!isUuid) return;
+
+    await _ensureParentUserAndWorkerRow(workerId);
+    await _supabase.from('workers').update({
+      'bank_account_holder': cleanHolder,
+      'bank_account_number': cleanAcct,
+      'ifsc_code': cleanIfsc,
+      'bank_name': cleanBank,
+      if (cleanBranch != null && cleanBranch.isNotEmpty) 'branch_name': cleanBranch else 'branch_name': null,
+      if (cleanUpi != null && cleanUpi.isNotEmpty) 'upi_id': cleanUpi else 'upi_id': null,
+      'bank_verified': false,
+      'bank_verification_status': 'PENDING',
+      'bank_verification_remarks': null,
+      'updated_at': DateTime.now().toIso8601String(),
+    }).eq('id', workerId);
+
+    await _raiseBankVerificationRequest(
+      workerId,
+      holder: cleanHolder,
+      accountNumber: cleanAcct,
+      ifsc: cleanIfsc,
+      bankName: cleanBank,
+      branch: cleanBranch,
+      upiId: cleanUpi,
+    );
+  }
+
+  Future<void> _raiseBankVerificationRequest(
+    String workerId, {
+    required String holder,
+    required String accountNumber,
+    required String ifsc,
+    required String bankName,
+    String? branch,
+    String? upiId,
+  }) async {
+    String? fedId;
+    String? workerName;
+    String? workerPhone;
+    String? docPath;
+    String? docName;
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+
+    try {
+      final wRow = await _supabase
+          .from('workers')
+          .select('federation_ref_id, users(full_name, phone)')
+          .eq('id', workerId)
+          .maybeSingle();
+      if (wRow != null) {
+        fedId = wRow['federation_ref_id']?.toString();
+        final uMap = wRow['users'] as Map<String, dynamic>?;
+        workerName = uMap?['full_name']?.toString();
+        workerPhone = uMap?['phone']?.toString();
+      }
+    } catch (_) {}
+
+    try {
+      final doc = await _supabase
+          .from('worker_verification_documents')
+          .select('storage_path, file_name')
+          .eq('worker_id', workerId)
+          .eq('document_type', 'BANK_PASSBOOK')
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (doc != null) {
+        docPath = doc['storage_path']?.toString();
+        docName = doc['file_name']?.toString();
+      }
+    } catch (_) {}
+
+    final reqPayload = <String, dynamic>{
+      'worker_id': workerId,
+      if (fedId != null && fedId.isNotEmpty) 'federation_id': fedId,
+      if (workerName != null && workerName.isNotEmpty) 'worker_name': workerName,
+      if (workerPhone != null && workerPhone.isNotEmpty) 'worker_phone': workerPhone,
+      'bank_account_holder': holder,
+      'bank_account_number': accountNumber,
+      'ifsc_code': ifsc,
+      'bank_name': bankName,
+      'branch_name': (branch != null && branch.isNotEmpty) ? branch : null,
+      'upi_id': (upiId != null && upiId.isNotEmpty) ? upiId : null,
+      if (docPath != null && docPath.isNotEmpty) 'passbook_doc_path': docPath,
+      if (docName != null && docName.isNotEmpty) 'passbook_doc_name': docName,
+      'status': 'PENDING',
+      'admin_remarks': null,
+      'resolved_by': null,
+      'resolved_at': null,
+      'updated_at': nowIso,
+    };
+
+    String requestId = 'REQ-BANK-${DateTime.now().millisecondsSinceEpoch}';
+    try {
+      final existing = await _supabase
+          .from('worker_bank_requests')
+          .select('id, status')
+          .eq('worker_id', workerId)
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (existing != null &&
+          existing['id'] != null &&
+          (existing['status']?.toString().toUpperCase() ?? '') != 'APPROVED') {
+        requestId = existing['id'].toString();
+        await _supabase
+            .from('worker_bank_requests')
+            .update(reqPayload)
+            .eq('id', requestId);
+      } else {
+        final inserted = await _supabase
+            .from('worker_bank_requests')
+            .insert({...reqPayload, 'created_at': nowIso})
+            .select('id')
+            .maybeSingle();
+        if (inserted != null && inserted['id'] != null) {
+          requestId = inserted['id'].toString();
+        }
+      }
+    } catch (e) {
+      debugPrint('[SupabaseWorkerRepo] worker_bank_requests upsert note: $e');
+    }
+
+    await PersistentTicketStore.upsertBankRequest({
+      'id': requestId,
+      ...reqPayload,
+      'created_at': nowIso,
+    });
   }
 
   @override
@@ -456,6 +672,115 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     } catch (e) {
       debugPrint('[SupabaseWorkerRepo] updateWorkerTrade db note: $e');
     }
+  }
+
+  @override
+  Future<void> raiseSkillChangeTicket({
+    required String workerId,
+    required String requestedTrade,
+    required String requestedSkill,
+    required String supportingDocPath,
+    required String supportingDocName,
+    String? supportingDocMime,
+    int? supportingDocSize,
+    required String reason,
+  }) async {
+    String currentTrade = 'Unassigned';
+    String? fedId;
+    String? fedName;
+    String workerName = 'Artisan';
+    final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(workerId);
+
+    try {
+      if (isUuid) {
+        final wRes = await _supabase
+            .from('workers')
+            .select('id, trade, primary_skill, federation_ref_id, federation_id, federation_name, users(full_name)')
+            .eq('id', workerId)
+            .maybeSingle();
+        if (wRes != null) {
+          currentTrade = (wRes['trade'] ?? wRes['primary_skill'] ?? 'Unassigned').toString();
+          fedId = (wRes['federation_ref_id'] ?? wRes['federation_id'])?.toString();
+          fedName = wRes['federation_name']?.toString();
+          final u = wRes['users'] as Map<String, dynamic>?;
+          if (u?['full_name'] != null) workerName = u!['full_name'].toString();
+        }
+      }
+    } catch (_) {}
+
+    // Attach supporting skill certificate in worker_verification_documents (status = PENDING)
+    await submitVerificationDocument(
+      workerId,
+      'SKILL_CERTIFICATE',
+      supportingDocPath,
+      supportingDocName,
+      supportingDocMime ?? 'application/pdf',
+      supportingDocSize ?? 0,
+    );
+
+    Map<String, dynamic>? insertedRow;
+    try {
+      if (isUuid) {
+        insertedRow = await _supabase
+            .from('worker_skill_tickets')
+            .insert({
+              'worker_id': workerId,
+              'federation_id': fedId,
+              'current_trade': currentTrade,
+              'requested_trade': requestedTrade.trim(),
+              'requested_skill': requestedSkill.trim(),
+              'supporting_doc_path': supportingDocPath,
+              'supporting_doc_name': supportingDocName,
+              'supporting_doc_mime': supportingDocMime ?? 'application/pdf',
+              'supporting_doc_size': supportingDocSize ?? 0,
+              'reason': reason.trim(),
+              'status': 'PENDING',
+            })
+            .select()
+            .single();
+      }
+    } catch (e) {
+      debugPrint('[SupabaseWorkerRepo] raiseSkillChangeTicket insert note: $e');
+    }
+
+    await PersistentTicketStore.addSkillTicket({
+      'id': insertedRow?['id']?.toString() ?? 'TKT-SKILL-${DateTime.now().millisecondsSinceEpoch}',
+      'worker_id': workerId,
+      'worker_name': workerName,
+      'federation_id': fedId,
+      'federation_name': fedName,
+      'current_trade': currentTrade,
+      'requested_trade': requestedTrade.trim(),
+      'requested_skill': requestedSkill.trim(),
+      'supporting_doc_path': supportingDocPath,
+      'supporting_doc_name': supportingDocName,
+      'supporting_doc_mime': supportingDocMime ?? 'application/pdf',
+      'supporting_doc_size': supportingDocSize ?? 0,
+      'reason': reason.trim(),
+      'status': 'PENDING',
+      'created_at': insertedRow?['created_at']?.toString() ?? DateTime.now().toIso8601String(),
+    });
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getSkillChangeTickets(String workerId) async {
+    try {
+      final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(workerId);
+      if (isUuid) {
+        final res = await _supabase
+            .from('worker_skill_tickets')
+            .select()
+            .eq('worker_id', workerId)
+            .order('created_at', ascending: false);
+        if (res.isNotEmpty) {
+          return List<Map<String, dynamic>>.from(res);
+        }
+      }
+    } catch (e) {
+      debugPrint('[SupabaseWorkerRepo] getSkillChangeTickets note: $e');
+    }
+    final local = await PersistentTicketStore.getSkillTickets();
+    return local.where((t) => t['worker_id'] == workerId).toList();
   }
 
   @override
@@ -1394,6 +1719,37 @@ class SupabaseWorkerRepository implements IWorkerRepository {
   @override
   Future<void> submitVerificationDocument(String workerId, String documentType, String storagePath, String fileName, String mimeType, int fileSize) async {
     await _ensureParentUserAndWorkerRow(workerId);
+    try {
+      final existing = await _supabase
+          .from('worker_verification_documents')
+          .select('id')
+          .eq('worker_id', workerId)
+          .eq('document_type', documentType)
+          .order('created_at', ascending: false)
+          .limit(1)
+          .maybeSingle();
+      if (existing != null && existing['id'] != null) {
+        await _supabase.from('worker_verification_documents').update({
+          'storage_path': storagePath,
+          'file_name': fileName,
+          'mime_type': mimeType,
+          'file_size': fileSize,
+          'status': 'PENDING',
+          'rejection_reason': null,
+        }).eq('id', existing['id']);
+        if (documentType.toUpperCase() == 'BANK_PASSBOOK') {
+          try {
+            await _supabase.from('worker_bank_requests').update({
+              'passbook_doc_path': storagePath,
+              'passbook_doc_name': fileName,
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
+            }).eq('worker_id', workerId);
+          } catch (_) {}
+        }
+        return;
+      }
+    } catch (_) {}
+
     await _supabase.from('worker_verification_documents').insert({
       'worker_id': workerId,
       'document_type': documentType,
@@ -1401,8 +1757,17 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       'file_name': fileName,
       'mime_type': mimeType,
       'file_size': fileSize,
-      'status': 'PENDING'
+      'status': 'PENDING',
     });
+    if (documentType.toUpperCase() == 'BANK_PASSBOOK') {
+      try {
+        await _supabase.from('worker_bank_requests').update({
+          'passbook_doc_path': storagePath,
+          'passbook_doc_name': fileName,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        }).eq('worker_id', workerId);
+      } catch (_) {}
+    }
   }
 
   @override
@@ -1491,10 +1856,22 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     String? pinCode,
     String? skillLevel,
     String? federationName,
+    String? bankAccountHolder,
+    String? bankAccountNumber,
+    String? ifscCode,
+    String? bankName,
+    String? branchName,
+    String? upiId,
   }) {
     final cleanDob = dob?.trim() ?? '';
     final cleanGender = gender?.trim() ?? '';
     final cleanPin = pinCode?.trim() ?? '';
+    final cleanHolder = bankAccountHolder?.trim() ?? '';
+    final cleanAcct = bankAccountNumber?.replaceAll(RegExp(r'\s+'), '') ?? '';
+    final cleanIfsc = ifscCode?.trim().toUpperCase() ?? '';
+    final cleanBank = bankName?.trim() ?? '';
+    final cleanBranch = branchName?.trim() ?? '';
+    final cleanUpi = upiId?.trim() ?? '';
     final cleanDistrict = (district != null && district.trim().isNotEmpty)
         ? district.trim()
         : targetFederation.district;
@@ -1516,6 +1893,14 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       if (cleanPin.isNotEmpty) 'pincode': cleanPin,
       if (cleanDob.isNotEmpty) 'dob': cleanDob,
       if (cleanGender.isNotEmpty) 'gender': cleanGender,
+      if (cleanHolder.isNotEmpty) 'bank_account_holder': cleanHolder,
+      if (cleanAcct.isNotEmpty) 'bank_account_number': cleanAcct,
+      if (cleanIfsc.isNotEmpty) 'ifsc_code': cleanIfsc,
+      if (cleanBank.isNotEmpty) 'bank_name': cleanBank,
+      if (cleanBranch.isNotEmpty) 'branch_name': cleanBranch,
+      if (cleanUpi.isNotEmpty) 'upi_id': cleanUpi,
+      if (cleanAcct.isNotEmpty) 'bank_verified': false,
+      if (cleanAcct.isNotEmpty) 'bank_verification_status': 'PENDING',
       'service_areas': serviceAreas,
       'federation_ref_id': targetFederation.id,
       'federation_id': targetFederation.id,
@@ -1553,6 +1938,12 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     String? membershipId,
     String? bio,
     bool declarationAccepted = true,
+    String? bankAccountHolder,
+    String? bankAccountNumber,
+    String? ifscCode,
+    String? bankName,
+    String? branchName,
+    String? upiId,
   }) async {
     // 1. Ensure user record exists & update full name, phone, email, role & federation
     try {
@@ -1608,6 +1999,15 @@ class SupabaseWorkerRepository implements IWorkerRepository {
 
         LocalStorageService.setString('worker_trade_$workerId', effectiveSkill);
         LocalStorageService.setStringList('worker_service_areas_$workerId', areasList);
+        _cacheLocalBankDetails(
+          workerId,
+          holder: bankAccountHolder,
+          accountNumber: bankAccountNumber,
+          ifsc: ifscCode,
+          bankName: bankName,
+          branch: branchName,
+          upiId: upiId,
+        );
 
         final safePayload = buildRegistrationWorkerPayload(
           workerId: workerId,
@@ -1626,6 +2026,12 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           pinCode: pinCode,
           skillLevel: skillLevel,
           federationName: federationName,
+          bankAccountHolder: bankAccountHolder,
+          bankAccountNumber: bankAccountNumber,
+          ifscCode: ifscCode,
+          bankName: bankName,
+          branchName: branchName,
+          upiId: upiId,
         );
 
         await _ensureParentUserAndWorkerRow(
@@ -1663,6 +2069,21 @@ class SupabaseWorkerRepository implements IWorkerRepository {
               debugPrint('[SupabaseWorkerRepo] workers minimal upsert error: $err3');
             }
           }
+        }
+
+        if ((bankAccountNumber?.trim().isNotEmpty ?? false) &&
+            (bankAccountHolder?.trim().isNotEmpty ?? false) &&
+            (ifscCode?.trim().isNotEmpty ?? false) &&
+            (bankName?.trim().isNotEmpty ?? false)) {
+          await _raiseBankVerificationRequest(
+            workerId,
+            holder: bankAccountHolder!.trim(),
+            accountNumber: bankAccountNumber!.replaceAll(RegExp(r'\s+'), ''),
+            ifsc: ifscCode!.trim().toUpperCase(),
+            bankName: bankName!.trim(),
+            branch: branchName?.trim(),
+            upiId: upiId?.trim(),
+          );
         }
 
         // Persist worker's street address line & postal code in public.addresses (workers table has no address column)
@@ -1818,38 +2239,102 @@ class SupabaseWorkerRepository implements IWorkerRepository {
 
   @override
   Future<WorkerInsuranceModel> applyForInsurance(String workerId, {String? coverageType, double? coverageAmount}) async {
-    final pending = WorkerInsuranceModel(
-      workerId: workerId,
-      policyNumber: 'PENDING_APPROVAL',
-      providerName: 'Maharashtra State Cooperative Labour Federation Welfare Pool',
-      coverageType: coverageType ?? 'Accidental & Medical Health Cover',
-      coverageAmount: coverageAmount ?? 500000.0,
-      startDate: DateTime.now(),
-      expiryDate: DateTime.now().add(const Duration(days: 365)),
-      status: InsuranceStatus.pending,
-      verificationStatus: InsuranceVerificationStatus.pending,
-    );
-
-    try {
-      final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(workerId);
-      if (isUuid) {
-        await _supabase.from('worker_insurance').upsert({
-          'worker_id': workerId,
-          'provider_name': pending.providerName,
-          'policy_number': 'PENDING_APPROVAL',
-          'coverage_type': pending.coverageType,
-          'coverage_amount': pending.coverageAmount,
-          'start_date': pending.startDate.toIso8601String().split('T').first,
-          'expiry_date': pending.expiryDate.toIso8601String().split('T').first,
-          'status': 'PENDING',
-          'verification_status': 'PENDING',
-        });
-      }
-    } catch (e) {
-      debugPrint('[SupabaseWorkerRepo] applyForInsurance note: $e');
+    final existing = await getWorkerInsurance(workerId);
+    if (existing != null && existing.isApproved) {
+      // Once approved by Federation Admin, no re-application is required or allowed.
+      return existing;
     }
 
-    return pending;
+    final series = WorkerInsuranceModel.currentSeriesPrefix();
+    final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(workerId);
+    if (!isUuid) {
+      return MockWorkerRepository().applyForInsurance(
+        workerId,
+        coverageType: coverageType,
+        coverageAmount: coverageAmount,
+      );
+    }
+
+    final payload = <String, dynamic>{
+      'worker_id': workerId,
+      'provider_name': 'Maharashtra State Cooperative Labour Federation Welfare Pool',
+      'policy_number': 'PENDING_APPROVAL',
+      'policy_series': series,
+      'coverage_type': coverageType ?? 'Accidental & Medical Health Cover',
+      'coverage_amount': coverageAmount ?? 500000.0,
+      'start_date': DateTime.now().toIso8601String().split('T').first,
+      'expiry_date': DateTime.now().add(const Duration(days: 365)).toIso8601String().split('T').first,
+      'status': 'PENDING',
+      'verification_status': 'PENDING',
+      'admin_remarks': null,
+      'updated_at': DateTime.now().toIso8601String(),
+    };
+
+    final res = await _supabase
+        .from('worker_insurance')
+        .upsert(payload, onConflict: 'worker_id')
+        .select()
+        .single();
+
+    return WorkerInsuranceModel.fromJson(res);
+  }
+
+  @override
+  Future<Map<String, dynamic>?> verifyWorkerByToken(String tokenOrCode) async {
+    final clean = tokenOrCode.trim();
+    if (clean.isEmpty) return null;
+
+    try {
+      final res = await _supabase.rpc(
+        'verify_worker_by_token',
+        params: {'p_identifier': clean},
+      );
+      if (res is Map<String, dynamic> && res['found'] == true) {
+        return res;
+      }
+      if (res is Map && res['found'] == true) {
+        return Map<String, dynamic>.from(res);
+      }
+    } catch (e) {
+      debugPrint('[SupabaseWorkerRepo] verifyWorkerByToken rpc note: $e');
+    }
+
+    // Fallback direct read if RPC hasn't replicated or local/dev mode
+    try {
+      final row = await _supabase
+          .from('workers')
+          .select('*, users(full_name, avatar_url)')
+          .or('verification_token.eq.$clean,worker_code.eq.${clean.toUpperCase()},membership_id.eq.${clean.toUpperCase()}')
+          .maybeSingle();
+      if (row != null) {
+        final u = row['users'] as Map<String, dynamic>?;
+        final areas = (row['service_areas'] as List?)?.map((e) => e.toString()).join(', ');
+        final statusStr = row['worker_status']?.toString().toUpperCase() ?? '';
+        return {
+          'found': true,
+          'worker_id': row['id']?.toString(),
+          'worker_code': row['worker_code'] ?? row['membership_id'],
+          'worker_serial': row['worker_serial'],
+          'country_code': row['country_code'] ?? 'IN',
+          'verification_token': row['verification_token'],
+          'full_name': u?['full_name'] ?? 'ShramSetu Artisan',
+          'avatar_url': u?['avatar_url'] ?? '',
+          'trade': row['trade'] ?? row['primary_skill'] ?? 'Skilled Service',
+          'primary_skill': row['primary_skill'] ?? row['trade'] ?? 'Skilled Service',
+          'experience_years': row['experience_years'] ?? 0,
+          'federation_name': row['federation_name'] ?? 'Cooperative Labour Federation',
+          'service_area': (areas != null && areas.isNotEmpty)
+              ? areas
+              : (row['location_tag'] ?? row['city'] ?? row['district'] ?? 'Authorized Area'),
+          'worker_status': row['worker_status'] ?? 'PENDING_VERIFICATION',
+          'is_verified': statusStr == 'ACTIVE' || statusStr == 'APPROVED',
+          'is_available': row['is_available'] == true,
+          'issued_at': row['verified_at'] ?? row['created_at'],
+        };
+      }
+    } catch (_) {}
+
+    return MockWorkerRepository().verifyWorkerByToken(clean);
   }
 
   @override
@@ -1987,5 +2472,104 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     }
 
     return MockWorkerRepository().getAreaChangeTickets(workerId);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getWelfareBenefits(String workerId) async {
+    final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(workerId);
+    if (!isUuid) {
+      return MockWorkerRepository().getWelfareBenefits(workerId);
+    }
+
+    try {
+      final res = await _supabase
+          .from('welfare_records')
+          .select('id, worker_id, federation_id, type, amount, status, description, admin_remarks, created_at, updated_at')
+          .eq('worker_id', workerId)
+          .order('created_at', ascending: false);
+      if ((res as List).isNotEmpty) {
+        return res.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      }
+    } catch (e) {
+      debugPrint('[SupabaseWorkerRepo] getWelfareBenefits note: $e');
+    }
+    return MockWorkerRepository().getWelfareBenefits(workerId);
+  }
+
+  @override
+  Future<Map<String, dynamic>> applyForToolLoan({
+    required String workerId,
+    required double amount,
+    required String purpose,
+    String? toolCategory,
+  }) async {
+    final cleanPurpose = purpose.trim();
+    if (amount < 1000 || amount > 20000) {
+      throw Exception('Loan amount must be between ₹1,000 and ₹20,000.');
+    }
+    if (cleanPurpose.isEmpty) {
+      throw Exception('Please describe the trade tools or equipment needed.');
+    }
+
+    final isUuid = RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(workerId);
+    if (!isUuid) {
+      return MockWorkerRepository().applyForToolLoan(
+        workerId: workerId,
+        amount: amount,
+        purpose: cleanPurpose,
+        toolCategory: toolCategory,
+      );
+    }
+
+    // Prevent duplicate active or pending loan requests
+    final existingList = await getWelfareBenefits(workerId);
+    final activeExisting = existingList.where((r) {
+      final st = (r['status']?.toString().toUpperCase() ?? '');
+      final tp = (r['type']?.toString().toLowerCase() ?? '');
+      return (tp.contains('tool') || tp.contains('loan')) &&
+          (st == 'PENDING' || st == 'APPROVED' || st == 'DISBURSED' || st == 'ACTIVE');
+    }).firstOrNull;
+    if (activeExisting != null) {
+      return activeExisting;
+    }
+
+    String? fedId;
+    try {
+      await _ensureParentUserAndWorkerRow(workerId);
+      final wRow = await _supabase
+          .from('workers')
+          .select('federation_ref_id')
+          .eq('id', workerId)
+          .maybeSingle();
+      fedId = wRow?['federation_ref_id']?.toString();
+    } catch (_) {}
+
+    final cat = (toolCategory?.trim().isNotEmpty ?? false) ? toolCategory!.trim() : 'Approved Trade Tools';
+    final description = 'Tool Upgrade Loan (0% Cooperative Interest) • $cat — $cleanPurpose';
+    final payload = <String, dynamic>{
+      'worker_id': workerId,
+      if (fedId != null && fedId.isNotEmpty) 'federation_id': fedId,
+      'type': 'Tool Upgrade Loan',
+      'amount': amount,
+      'status': 'PENDING',
+      'description': description,
+    };
+
+    try {
+      final inserted = await _supabase
+          .from('welfare_records')
+          .insert(payload)
+          .select('id, worker_id, federation_id, type, amount, status, description, admin_remarks, created_at, updated_at')
+          .single();
+      return Map<String, dynamic>.from(inserted);
+    } catch (e) {
+      debugPrint('[SupabaseWorkerRepo] applyForToolLoan insert fallback note: $e');
+      return MockWorkerRepository().applyForToolLoan(
+        workerId: workerId,
+        amount: amount,
+        purpose: cleanPurpose,
+        toolCategory: toolCategory,
+      );
+    }
   }
 }

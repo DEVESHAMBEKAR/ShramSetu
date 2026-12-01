@@ -16,6 +16,7 @@ import 'features/admin/presentation/screens/super_admin_main_layout.dart';
 import 'features/auth/presentation/screens/worker_login_screen.dart';
 import 'features/worker/presentation/screens/worker_registration_screen.dart';
 import 'features/worker/presentation/screens/worker_under_verification_screen.dart';
+import 'features/worker/presentation/screens/worker_verify_screen.dart';
 
 import 'core/localization/locale_controller.dart';
 import 'core/widgets/role_guard.dart';
@@ -91,6 +92,21 @@ class ShramSetuApp extends StatelessWidget {
               fallbackRoute: '/login/admin',
               child: SuperAdminMainLayout(),
             ),
+      },
+      onGenerateRoute: (settings) {
+        final name = settings.name ?? '';
+        final uri = Uri.tryParse(name);
+        if (uri != null &&
+            uri.pathSegments.length >= 3 &&
+            uri.pathSegments[0] == 'verify' &&
+            uri.pathSegments[1] == 'worker') {
+          final token = Uri.decodeComponent(uri.pathSegments.sublist(2).join('/'));
+          return MaterialPageRoute(
+            settings: settings,
+            builder: (_) => WorkerVerifyScreen(identifier: token),
+          );
+        }
+        return null;
       },
         );
       },

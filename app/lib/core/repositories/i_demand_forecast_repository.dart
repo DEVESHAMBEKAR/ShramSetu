@@ -5,13 +5,14 @@ abstract class IDemandForecastRepository {
   /// Fetches historical realized daily demand aggregated by date, service, and location.
   Future<List<DailyDemandPoint>> getHistoricalDemand({
     String? serviceId,
+    String? serviceName,
     String? locationKey,
     DateTime? startDate,
     DateTime? endDate,
-    bool useSyntheticBenchmarkIfSparse = true,
+    bool useSyntheticBenchmarkIfSparse = false,
   });
 
-  /// Computes or retrieves cached forecasts for a specific service, area, and horizon.
+  /// Computes or retrieves live forecasts for a specific service, area, and horizon.
   Future<DemandForecastResult> getOrGenerateForecast({
     String? serviceId,
     String serviceName = 'All Services',
@@ -24,6 +25,7 @@ abstract class IDemandForecastRepository {
   /// Evaluates and compares all baseline models and the primary model on out-of-sample data.
   Future<Map<String, ForecastEvaluationMetrics>> getModelComparison({
     String? serviceId,
+    String? serviceName,
     String? locationKey,
   });
 }

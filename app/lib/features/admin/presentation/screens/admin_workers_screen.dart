@@ -7,6 +7,7 @@ import '../../../../core/config/app_config.dart';
 import '../../../../core/models/federation_models.dart';
 import '../../../../core/services/india_geography_service.dart';
 import '../../../worker/data/models/worker_models.dart';
+import '../../../worker/presentation/widgets/worker_id_card_widget.dart';
 import 'admin_worker_verification_detail_screen.dart';
 
 class AdminWorkersScreen extends StatefulWidget {
@@ -35,6 +36,8 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
   String _sortBy = 'recent'; // 'recent', 'oldest', 'name_asc', 'name_desc', 'federation', 'location', 'rating', 'experience'
   bool _showAdvancedFilters = false;
   List<Map<String, dynamic>> _pendingAreaTickets = [];
+  List<Map<String, dynamic>> _pendingSkillTickets = [];
+  List<Map<String, dynamic>> _pendingBankRequests = [];
 
   @override
   void initState() {
@@ -149,6 +152,25 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
         });
       }
     }).catchError((_) {});
+    DI.adminRepo.getSkillChangeTickets().then((tickets) {
+      if (mounted) {
+        setState(() {
+          _pendingSkillTickets = tickets.where((t) => (t['status']?.toString().toUpperCase() ?? '') == 'PENDING').toList();
+        });
+      }
+    }).catchError((_) {});
+    DI.adminRepo.getBankChangeRequests().then((reqs) {
+      if (mounted) {
+        setState(() {
+          _pendingBankRequests = reqs
+              .where((r) {
+                final st = (r['status']?.toString().toUpperCase() ?? 'PENDING');
+                return st == 'PENDING' || st == 'RESUBMIT';
+              })
+              .toList();
+        });
+      }
+    }).catchError((_) {});
   }
 
   Future<void> _openDetailScreen(WorkerProfile worker) async {
@@ -187,6 +209,42 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
         return;
       }
     }
+
+    // Require bank passbook & KYC document inspection before approving worker for working
+    if (!worker.hasBankDetails || !worker.bankVerified) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFFE65100),
+          content: Text('Inspect and verify the worker\'s Bank Account, Passbook & KYC documents before approving.'),
+        ),
+      );
+      await _openDetailScreen(worker);
+      return;
+    }
+
+    final docs = await DI.adminRepo.getWorkerDocuments(worker.id);
+    String docStatus(String type) {
+      final d = docs.where((item) => (item['document_type']?.toString() ?? '').toUpperCase() == type).firstOrNull;
+      return (d?['status']?.toString() ?? 'MISSING').toUpperCase();
+    }
+
+    final unverifiedDocs = ['IDENTITY', 'ADDRESS', 'BANK_PASSBOOK']
+        .where((req) => docStatus(req) != 'APPROVED')
+        .toList();
+    if (unverifiedDocs.isNotEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFFE65100),
+            content: Text('Inspect & approve ${unverifiedDocs.join(', ')} inside worker file before final approval.'),
+          ),
+        );
+      }
+      await _openDetailScreen(worker);
+      return;
+    }
+
+    if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -579,70 +637,111 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
               ),
             ],
           ),
-          body: Column(
-            children: [
-              // Scope banner (Locked for Federation Admin, Global sorting bar for Super Admin)
-              if (!_isSuperAdmin)
-                _buildFederationScopeLockedBanner()
-              else
-                _buildSuperAdminMultiLocationFilterBar(),
-
-              _buildSearchBar(),
-
-              // Active filter chips (ONLY shown for Super Admin when filters are active)
-              if (_isSuperAdmin && _hasActiveFilters) _buildActiveFilterChipsBar(filteredList.length),
-
-              // Notice when workers have raised an Area Change Ticket
-              if (_pendingAreaTickets.isNotEmpty)
-                Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFF8E1),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFFFB74D)),
-                  ),
-                  child: Row(
+          body: RefreshIndicator(
+            color: AppColors.primary,
+            onRefresh: () async => _refreshData(),
+            child: CustomScrollView(
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Icon(Icons.assignment_late, size: 18, color: Color(0xFFE65100)),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '${_pendingAreaTickets.length} worker(s) raised an Area Change Ticket. Tap a highlighted worker below to review and approve/reject.',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFBF360C)),
+                      // Scope banner (Locked for Federation Admin, Global sorting bar for Super Admin)
+                      if (!_isSuperAdmin)
+                        _buildFederationScopeLockedBanner()
+                      else
+                        _buildSuperAdminMultiLocationFilterBar(),
+
+                      _buildSearchBar(),
+
+                      // Active filter chips (ONLY shown for Super Admin when filters are active)
+                      if (_isSuperAdmin && _hasActiveFilters) _buildActiveFilterChipsBar(filteredList.length),
+
+                      // Notice when workers have raised Area / Trade Skill Tickets or Bank Account Requests
+                      if (_pendingAreaTickets.isNotEmpty ||
+                          _pendingSkillTickets.isNotEmpty ||
+                          _pendingBankRequests.isNotEmpty)
+                        Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFFF8E1),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFFFB74D)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Icon(Icons.assignment_late, size: 18, color: Color(0xFFE65100)),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      'Pending profile inspection: ${_pendingBankRequests.length} Bank request(s), ${_pendingSkillTickets.length} Trade Skill ticket(s), ${_pendingAreaTickets.length} Area ticket(s). Tap a worker or inspect requests below.',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFBF360C)),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (_pendingBankRequests.isNotEmpty) ...[
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: const Color(0xFFBF360C),
+                                      side: const BorderSide(color: Color(0xFFE65100)),
+                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    onPressed: () => _showBankRequestsDialog(allWorkers),
+                                    icon: const Icon(Icons.account_balance_outlined, size: 15),
+                                    label: Text(
+                                      'Inspect ${_pendingBankRequests.length} Bank Request(s)',
+                                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
                         ),
+
+                      _buildFilterBar(
+                        allCount: allWorkers.length,
+                        pendingCount: pendingWorkers.length,
+                        underReviewCount: underReviewWorkers.length,
+                        changesRequiredCount: changesRequiredWorkers.length,
+                        approvedCount: approvedWorkers.length,
+                        rejectedCount: rejectedWorkers.length,
+                        suspendedCount: suspendedWorkers.length,
                       ),
                     ],
                   ),
                 ),
-
-              _buildFilterBar(
-                allCount: allWorkers.length,
-                pendingCount: pendingWorkers.length,
-                underReviewCount: underReviewWorkers.length,
-                changesRequiredCount: changesRequiredWorkers.length,
-                approvedCount: approvedWorkers.length,
-                rejectedCount: rejectedWorkers.length,
-                suspendedCount: suspendedWorkers.length,
-              ),
-
-              Expanded(
-                child: filteredList.isEmpty
-                    ? _buildEmptyState()
-                    : RefreshIndicator(
-                        color: AppColors.primary,
-                        onRefresh: () async => _refreshData(),
-                        child: ListView.builder(
-                          padding: const EdgeInsets.all(AppSpacing.marginMobile),
-                          itemCount: filteredList.length,
-                          itemBuilder: (context, index) {
-                            final worker = filteredList[index];
-                            return _buildWorkerCard(worker);
-                          },
-                        ),
+                if (filteredList.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: _buildEmptyState(),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.all(AppSpacing.marginMobile),
+                    sliver: SliverList(
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          final worker = filteredList[index];
+                          return _buildWorkerCard(worker);
+                        },
+                        childCount: filteredList.length,
                       ),
-              ),
-            ],
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
@@ -1114,6 +1213,16 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
     final isPending = status == VerificationStatus.pending;
     final isUnderReview = status == VerificationStatus.underReview;
     final hasPendingAreaTicket = _pendingAreaTickets.any((t) => t['worker_id'] == worker.id);
+    final hasPendingSkillTicket = _pendingSkillTickets.any((t) => t['worker_id'] == worker.id);
+    final hasPendingBankUpdate = (worker.hasBankDetails && !worker.bankVerified) ||
+        _pendingBankRequests.any((r) => r['worker_id'] == worker.id);
+    final hasProfileUpdate = hasPendingAreaTicket || hasPendingSkillTicket || hasPendingBankUpdate;
+
+    final pendingLabels = <String>[
+      if (hasPendingSkillTicket) 'Trade Skill Ticket Pending',
+      if (hasPendingAreaTicket) 'Area Change Ticket Pending',
+      if (hasPendingBankUpdate) 'Bank / Passbook Check Pending',
+    ];
 
     return InkWell(
       onTap: () => _openDetailScreen(worker),
@@ -1125,10 +1234,10 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
           border: Border.all(
-            color: hasPendingAreaTicket
+            color: hasProfileUpdate
                 ? const Color(0xFFE65100)
                 : (isPending || isUnderReview ? const Color(0xFFFFB74D) : AppColors.outlineVariant),
-            width: hasPendingAreaTicket ? 2 : (isPending || isUnderReview ? 1.5 : 1),
+            width: hasProfileUpdate ? 2 : (isPending || isUnderReview ? 1.5 : 1),
           ),
           boxShadow: [
             BoxShadow(
@@ -1141,7 +1250,7 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (hasPendingAreaTicket) ...[
+            if (hasProfileUpdate) ...[
               Container(
                 margin: const EdgeInsets.only(bottom: 10),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -1150,21 +1259,21 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
                   borderRadius: BorderRadius.circular(8),
                   border: Border.all(color: const Color(0xFFFFB74D)),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.assignment_late, size: 14, color: Color(0xFFE65100)),
-                    SizedBox(width: 6),
+                    const Icon(Icons.assignment_late, size: 14, color: Color(0xFFE65100)),
+                    const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Area Change Ticket Pending • Tap to Review & Resolve',
-                        style: TextStyle(
+                        '${pendingLabels.join(' • ')} • Tap to Inspect & Verify',
+                        style: const TextStyle(
                           fontSize: 11,
                           fontWeight: FontWeight.bold,
                           color: Color(0xFFBF360C),
                         ),
                       ),
                     ),
-                    Icon(Icons.chevron_right, size: 16, color: Color(0xFFBF360C)),
+                    const Icon(Icons.chevron_right, size: 16, color: Color(0xFFBF360C)),
                   ],
                 ),
               ),
@@ -1268,7 +1377,7 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          worker.federationName.isNotEmpty ? worker.federationName : (worker.guildId != "None" ? worker.guildId : "Pune Federation"),
+                          '${worker.formattedWorkerId} • ${worker.federationName.isNotEmpty ? worker.federationName : "Pune Federation"}',
                           style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF312E81)),
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -1308,36 +1417,44 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      side: const BorderSide(color: AppColors.outlineVariant),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                    ),
-                    onPressed: () => _openDetailScreen(worker),
-                    icon: const Icon(Icons.folder_shared_outlined, size: 16),
-                    label: const Text('View File & Review', style: TextStyle(fontSize: 12)),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    side: const BorderSide(color: AppColors.outlineVariant),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                   ),
+                  onPressed: () => _openDetailScreen(worker),
+                  icon: const Icon(Icons.folder_shared_outlined, size: 16),
+                  label: const Text('View File & Review', style: TextStyle(fontSize: 12)),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF0D3557),
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    side: const BorderSide(color: Color(0xFF0D3557)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onPressed: () => showWorkerIdCardModal(context, worker),
+                  icon: const Icon(Icons.badge_outlined, size: 16),
+                  label: const Text('ID Card', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                 ),
                 if (isPending || isUnderReview) ...[
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF2E7D32),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      ),
-                      onPressed: () => _approveWorker(worker),
-                      icon: const Icon(Icons.check_circle_outline, size: 16),
-                      label: const Text('Approve', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF2E7D32),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
+                    onPressed: () => _approveWorker(worker),
+                    icon: const Icon(Icons.check_circle_outline, size: 16),
+                    label: const Text('Approve', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
                   ),
-                  const SizedBox(width: 8),
                   IconButton(
                     tooltip: 'Reject',
                     icon: const Icon(Icons.cancel_outlined, color: AppColors.error, size: 20),
@@ -1348,6 +1465,134 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _showBankRequestsDialog(List<WorkerProfile> allWorkers) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.account_balance_outlined, color: Color(0xFFE65100)),
+            SizedBox(width: 8),
+            Expanded(child: Text('Pending Bank Verification Requests')),
+          ],
+        ),
+        content: SizedBox(
+          width: 460,
+          child: _pendingBankRequests.isEmpty
+              ? const Text('No pending bank verification requests.')
+              : ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: _pendingBankRequests.length,
+                  separatorBuilder: (_, index) => const Divider(height: 16),
+                  itemBuilder: (_, idx) {
+                    final req = _pendingBankRequests[idx];
+                    final workerId = req['worker_id']?.toString() ?? '';
+                    final matchingWorker = allWorkers.where((w) => w.id == workerId).firstOrNull;
+                    final workerName = (req['worker_name']?.toString().isNotEmpty ?? false)
+                        ? req['worker_name'].toString()
+                        : (matchingWorker?.name ?? 'Artisan');
+                    final holder = req['bank_account_holder']?.toString() ?? '—';
+                    final bankName = req['bank_name']?.toString() ?? '—';
+                    final acctNo = req['bank_account_number']?.toString() ?? '—';
+                    final ifsc = req['ifsc_code']?.toString() ?? '—';
+                    final branch = req['branch_name']?.toString() ?? '';
+                    final upi = req['upi_id']?.toString() ?? '';
+                    final passbookName = req['passbook_doc_name']?.toString() ?? '';
+                    final reqId = req['id']?.toString() ?? 'BANK-$workerId';
+
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                workerName,
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppColors.primary),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF3E0),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                (req['status']?.toString().toUpperCase() ?? 'PENDING'),
+                                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFE65100)),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text('Holder: $holder • Bank: $bankName', style: const TextStyle(fontSize: 12)),
+                        Text('A/C: $acctNo • IFSC: $ifsc', style: const TextStyle(fontSize: 12)),
+                        if (branch.isNotEmpty || upi.isNotEmpty)
+                          Text(
+                            [if (branch.isNotEmpty) 'Branch: $branch', if (upi.isNotEmpty) 'UPI: $upi'].join(' • '),
+                            style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
+                          ),
+                        if (passbookName.isNotEmpty)
+                          Text('Passbook: $passbookName', style: const TextStyle(fontSize: 11, color: AppColors.primary)),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            if (matchingWorker != null)
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _openDetailScreen(matchingWorker);
+                                },
+                                icon: const Icon(Icons.visibility_outlined, size: 14),
+                                label: const Text('Inspect Profile', style: TextStyle(fontSize: 11)),
+                              ),
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF2E7D32),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              ),
+                              onPressed: () async {
+                                await DI.adminRepo.resolveBankChangeRequest(
+                                  requestId: reqId,
+                                  workerId: workerId,
+                                  status: 'APPROVED',
+                                  remarks: 'Account details and passbook verified & approved.',
+                                );
+                                if (!ctx.mounted) return;
+                                Navigator.pop(ctx);
+                                _refreshData();
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      backgroundColor: const Color(0xFF2E7D32),
+                                      content: Text('✓ Bank account verified & updated for $workerName.'),
+                                    ),
+                                  );
+                                }
+                              },
+                              icon: const Icon(Icons.verified_outlined, size: 14),
+                              label: const Text('Verify & Approve', style: TextStyle(fontSize: 11)),
+                            ),
+                          ],
+                        ),
+                      ],
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+        ],
       ),
     );
   }

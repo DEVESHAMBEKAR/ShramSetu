@@ -16,17 +16,31 @@ class SupabaseDemandForecastRepository implements IDemandForecastRepository {
   @override
   Future<List<DailyDemandPoint>> getHistoricalDemand({
     String? serviceId,
+    String? serviceName,
     String? locationKey,
     DateTime? startDate,
     DateTime? endDate,
-    bool useSyntheticBenchmarkIfSparse = true,
+    bool useSyntheticBenchmarkIfSparse = false,
   }) async {
+    final cleanServiceName = serviceName?.trim();
+    final isAllServices = cleanServiceName == null ||
+        cleanServiceName.isEmpty ||
+        cleanServiceName.toLowerCase() == 'all' ||
+        cleanServiceName.toLowerCase() == 'all services' ||
+        cleanServiceName.toLowerCase() == 'all trades';
+    final cleanLocation = locationKey?.trim();
+    final isAllLocations = cleanLocation == null ||
+        cleanLocation.isEmpty ||
+        cleanLocation.toLowerCase() == 'all' ||
+        cleanLocation.toLowerCase() == 'all areas' ||
+        cleanLocation.toLowerCase() == 'all locations' ||
+        cleanLocation.toLowerCase() == 'all federations';
+
     try {
       final Map<String, dynamic> params = {};
-      if (serviceId != null) params['p_service_id'] = serviceId;
-      if (locationKey != null && locationKey != 'All') {
-        params['p_location_key'] = locationKey;
-      }
+      if (serviceId != null && serviceId.isNotEmpty) params['p_service_id'] = serviceId;
+      if (!isAllServices) params['p_service_name'] = cleanServiceName;
+      if (!isAllLocations) params['p_location_key'] = cleanLocation;
       if (startDate != null) {
         params['p_start_date'] = startDate.toIso8601String().split('T').first;
       }
@@ -41,35 +55,98 @@ class SupabaseDemandForecastRepository implements IDemandForecastRepository {
           .map((row) => DailyDemandPoint.fromJson(Map<String, dynamic>.from(row as Map)))
           .toList();
 
-      // If historical data in production is sparse and benchmark fallback is enabled:
-      if (points.length < DemandForecastConfig.minHistoricalDaysRequired &&
-          useSyntheticBenchmarkIfSparse) {
-        debugPrint(
-            '[DemandForecastRepo] Live history sparse (${points.length} days). Using isolated synthetic research benchmark.');
-        return _engine.generateSyntheticBenchmarkDataset(
-          days: 60,
-          serviceId: serviceId,
-          serviceName: points.isNotEmpty ? points.first.serviceName : 'Plumbing',
-          locationKey: locationKey ?? 'Kothrud, Pune',
+      if (points.isNotEmpty) {
+        return _engine.prepareContinuousSeries(
+          points,
+          fallbackServiceName: isAllServices ? 'All Services' : cleanServiceName,
+          fallbackLocationKey: isAllLocations ? 'All' : cleanLocation,
         );
+      }
+    } catch (e) {
+      debugPrint('[DemandForecastRepo] RPC get_historical_booking_demand note ($e), trying direct bookings query.');
+    }
+
+    // Direct real-database aggregation fallback from public.bookings (zero synthetic data)
+    try {
+      final rows = await _supabase
+          .from('bookings')
+          .select('''
+            id, service_id, status, scheduled_date, created_at,
+            services(name),
+            addresses(area, city),
+            workers(location_tag, city, district)
+          ''')
+          .order('created_at', ascending: true);
+
+      final serviceStem = !isAllServices
+          ? cleanServiceName.toLowerCase().split(RegExp(r'\s+')).first
+          : '';
+      final stemPrefix = serviceStem.length >= 5 ? serviceStem.substring(0, 5) : serviceStem;
+      final locLower = !isAllLocations ? cleanLocation.toLowerCase() : '';
+
+      final List<DailyDemandPoint> points = [];
+      for (final r in (rows as List)) {
+        final row = Map<String, dynamic>.from(r as Map);
+        final status = (row['status']?.toString().toLowerCase() ?? '');
+        if (status == 'cancelled' || status == 'rejected') continue;
+
+        final bServiceId = row['service_id']?.toString();
+        final sMap = row['services'] as Map<String, dynamic>?;
+        final sName = (sMap?['name']?.toString() ?? 'Service').trim();
+        if (serviceId != null && serviceId.isNotEmpty && bServiceId != serviceId) {
+          if (isAllServices) continue;
+        }
+        if (!isAllServices && stemPrefix.isNotEmpty) {
+          final lowerName = sName.toLowerCase();
+          if (!lowerName.contains(cleanServiceName.toLowerCase()) && !lowerName.contains(stemPrefix)) {
+            continue;
+          }
+        }
+
+        final aMap = row['addresses'] as Map<String, dynamic>?;
+        final wMap = row['workers'] as Map<String, dynamic>?;
+        final locLabel = (aMap?['area']?.toString().trim().isNotEmpty == true)
+            ? aMap!['area'].toString().trim()
+            : (aMap?['city']?.toString().trim().isNotEmpty == true)
+                ? aMap!['city'].toString().trim()
+                : (wMap?['location_tag']?.toString().trim().isNotEmpty == true)
+                    ? wMap!['location_tag'].toString().trim()
+                    : (wMap?['city']?.toString().trim() ?? 'All');
+
+        if (!isAllLocations) {
+          final blob = '${aMap?['area'] ?? ''} ${aMap?['city'] ?? ''} ${wMap?['location_tag'] ?? ''} ${wMap?['city'] ?? ''} ${wMap?['district'] ?? ''}'.toLowerCase();
+          if (!blob.contains(locLower)) continue;
+        }
+
+        final rawDate = (row['scheduled_date'] ?? row['created_at'])?.toString();
+        final dt = rawDate != null ? DateTime.tryParse(rawDate) : null;
+        if (dt == null) continue;
+        final day = DateTime(dt.year, dt.month, dt.day);
+        if (startDate != null && day.isBefore(DateTime(startDate.year, startDate.month, startDate.day))) continue;
+        if (endDate != null && day.isAfter(DateTime(endDate.year, endDate.month, endDate.day))) continue;
+
+        points.add(DailyDemandPoint(
+          date: day,
+          serviceId: bServiceId,
+          serviceName: sName,
+          locationKey: locLabel,
+          count: 1.0,
+          isSynthetic: false,
+        ));
       }
 
-      return _engine.prepareContinuousSeries(
-        points,
-        fallbackLocationKey: locationKey,
-      );
-    } catch (e) {
-      debugPrint('[DemandForecastRepo] Error querying live historical demand ($e). Falling back to isolated benchmark.');
-      if (useSyntheticBenchmarkIfSparse) {
-        return _engine.generateSyntheticBenchmarkDataset(
-          days: 60,
-          serviceId: serviceId,
-          serviceName: 'Plumbing',
-          locationKey: locationKey ?? 'Kothrud, Pune',
+      if (points.isNotEmpty) {
+        return _engine.prepareContinuousSeries(
+          points,
+          fallbackServiceName: isAllServices ? 'All Services' : cleanServiceName,
+          fallbackLocationKey: isAllLocations ? 'All' : cleanLocation,
         );
       }
-      return [];
+    } catch (e) {
+      debugPrint('[DemandForecastRepo] Direct bookings aggregation error: $e');
     }
+
+    return [];
   }
 
   @override
@@ -83,13 +160,68 @@ class SupabaseDemandForecastRepository implements IDemandForecastRepository {
   }) async {
     final history = await getHistoricalDemand(
       serviceId: serviceId,
+      serviceName: serviceName,
       locationKey: locationKey,
-      useSyntheticBenchmarkIfSparse: true,
+      useSyntheticBenchmarkIfSparse: false,
     );
 
-    final isSynthetic = history.any((p) => p.isSynthetic);
+    // Retrieve exact real active verified worker count in DB matching trade & location
+    int activeWorkers = 0;
+    try {
+      final rows = await _supabase
+          .from('workers')
+          .select('id, trade, primary_skill, location_tag, city, district, worker_status, is_available');
+      final isAllSvc = serviceName.trim().isEmpty ||
+          serviceName.toLowerCase().startsWith('all');
+      final svcFirst = serviceName.trim().toLowerCase().split(RegExp(r'\s+')).first;
+      final svcStem = svcFirst.length >= 5 ? svcFirst.substring(0, 5) : svcFirst;
+      final isAllLoc = locationKey.trim().isEmpty ||
+          locationKey.toLowerCase().startsWith('all');
+      final locLower = locationKey.trim().toLowerCase();
 
-    // Compute forecasts according to selected model type
+      int count = 0;
+      for (final r in (rows as List)) {
+        final st = (r['worker_status']?.toString().toUpperCase() ?? '');
+        if (st != 'ACTIVE' && st != 'APPROVED') continue;
+        if (r['is_available'] == false) continue;
+
+        if (!isAllSvc && svcStem.isNotEmpty) {
+          final tr = '${r['trade'] ?? ''} ${r['primary_skill'] ?? ''}'.toLowerCase();
+          if (!tr.contains(svcStem)) continue;
+        }
+        if (!isAllLoc) {
+          final locBlob = '${r['location_tag'] ?? ''} ${r['city'] ?? ''} ${r['district'] ?? ''}'.toLowerCase();
+          if (!locBlob.contains(locLower)) continue;
+        }
+        count++;
+      }
+      activeWorkers = count;
+    } catch (_) {}
+
+    if (history.isEmpty) {
+      return DemandForecastResult(
+        serviceId: serviceId,
+        serviceName: serviceName,
+        locationKey: locationKey,
+        historicalPoints: const [],
+        forecasts: const [],
+        modelVersion: DemandForecastConfig.defaultModelVersion,
+        generatedAt: DateTime.now(),
+        isSynthetic: false,
+        evaluationMetrics: null,
+        supplyInsight: CooperativeSupplyInsight(
+          forecastedDailyAverage: 0.0,
+          activeWorkerSupply: activeWorkers,
+          capacityRatio: 1.0,
+          status: SupplyGapStatus.insufficientData,
+          recommendationText: activeWorkers > 0
+              ? 'No real bookings recorded yet for $serviceName ($locationKey). $activeWorkers verified artisan(s) are currently active.'
+              : 'No real bookings or active artisans recorded yet for $serviceName ($locationKey).',
+        ),
+      );
+    }
+
+    // Compute forecasts strictly from realized DB demand
     final List<DemandForecastItem> forecasts;
     final String modelVersion;
 
@@ -113,28 +245,16 @@ class SupabaseDemandForecastRepository implements IDemandForecastRepository {
         break;
     }
 
-    // Retrieve active worker count in this category/area for capacity analysis
-    int activeWorkers = 5; // Default safe estimate
-    try {
-      var query = _supabase.from('workers').select('id').eq('worker_status', 'ACTIVE');
-      if (locationKey != 'All') {
-        query = query.eq('location_tag', locationKey);
-      }
-      final countRes = await query.count(CountOption.exact);
-      activeWorkers = countRes.count;
-    } catch (_) {}
-
-    // Supply-demand insight
     final supplyInsight = _engine.computeSupplyInsight(
       forecasts: forecasts,
       activeWorkerSupply: activeWorkers,
       historicalDaysCount: history.length,
     );
 
-    // Evaluation metrics
     ForecastEvaluationMetrics? metrics;
-    if (history.length >= DemandForecastConfig.minHistoricalDaysRequired + 7) {
-      final comparisons = _engine.compareModelsChronologically(history, testDays: 7);
+    if (history.length >= 4) {
+      final testDays = history.length >= 14 ? 7 : 1;
+      final comparisons = _engine.compareModelsChronologically(history, testDays: testDays);
       metrics = comparisons[modelType] ?? comparisons['primary_holt_winters'];
     }
 
@@ -146,7 +266,7 @@ class SupabaseDemandForecastRepository implements IDemandForecastRepository {
       forecasts: forecasts,
       modelVersion: modelVersion,
       generatedAt: DateTime.now(),
-      isSynthetic: isSynthetic,
+      isSynthetic: false,
       evaluationMetrics: metrics,
       supplyInsight: supplyInsight,
     );
@@ -155,14 +275,17 @@ class SupabaseDemandForecastRepository implements IDemandForecastRepository {
   @override
   Future<Map<String, ForecastEvaluationMetrics>> getModelComparison({
     String? serviceId,
+    String? serviceName,
     String? locationKey,
   }) async {
     final history = await getHistoricalDemand(
       serviceId: serviceId,
+      serviceName: serviceName,
       locationKey: locationKey,
-      useSyntheticBenchmarkIfSparse: true,
+      useSyntheticBenchmarkIfSparse: false,
     );
-
-    return _engine.compareModelsChronologically(history, testDays: 7);
+    if (history.length < 4) return {};
+    final testDays = history.length >= 14 ? 7 : 1;
+    return _engine.compareModelsChronologically(history, testDays: testDays);
   }
 }

@@ -162,7 +162,7 @@ BEGIN
   -- Remove empty stub row only if no worker/booking/address records depend on it
   SELECT (
     EXISTS (SELECT 1 FROM public.bookings WHERE customer_id = p_stub_user_id)
-    OR EXISTS (SELECT 1 FROM public.workers WHERE user_id = p_stub_user_id)
+    OR EXISTS (SELECT 1 FROM public.workers WHERE id = p_stub_user_id)
     OR EXISTS (SELECT 1 FROM public.addresses WHERE user_id = p_stub_user_id)
   ) INTO v_has_refs;
 

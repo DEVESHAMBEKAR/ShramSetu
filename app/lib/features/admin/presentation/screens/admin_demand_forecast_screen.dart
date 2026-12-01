@@ -15,34 +15,80 @@ class AdminDemandForecastScreen extends StatefulWidget {
 }
 
 class _AdminDemandForecastScreenState extends State<AdminDemandForecastScreen> {
-  String _selectedTrade = 'Plumbing';
-  String _selectedLocation = 'Kothrud, Pune';
+  String _selectedTrade = 'All Trades';
+  String _selectedLocation = 'All Locations';
+  String? _selectedServiceId;
   int _selectedHorizon = DemandForecastConfig.defaultHorizonDays;
   String _selectedModel = 'primary_holt_winters';
 
   late Future<DemandForecastResult> _forecastFuture;
   late Future<Map<String, ForecastEvaluationMetrics>> _metricsFuture;
 
-  final List<String> _trades = ['Plumbing', 'Electrical', 'Carpentry', 'Cleaning', 'All Trades'];
-  final List<String> _locations = ['Kothrud, Pune', 'Baner, Pune', 'Bavdhan, Pune', 'All Pune'];
+  List<String> _trades = ['All Trades'];
+  Map<String, String> _tradeServiceIds = {};
+  List<String> _locations = ['All Locations'];
   final List<int> _horizons = [7, 14];
 
   @override
   void initState() {
     super.initState();
     _loadData();
+    _loadFiltersFromDb();
+  }
+
+  Future<void> _loadFiltersFromDb() async {
+    try {
+      final services = await DI.adminRepo.getServices();
+      final workers = await DI.adminRepo.getWorkers();
+      final feds = await DI.adminRepo.getFederations();
+
+      final tradeNames = <String>['All Trades'];
+      final idMap = <String, String>{};
+      for (final s in services) {
+        final name = s.name.trim();
+        if (name.isEmpty) continue;
+        if (!tradeNames.contains(name)) tradeNames.add(name);
+        idMap.putIfAbsent(name, () => s.id);
+      }
+
+      final locs = <String>['All Locations'];
+      for (final f in feds) {
+        final city = f.city.trim();
+        if (city.isNotEmpty && !locs.contains(city)) locs.add(city);
+      }
+      for (final w in workers) {
+        final loc = w.serviceLocation.trim();
+        if (loc.isNotEmpty && !locs.contains(loc)) locs.add(loc);
+      }
+
+      if (mounted) {
+        setState(() {
+          _trades = tradeNames;
+          _tradeServiceIds = idMap;
+          _locations = locs;
+          if (!_trades.contains(_selectedTrade)) _selectedTrade = 'All Trades';
+          if (!_locations.contains(_selectedLocation)) _selectedLocation = 'All Locations';
+          _selectedServiceId = _tradeServiceIds[_selectedTrade];
+        });
+      }
+    } catch (_) {}
   }
 
   void _loadData() {
     setState(() {
+      _selectedServiceId = _tradeServiceIds[_selectedTrade];
+      final normalizedLoc = _selectedLocation == 'All Locations' ? 'All' : _selectedLocation;
       _forecastFuture = DI.demandForecastRepo.getOrGenerateForecast(
+        serviceId: _selectedServiceId,
         serviceName: _selectedTrade,
-        locationKey: _selectedLocation,
+        locationKey: normalizedLoc,
         horizonDays: _selectedHorizon,
         modelType: _selectedModel,
       );
       _metricsFuture = DI.demandForecastRepo.getModelComparison(
-        locationKey: _selectedLocation,
+        serviceId: _selectedServiceId,
+        serviceName: _selectedTrade,
+        locationKey: normalizedLoc,
       );
     });
   }
@@ -204,65 +250,80 @@ class _AdminDemandForecastScreenState extends State<AdminDemandForecastScreen> {
           const SizedBox(height: 10),
 
           // Horizon & Model Selector
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Forecast Horizon', style: AppTypography.labelSm.copyWith(color: AppColors.outline, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 6),
-                    Row(
-                      children: _horizons.map((h) {
-                        final isSelected = _selectedHorizon == h;
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            label: Text('$h Days', style: TextStyle(fontSize: 11, color: isSelected ? Colors.white : AppColors.primary, fontWeight: FontWeight.bold)),
-                            selected: isSelected,
-                            onSelected: (val) {
-                              setState(() => _selectedHorizon = h);
-                              _loadData();
-                            },
-                            selectedColor: AppColors.primary,
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Forecasting Algorithm', style: AppTypography.labelSm.copyWith(color: AppColors.outline, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 6),
-                    DropdownButtonFormField<String>(
-                      initialValue: _selectedModel,
-                      isDense: true,
-                      decoration: InputDecoration(
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-                        border: OutlineInputBorder(borderRadius: AppRadius.radiusSm, borderSide: BorderSide(color: AppColors.outlineVariant)),
-                      ),
-                      style: const TextStyle(fontSize: 11, color: AppColors.primary, fontWeight: FontWeight.w600),
-                      items: const [
-                        DropdownMenuItem(value: 'primary_holt_winters', child: Text('Holt-Winters Additive')),
-                        DropdownMenuItem(value: 'moving_average', child: Text('7-Day Moving Average')),
-                        DropdownMenuItem(value: 'seasonal_naive', child: Text('Seasonal Naive (t-7)')),
-                        DropdownMenuItem(value: 'naive', child: Text('Naive Persistence')),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          setState(() => _selectedModel = val);
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final horizonSection = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Forecast Horizon', style: AppTypography.labelSm.copyWith(color: AppColors.outline, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: _horizons.map((h) {
+                      final isSelected = _selectedHorizon == h;
+                      return ChoiceChip(
+                        label: Text('$h Days', style: TextStyle(fontSize: 11, color: isSelected ? Colors.white : AppColors.primary, fontWeight: FontWeight.bold)),
+                        selected: isSelected,
+                        onSelected: (val) {
+                          setState(() => _selectedHorizon = h);
                           _loadData();
-                        }
-                      },
+                        },
+                        selectedColor: AppColors.primary,
+                      );
+                    }).toList(),
+                  ),
+                ],
+              );
+              final modelSection = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Forecasting Algorithm', style: AppTypography.labelSm.copyWith(color: AppColors.outline, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  DropdownButtonFormField<String>(
+                    initialValue: _selectedModel,
+                    isExpanded: true,
+                    isDense: true,
+                    decoration: InputDecoration(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      border: OutlineInputBorder(borderRadius: AppRadius.radiusSm, borderSide: BorderSide(color: AppColors.outlineVariant)),
                     ),
+                    style: const TextStyle(fontSize: 11, color: AppColors.primary, fontWeight: FontWeight.w600),
+                    items: const [
+                      DropdownMenuItem(value: 'primary_holt_winters', child: Text('Holt-Winters Additive', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'moving_average', child: Text('7-Day Moving Average', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'seasonal_naive', child: Text('Seasonal Naive (t-7)', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      DropdownMenuItem(value: 'naive', child: Text('Naive Persistence', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() => _selectedModel = val);
+                        _loadData();
+                      }
+                    },
+                  ),
+                ],
+              );
+
+              if (constraints.maxWidth < 480) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    horizonSection,
+                    const SizedBox(height: 12),
+                    modelSection,
                   ],
-                ),
-              ),
-            ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: horizonSection),
+                  const SizedBox(width: 12),
+                  Expanded(child: modelSection),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -356,7 +417,15 @@ class _AdminDemandForecastScreenState extends State<AdminDemandForecastScreen> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text('Cooperative Capacity Planning', style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
+              Expanded(
+                child: Text(
+                  'Cooperative Capacity Planning',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
+                ),
+              ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(color: badgeColor, borderRadius: AppRadius.radiusSm),
@@ -466,8 +535,11 @@ class _AdminDemandForecastScreenState extends State<AdminDemandForecastScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -477,6 +549,7 @@ class _AdminDemandForecastScreenState extends State<AdminDemandForecastScreen> {
                 ],
               ),
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   _buildLegendItem('Actuals', AppColors.primary, isDashed: false),
                   const SizedBox(width: 8),
@@ -589,7 +662,15 @@ class _AdminDemandForecastScreenState extends State<AdminDemandForecastScreen> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Research Baseline Evaluation', style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold)),
+                  Expanded(
+                    child: Text(
+                      'Research Baseline Evaluation',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.titleMd.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                     decoration: BoxDecoration(color: AppColors.surfaceContainerLow, borderRadius: AppRadius.radiusSm),
@@ -671,10 +752,13 @@ class _AdminDemandForecastScreenState extends State<AdminDemandForecastScreen> {
           children: [
             const Icon(Icons.calendar_today_outlined, size: 36, color: AppColors.outline),
             const SizedBox(height: 8),
-            Text('Insufficient Historical Data', style: AppTypography.titleMd),
+            Text('No Historical Bookings Found', style: AppTypography.titleMd),
             const SizedBox(height: 4),
-            Text('A minimum of 14 days of recorded bookings is required for reliable statistical forecasting.',
-                style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 11), textAlign: TextAlign.center),
+            Text(
+              'No real bookings exist in the database for "$_selectedTrade" in "$_selectedLocation" yet. Demand Forecasting uses strictly realized bookings (zero fake data).',
+              style: AppTypography.bodySm.copyWith(color: AppColors.outline, fontSize: 11),
+              textAlign: TextAlign.center,
+            ),
           ],
         ),
       ),
