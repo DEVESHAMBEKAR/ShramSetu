@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent, AuthState;
 import '../../core/config/dependency_injection.dart';
 import '../../core/services/auth_identity_service.dart';
 import '../../core/services/local_storage_service.dart';
@@ -54,12 +55,31 @@ class _VerifiedContactFieldState extends State<VerifiedContactField> {
   bool _isSending = false;
   bool _isVerifying = false;
   bool _isGoogleVerifying = false;
+  bool _isResolvingOAuthCallback = false;
   bool _isCheckingLink = false;
   bool _otpSent = false;
   bool _linkSent = false;
   bool _rateLimited = false;
   String? _statusMessage;
   String? _errorMessage;
+  StreamSubscription<AuthState>? _authSub;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.kind == ContactChannelKind.email) {
+      _authSub = DI.authRepo.authStateChanges.listen((state) {
+        if (state.event == AuthChangeEvent.signedIn || state.session != null) {
+          final pendingLinkId =
+              (LocalStorageService.getString('pending_google_link_user_id') ?? '').trim();
+          if (_isGoogleVerifying ||
+              (pendingLinkId.isNotEmpty && pendingLinkId == widget.userId.trim())) {
+            _completeGoogleEmailVerification();
+          }
+        }
+      });
+    }
+  }
 
   @override
   void didUpdateWidget(covariant VerifiedContactField oldWidget) {
@@ -76,6 +96,7 @@ class _VerifiedContactFieldState extends State<VerifiedContactField> {
 
   @override
   void dispose() {
+    _authSub?.cancel();
     _cooldownTimer?.cancel();
     _otpCtrl.dispose();
     super.dispose();
@@ -304,7 +325,25 @@ class _VerifiedContactFieldState extends State<VerifiedContactField> {
         return;
       }
 
-      // Non-redirect / in-memory / native sessions complete inline immediately
+      // Non-redirect / in-memory / deep-link sessions resolve through this handler
+      await _completeGoogleEmailVerification();
+    } catch (e) {
+      LocalStorageService.remove('pending_google_link_user_id');
+      LocalStorageService.remove('pending_google_link_phone');
+      if (mounted) {
+        setState(() {
+          _errorMessage = e.toString().replaceAll('Exception: ', '');
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _isGoogleVerifying = false);
+    }
+  }
+
+  Future<void> _completeGoogleEmailVerification() async {
+    if (_isResolvingOAuthCallback) return;
+    _isResolvingOAuthCallback = true;
+    try {
       final current = await DI.authRepo.getCurrentUser();
       final currentEmail = (current?.email ?? '').trim().toLowerCase();
       if (current != null &&
@@ -335,7 +374,10 @@ class _VerifiedContactFieldState extends State<VerifiedContactField> {
         });
       }
     } finally {
-      if (mounted) setState(() => _isGoogleVerifying = false);
+      _isResolvingOAuthCallback = false;
+      if (mounted && _isGoogleVerifying) {
+        setState(() => _isGoogleVerifying = false);
+      }
     }
   }
 

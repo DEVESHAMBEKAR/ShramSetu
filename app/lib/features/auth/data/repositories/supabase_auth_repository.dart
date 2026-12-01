@@ -527,7 +527,7 @@ class SupabaseAuthRepository implements IAuthRepository {
       final webBasePath = Uri.base.path.startsWith('/ShramSetu') ? '/ShramSetu' : '';
       final redirectUrl = kIsWeb
           ? '${Uri.base.origin}$webBasePath/?auth_role=$normalizedRole'
-          : 'io.supabase.shramsetu://login-callback/?auth_role=$normalizedRole';
+          : 'io.supabase.shramsetu://login-callback';
       final authUrlRes = await _client.auth.getOAuthSignInUrl(
         provider: OAuthProvider.google,
         redirectTo: redirectUrl,

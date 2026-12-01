@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show AuthChangeEvent, AuthState;
 import 'dart:async';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -29,13 +30,30 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
   bool _isOtpSent = false;
   bool _isLoading = false;
   bool _isGoogleLoading = false;
+  bool _isResolvingOAuthCallback = false;
   String? _errorMessage;
 
   Timer? _countdownTimer;
+  StreamSubscription<AuthState>? _authSub;
   int _secondsRemaining = 30;
 
   @override
+  void initState() {
+    super.initState();
+    _authSub = DI.authRepo.authStateChanges.listen((state) {
+      if (state.event == AuthChangeEvent.signedIn || state.session != null) {
+        final pendingRole =
+            (LocalStorageService.getString('pending_google_auth_role') ?? '').toUpperCase();
+        if (_isGoogleLoading || pendingRole == 'WORKER') {
+          _completeGoogleSignInCallback();
+        }
+      }
+    });
+  }
+
+  @override
   void dispose() {
+    _authSub?.cancel();
     _phoneController.dispose();
     _otpController.dispose();
     _otpFocusNode.dispose();
@@ -277,6 +295,42 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
     _countdownTimer?.cancel();
   }
 
+  Future<void> _completeGoogleSignInCallback() async {
+    if (_isResolvingOAuthCallback) return;
+    _isResolvingOAuthCallback = true;
+    try {
+      final user = await DI.authRepo.getCurrentUser();
+      if (user == null) return;
+      final resolution = await AuthIdentityService.instance.resolveGoogleSignIn(
+        user: user,
+        portalRole: 'WORKER',
+      );
+      if (!mounted) return;
+
+      final WorkerProfile worker = await DI.workerRepo.getWorkerProfile(resolution.effectiveUserId);
+      final docs = await DI.workerRepo.getVerificationDocuments(worker.id);
+      final dualOk = !resolution.needsPhoneVerification && !resolution.needsEmailVerification;
+      _routeWorkerAfterAuth(
+        worker,
+        docs,
+        cleanPhone: PhoneNumberUtil.cleanIndianPhone(resolution.phone),
+        isDualVerified: dualOk,
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = e.toString().replaceAll('Exception: ', '');
+          _isGoogleLoading = false;
+        });
+      }
+    } finally {
+      _isResolvingOAuthCallback = false;
+      if (mounted && _isGoogleLoading) {
+        setState(() => _isGoogleLoading = false);
+      }
+    }
+  }
+
   Future<void> _handleGoogleSignIn() async {
     setState(() {
       _isGoogleLoading = true;
@@ -290,24 +344,7 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
         return;
       }
 
-      final user = await DI.authRepo.getCurrentUser();
-      if (user != null) {
-        final resolution = await AuthIdentityService.instance.resolveGoogleSignIn(
-          user: user,
-          portalRole: 'WORKER',
-        );
-        if (!mounted) return;
-
-        final WorkerProfile worker = await DI.workerRepo.getWorkerProfile(resolution.effectiveUserId);
-        final docs = await DI.workerRepo.getVerificationDocuments(worker.id);
-        final dualOk = !resolution.needsPhoneVerification && !resolution.needsEmailVerification;
-        _routeWorkerAfterAuth(
-          worker,
-          docs,
-          cleanPhone: PhoneNumberUtil.cleanIndianPhone(resolution.phone),
-          isDualVerified: dualOk,
-        );
-      }
+      await _completeGoogleSignInCallback();
     } catch (e) {
       if (mounted) {
         setState(() {

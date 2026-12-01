@@ -165,6 +165,16 @@ class _IdentityVerificationScreenState
     }
   }
 
+  Future<void> _onChannelVerified({bool isPhone = false, bool isEmail = false}) async {
+    setState(() {
+      if (isPhone) _phoneVerified = true;
+      if (isEmail) _emailVerified = true;
+    });
+    if (_phoneVerified && _emailVerified) {
+      await _continueAfterVerification();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final isReady = _phoneVerified && _emailVerified;
@@ -263,7 +273,7 @@ class _IdentityVerificationScreenState
                                     labelText: 'Primary Mobile Number *',
                                     hintText: 'e.g. 9876543210',
                                     onVerifiedChanged: (_) {
-                                      setState(() => _phoneVerified = true);
+                                      _onChannelVerified(isPhone: true);
                                     },
                                   ),
                                   const SizedBox(height: AppSpacing.spacingMd),
@@ -277,7 +287,7 @@ class _IdentityVerificationScreenState
                                     labelText: 'Primary Email Address *',
                                     hintText: 'e.g. name@gmail.com',
                                     onVerifiedChanged: (_) {
-                                      setState(() => _emailVerified = true);
+                                      _onChannelVerified(isEmail: true);
                                     },
                                   ),
                                   const SizedBox(height: AppSpacing.spacingLg),

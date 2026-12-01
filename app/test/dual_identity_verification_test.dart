@@ -212,9 +212,8 @@ void main() {
       await tester.tap(find.text('Confirm'));
       await tester.pumpAndSettle();
 
-      // Both primary identifiers verified -> Continue button enabled
-      expect(find.text('Verified'), findsNWidgets(2));
-      expect(find.text('Continue to Account'), findsOneWidget);
+      // Completing both auto-continues directly off IdentityVerificationScreen to home
+      expect(find.text('ROUTE_HOME'), findsOneWidget);
 
       final status = await tester.runAsync(() => DI.userRepo.getIdentityVerificationStatus(uid));
       expect(status!.isDualVerified, isTrue);
@@ -240,8 +239,11 @@ void main() {
       });
 
       await tester.pumpWidget(
-        const MaterialApp(
-          home: IdentityVerificationScreen(roleOverride: 'CUSTOMER'),
+        MaterialApp(
+          home: const IdentityVerificationScreen(roleOverride: 'CUSTOMER'),
+          routes: {
+            '/customer/home': (_) => const Scaffold(body: Text('ROUTE_HOME')),
+          },
         ),
       );
       await tester.pumpAndSettle();
@@ -270,8 +272,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
 
-      expect(find.text('Verified'), findsNWidgets(2));
-      expect(find.text('Continue to Account'), findsOneWidget);
+      expect(find.text('ROUTE_HOME'), findsOneWidget);
     });
 
     test('resolveGoogleSignIn links Google email onto existing phone-verified account when pending link is active', () async {
@@ -326,8 +327,11 @@ void main() {
       });
 
       await tester.pumpWidget(
-        const MaterialApp(
-          home: IdentityVerificationScreen(roleOverride: 'CUSTOMER'),
+        MaterialApp(
+          home: const IdentityVerificationScreen(roleOverride: 'CUSTOMER'),
+          routes: {
+            '/customer/home': (_) => const Scaffold(body: Text('ROUTE_HOME')),
+          },
         ),
       );
       await tester.pumpAndSettle();
@@ -344,8 +348,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       await tester.pumpAndSettle();
 
-      expect(find.text('Verified'), findsNWidgets(2));
-      expect(find.text('Continue to Account'), findsOneWidget);
+      expect(find.text('ROUTE_HOME'), findsOneWidget);
     });
 
     testWidgets('Firebase free email link fallback renders confirm button and completes verification', (tester) async {
@@ -368,8 +371,11 @@ void main() {
       });
 
       await tester.pumpWidget(
-        const MaterialApp(
-          home: IdentityVerificationScreen(roleOverride: 'CUSTOMER'),
+        MaterialApp(
+          home: const IdentityVerificationScreen(roleOverride: 'CUSTOMER'),
+          routes: {
+            '/customer/home': (_) => const Scaffold(body: Text('ROUTE_HOME')),
+          },
         ),
       );
       await tester.pumpAndSettle();
@@ -391,8 +397,7 @@ void main() {
       await tester.tap(find.byKey(const Key('confirm_email_link_button')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Verified'), findsNWidgets(2));
-      expect(find.text('Continue to Account'), findsOneWidget);
+      expect(find.text('ROUTE_HOME'), findsOneWidget);
     });
 
     test('Phone user reclaims un-phoned orphan email stub onto existing account without creating duplicate', () async {
