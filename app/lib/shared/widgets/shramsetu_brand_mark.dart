@@ -77,11 +77,13 @@ class ShramSetuBrandMark extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
                             brandName,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -93,25 +95,25 @@ class ShramSetuBrandMark extends StatelessWidget {
                               letterSpacing: -0.3,
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 5),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                          decoration: BoxDecoration(
-                            color: AppColors.secondary.withValues(alpha: 0.12),
-                            borderRadius: AppRadius.radiusSm,
-                            border: Border.all(color: AppColors.secondary.withValues(alpha: 0.45), width: 0.8),
-                          ),
-                          child: Text(
-                            'DPI',
-                            style: AppTypography.labelSm.copyWith(
-                              color: AppColors.secondary,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 8.5,
+                          const SizedBox(width: 5),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                            decoration: BoxDecoration(
+                              color: AppColors.secondary.withValues(alpha: 0.12),
+                              borderRadius: AppRadius.radiusSm,
+                              border: Border.all(color: AppColors.secondary.withValues(alpha: 0.45), width: 0.8),
+                            ),
+                            child: Text(
+                              'DPI',
+                              style: AppTypography.labelSm.copyWith(
+                                color: AppColors.secondary,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 8.5,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                     if (showSubtitle) ...[
                       const SizedBox(height: 1),

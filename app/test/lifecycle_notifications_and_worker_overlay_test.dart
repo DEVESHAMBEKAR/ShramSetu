@@ -269,14 +269,28 @@ void main() {
       expect(find.text('Enable Message to Phone (SMS Alerts)'), findsOneWidget);
       expect(find.text('Active Order Floating Overlay Popup'), findsOneWidget);
       expect(find.text('Worker Dispatch (On The Way)'), findsOneWidget);
-
-      await tester.ensureVisible(find.text('Send Test Email & Phone Alert'));
-      await tester.tap(find.text('Send Test Email & Phone Alert'));
-      await tester.pumpAndSettle();
-
-      await tester.ensureVisible(find.text('RECENT EMAIL / PHONE DELIVERY ACTIVITY'));
-      expect(find.text('RECENT EMAIL / PHONE DELIVERY ACTIVITY'), findsOneWidget);
+      expect(find.text('Send Test Email & Phone Alert'), findsNothing);
       expect(errors, isEmpty);
+    });
+
+    test('Login OTP verification does NOT emit email, SMS, or push notifications', () async {
+      await DI.authRepo.sendOtp('9822001199');
+      await DI.authRepo.verifyOtp('9822001199', '123456');
+      await DI.userRepo.markPhoneVerified(userId: 'u-otp-test', phone: '9822001199');
+      await DI.userRepo.markEmailVerified(userId: 'u-otp-test', email: 'otp@example.com');
+
+      await LifecycleNotificationService.instance.dispatchLifecycleEvent(
+        recipientUserId: 'u-otp-test',
+        eventType: 'login_otp_verified',
+        stageKey: LifecycleStageKey.approvalStages,
+        stageLabel: 'Phone Verified',
+        title: 'Mobile Number Verified',
+        body: 'Should never be sent.',
+        recipientEmail: 'otp@example.com',
+        recipientPhone: '9822001199',
+      );
+
+      expect(LifecycleNotificationService.instance.recentLocalLogs, isEmpty);
     });
   });
 }

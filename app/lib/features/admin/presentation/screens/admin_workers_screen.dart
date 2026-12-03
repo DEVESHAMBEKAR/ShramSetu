@@ -1406,7 +1406,9 @@ class _AdminWorkersScreenState extends State<AdminWorkersScreen> {
                           const Icon(Icons.star, size: 13, color: AppColors.starRating),
                           const SizedBox(width: 2),
                           Text(
-                            worker.rating > 0 ? worker.rating.toStringAsFixed(1) : 'New',
+                            worker.reviewCount > 0
+                                ? '${worker.rating.toStringAsFixed(1)} (${worker.reviewCount})'
+                                : (worker.rating > 0 ? worker.rating.toStringAsFixed(1) : 'New'),
                             style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
                           ),
                         ],

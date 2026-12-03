@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:pdf/widgets.dart' as pw;
 import '../../../../core/services/worker_id_card_export_service.dart';
 import '../../data/models/worker_models.dart';
@@ -621,19 +620,6 @@ class _WorkerIdCardDialogState extends State<_WorkerIdCardDialog> {
     }
   }
 
-  Future<void> _copyHtmlTemplate() async {
-    final html = WorkerIdCardExportService.buildPrintableHtmlCard(widget.worker);
-    await Clipboard.setData(ClipboardData(text: html));
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          backgroundColor: Color(0xFF0D3557),
-          content: Text('Printable HTML ID Card copied to clipboard!'),
-        ),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final w = widget.worker;
@@ -730,11 +716,6 @@ class _WorkerIdCardDialogState extends State<_WorkerIdCardDialog> {
                     onPressed: _isDownloading ? null : _printPdf,
                     icon: const Icon(Icons.print_outlined, size: 18),
                     label: const Text('Print / Save PDF'),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: _copyHtmlTemplate,
-                    icon: const Icon(Icons.code, size: 16),
-                    label: const Text('Copy HTML Card'),
                   ),
                   OutlinedButton.icon(
                     onPressed: () {

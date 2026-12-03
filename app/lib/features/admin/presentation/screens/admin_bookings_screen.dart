@@ -5,6 +5,7 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/utils/order_id_formatter.dart';
 import '../../../../core/models/communication_models.dart';
 import '../../../../shared/widgets/booking_communication_sheet.dart';
 import '../../../../shared/widgets/live_delivery_map_widget.dart';
@@ -568,13 +569,13 @@ class _AdminBookingsScreenState extends State<AdminBookingsScreen> {
                                 Row(
                                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                   children: [
-                                    Flexible(
-                                      child: Text(
-                                        'Order #${booking.id}',
-                                        style: AppTypography.titleMd.copyWith(color: AppColors.primary),
-                                        overflow: TextOverflow.ellipsis,
+                                      Flexible(
+                                        child: Text(
+                                          'Order ${OrderIdFormatter.display(booking.id)}',
+                                          style: AppTypography.titleMd.copyWith(color: AppColors.primary),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
                                       ),
-                                    ),
                                     Container(
                                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                       decoration: BoxDecoration(

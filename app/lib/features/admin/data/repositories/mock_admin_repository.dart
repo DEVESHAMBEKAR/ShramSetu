@@ -97,7 +97,9 @@ class MockAdminRepository implements IAdminRepository {
             guildName: w.guildName,
             federationRefId: w.federationRefId,
             rating: w.rating,
+            reviewCount: w.reviewCount,
             completedJobs: w.completedJobs,
+            bio: w.bio,
             earnings: w.earnings,
             isAvailable: w.isAvailable,
             isVerified: w.isVerified,
@@ -501,8 +503,8 @@ class MockAdminRepository implements IAdminRepository {
         name: updatedProfile.name,
         categoryId: catId,
         rate: 349,
-        rating: updatedProfile.rating > 0 ? updatedProfile.rating : 4.85,
-        reviewCount: updatedProfile.reviewCount > 0 ? updatedProfile.reviewCount : 15,
+        rating: updatedProfile.rating,
+        reviewCount: updatedProfile.reviewCount,
         jobsCompleted: updatedProfile.completedJobs,
         distanceKm: 1.8,
         experience: updatedProfile.experience,
@@ -1703,6 +1705,9 @@ class MockAdminRepository implements IAdminRepository {
       throw Exception('Payment record not found.');
     }
     final old = _payments[idx];
+    if (old.isCashPayment) {
+      throw Exception('Cash-on-Service orders are collected directly by the worker — no escrow payout is released.');
+    }
     final w = old.workerId != null
         ? _workers.where((worker) => worker.id == old.workerId).firstOrNull
         : null;
@@ -1750,6 +1755,37 @@ class MockAdminRepository implements IAdminRepository {
     );
     _payments[idx] = updated;
     return updated;
+  }
+
+  @override
+  Future<List<PaymentRecord>> releaseWeeklyEscrowBatch({
+    String? federationId,
+    String? batchUtrPrefix,
+  }) async {
+    final all = await getPayments();
+    final eligible = all.where((p) {
+      if (!p.isReadyForWeeklyEscrowRelease || !p.workerBankVerified) return false;
+      if (federationId != null && federationId.isNotEmpty && p.federationId != federationId) {
+        return false;
+      }
+      return true;
+    }).toList();
+
+    final released = <PaymentRecord>[];
+    final now = DateTime.now();
+    for (var i = 0; i < eligible.length; i++) {
+      final p = eligible[i];
+      final utr = (batchUtrPrefix != null && batchUtrPrefix.trim().length >= 4)
+          ? '${batchUtrPrefix.trim().toUpperCase()}${(i + 1).toString().padLeft(3, '0')}'
+          : p.generateWeeklyUtr(sequence: i + 1, timestamp: now);
+      final updated = await releasePaymentPayout(
+        paymentId: p.id,
+        utrNumber: utr,
+        transferId: p.allocatedTransferId,
+      );
+      released.add(updated);
+    }
+    return released;
   }
 
   @override

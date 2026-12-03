@@ -59,6 +59,24 @@ class PaymentRecord {
 
   bool get isPayoutReleased => payoutStatus.toUpperCase() == 'RELEASED';
 
+  bool get isCashPayment => method.trim().toUpperCase().contains('CASH');
+
+  bool get isGatewayEscrow => !isCashPayment;
+
+  bool get isReadyForWeeklyEscrowRelease =>
+      isGatewayEscrow && status == PaymentStatus.paid && !isPayoutReleased;
+
+  String generateWeeklyUtr({int sequence = 1, DateTime? timestamp}) {
+    final now = timestamp ?? DateTime.now();
+    final y = now.year.toString();
+    final m = now.month.toString().padLeft(2, '0');
+    final d = now.day.toString().padLeft(2, '0');
+    final cleanId = id.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toUpperCase();
+    final suffix = cleanId.length >= 4 ? cleanId.substring(cleanId.length - 4) : cleanId.padLeft(4, '0');
+    final seqStr = sequence.toString().padLeft(2, '0');
+    return 'UTR$y$m$d$seqStr$suffix';
+  }
+
   String get allocatedTransferId {
     if (transferId != null && transferId!.isNotEmpty) return transferId!;
     final clean = id.replaceAll(RegExp(r'[^a-zA-Z0-9]'), '').toUpperCase();

@@ -122,10 +122,14 @@ class PaymentModel {
         ? rawAmt.toDouble()
         : (double.tryParse(rawAmt?.toString() ?? '') ?? 0.0);
     final status = PaymentStatus.fromDbString(json['status'] as String?);
+    final methodStr = json['payment_method']?.toString();
+    final isCashMethod = (methodStr ?? '').trim().toUpperCase().contains('CASH');
     final escrowStatusRaw = json['escrow_status'] as String?;
     final escrowStatus = escrowStatusRaw != null
         ? EscrowStatus.fromDbString(escrowStatusRaw)
-        : (status == PaymentStatus.paid ? EscrowStatus.held : EscrowStatus.notFunded);
+        : (status == PaymentStatus.paid && !isCashMethod
+            ? EscrowStatus.held
+            : EscrowStatus.notFunded);
 
     return PaymentModel(
       id: (json['id'] ?? '').toString(),
@@ -152,8 +156,11 @@ class PaymentModel {
     );
   }
 
+  bool get isCashPayment =>
+      (paymentMethod ?? '').trim().toUpperCase().contains('CASH');
+
   bool get canReleaseEscrow =>
-      status == PaymentStatus.paid && escrowStatus == EscrowStatus.held;
+      !isCashPayment && status == PaymentStatus.paid && escrowStatus == EscrowStatus.held;
 
   bool get isEscrowReleased => escrowStatus == EscrowStatus.released;
 }

@@ -216,6 +216,23 @@ class SupabasePaymentRepository implements IPaymentRepository {
 
   @override
   Future<bool> releaseEscrow(String bookingId) async {
+    // Cash bookings settle directly on site and must never trigger gateway escrow release.
+    try {
+      final existing = await getPaymentForBooking(bookingId);
+      if (existing != null && existing.isCashPayment) {
+        return false;
+      }
+      final bookingRow = await _client
+          .from('bookings')
+          .select('payment_method')
+          .eq('id', bookingId)
+          .maybeSingle();
+      final method = (bookingRow?['payment_method']?.toString() ?? '').trim().toUpperCase();
+      if (method == 'CASH') {
+        return false;
+      }
+    } catch (_) {}
+
     bool success = false;
     try {
       final response = await _client.functions.invoke(
@@ -301,23 +318,11 @@ class SupabasePaymentRepository implements IPaymentRepository {
           .order('updated_at', ascending: false);
       return (res as List)
           .map((r) => PaymentModel.fromJson(r as Map<String, dynamic>))
+          .where((p) => !p.isCashPayment)
           .toList();
     } catch (e) {
-      debugPrint('[PaymentRepo] escrow_status query note: $e. Falling back to status=PAID.');
-      try {
-        final res = await _client
-            .from('payments')
-            .select()
-            .eq('worker_id', workerId)
-            .eq('status', 'PAID')
-            .order('updated_at', ascending: false);
-        return (res as List)
-            .map((r) => PaymentModel.fromJson(r as Map<String, dynamic>))
-            .toList();
-      } catch (e2) {
-        debugPrint('[PaymentRepo] getWorkerReleasedPayments fallback error: $e2');
-        return [];
-      }
+      debugPrint('[PaymentRepo] escrow_status query note: $e. Returning empty to prevent auto-release of held/cash items.');
+      return [];
     }
   }
 }

@@ -80,6 +80,10 @@ class MockPaymentRepository implements IPaymentRepository {
         final bookings = SharedBookingStore.instance.getWorkerBookings();
         final bk = bookings.where((b) => b.id == bookingId).firstOrNull;
         if (bk != null) {
+          // Cash orders are collected directly by worker — never generate or release escrow payouts
+          if (bk.isCash) {
+            return false;
+          }
           final amount = bk.totalAmount > 0 ? bk.totalAmount : 485.0;
           payment = PaymentModel(
             id: 'pay_${bookingId}_${DateTime.now().millisecondsSinceEpoch}',
@@ -91,7 +95,7 @@ class MockPaymentRepository implements IPaymentRepository {
             status: PaymentStatus.paid,
             escrowStatus: EscrowStatus.held,
             razorpayOrderId: 'order_$bookingId',
-            paymentMethod: 'UPI / Escrow',
+            paymentMethod: 'razorpay',
             createdAt: DateTime.now(),
             updatedAt: DateTime.now(),
           );
@@ -99,7 +103,7 @@ class MockPaymentRepository implements IPaymentRepository {
         }
       } catch (_) {}
     }
-    if (payment == null || !payment.canReleaseEscrow) return false;
+    if (payment == null || payment.isCashPayment || !payment.canReleaseEscrow) return false;
     _payments[bookingId] = PaymentModel(
       id: payment.id,
       bookingId: payment.bookingId,

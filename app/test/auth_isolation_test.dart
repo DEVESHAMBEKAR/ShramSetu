@@ -54,6 +54,7 @@ void main() {
       await tester.enterText(find.byType(TextField).first, '9111222333');
       await tester.pump();
 
+      await tester.ensureVisible(find.text('Send Verification OTP'));
       await tester.tap(find.text('Send Verification OTP'));
       await tester.pumpAndSettle();
 
@@ -72,6 +73,7 @@ void main() {
       // 9800012345 is pre-seeded as WORKER in MockUserRepository
       await tester.enterText(find.byType(TextField).first, '9800012345');
       await tester.pump();
+      await tester.ensureVisible(find.text('Send Verification OTP'));
       await tester.tap(find.text('Send Verification OTP'));
       await tester.pumpAndSettle();
 
@@ -92,12 +94,14 @@ void main() {
     testWidgets('Customer Create Account rejects already registered CUSTOMER phone', (tester) async {
       await tester.pumpWidget(_buildTestRouter(home: const CustomerLoginScreen()));
 
+      await tester.ensureVisible(find.byKey(const Key('customer_create_account_tab')));
       await tester.tap(find.byKey(const Key('customer_create_account_tab')));
       await tester.pumpAndSettle();
 
       // 9876543210 is pre-seeded as CUSTOMER (Priya Sharma) in MockUserRepository
       await tester.enterText(find.byType(TextField).first, '9876543210');
       await tester.pump();
+      await tester.ensureVisible(find.text('Send OTP & Create Account'));
       await tester.tap(find.text('Send OTP & Create Account'));
       await tester.pumpAndSettle();
 
@@ -108,11 +112,13 @@ void main() {
     testWidgets('Customer Create Account with new phone creates isolated account and routes to onboarding', (tester) async {
       await tester.pumpWidget(_buildTestRouter(home: const CustomerLoginScreen()));
 
+      await tester.ensureVisible(find.byKey(const Key('customer_create_account_tab')));
       await tester.tap(find.byKey(const Key('customer_create_account_tab')));
       await tester.pumpAndSettle();
 
       await tester.enterText(find.byType(TextField).first, '9111222333');
       await tester.pump();
+      await tester.ensureVisible(find.text('Send OTP & Create Account'));
       await tester.tap(find.text('Send OTP & Create Account'));
       await tester.pump(const Duration(milliseconds: 600));
       await tester.pumpAndSettle();
@@ -139,6 +145,7 @@ void main() {
       // Unregistered number cannot Sign In
       await tester.enterText(find.byType(TextField).first, '9111444555');
       await tester.pump();
+      await tester.ensureVisible(find.text('Send Partner OTP'));
       await tester.tap(find.text('Send Partner OTP'));
       await tester.pumpAndSettle();
 

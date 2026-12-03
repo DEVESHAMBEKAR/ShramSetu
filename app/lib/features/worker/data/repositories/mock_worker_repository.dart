@@ -1,3 +1,4 @@
+import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/repositories/i_worker_repository.dart';
 import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/live_location_tracking_service.dart';
@@ -290,6 +291,10 @@ class MockWorkerRepository implements IWorkerRepository {
       membershipId: membershipId,
       bio: bio,
       declarationAccepted: declarationAccepted,
+      rating: 0.0,
+      reviewCount: 0,
+      completedJobs: 0,
+      earnings: 0.0,
       isVerified: false,
       verificationStatus: VerificationStatus.pending,
       isAvailable: false,
@@ -329,9 +334,9 @@ class MockWorkerRepository implements IWorkerRepository {
       name: fullName,
       categoryId: catId,
       rate: 349,
-      rating: 4.88,
-      reviewCount: 34,
-      jobsCompleted: 45,
+      rating: 0.0,
+      reviewCount: 0,
+      jobsCompleted: 0,
       distanceKm: 1.5,
       experience: '$experienceYears yrs exp',
       availability: 'Available Today',
@@ -662,5 +667,27 @@ class MockWorkerRepository implements IWorkerRepository {
     };
     sharedWelfareStore.insert(0, record);
     return Map<String, dynamic>.from(record);
+  }
+
+  @override
+  Future<String?> getAssignedFederationAdminPhone(String workerId) async {
+    final profile = await getWorkerProfile(workerId);
+    final resolvedFed = FederationModel.resolveFederation(
+      federationId: profile.federationRefId,
+      federationName: profile.guildName,
+      city: profile.city,
+      district: profile.district,
+    );
+    try {
+      final admins = await DI.adminRepo.getFederationAdmins(federationId: resolvedFed.id);
+      for (final admin in admins) {
+        final phone = (admin['phone']?.toString() ?? '').trim();
+        if (phone.isNotEmpty) {
+          return phone;
+        }
+      }
+    } catch (_) {}
+    final fedPhone = resolvedFed.contactPhone?.trim();
+    return (fedPhone != null && fedPhone.isNotEmpty) ? fedPhone : null;
   }
 }

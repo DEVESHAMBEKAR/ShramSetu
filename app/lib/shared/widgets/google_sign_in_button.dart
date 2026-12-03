@@ -120,13 +120,17 @@ class GoogleSignInButton extends StatelessWidget {
                 children: [
                   const GoogleLogoIcon(size: 20),
                   const SizedBox(width: 12),
-                  Text(
-                    label,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF1F2937),
-                      letterSpacing: -0.2,
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF1F2937),
+                        letterSpacing: -0.2,
+                      ),
                     ),
                   ),
                 ],

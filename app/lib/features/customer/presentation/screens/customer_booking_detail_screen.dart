@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/utils/order_id_formatter.dart';
 import '../../../../core/models/communication_models.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
@@ -299,7 +300,7 @@ class _CustomerBookingDetailScreenState
     final rawRating = workerData?['rating'] ?? _booking['worker_rating'];
     final workerRating = (rawRating is num)
         ? rawRating.toDouble()
-        : (double.tryParse(rawRating?.toString() ?? '') ?? 4.8);
+        : (double.tryParse(rawRating?.toString() ?? '') ?? 0.0);
 
     final workerTrade = workerData?['trade']?.toString() ??
         _booking['worker_trade']?.toString() ??
@@ -455,7 +456,7 @@ class _CustomerBookingDetailScreenState
         break;
     }
 
-    final orderRef = bookingId.length >= 6 ? bookingId.substring(0, 6).toUpperCase() : bookingId;
+    final orderRef = OrderIdFormatter.format(bookingId);
 
     return Container(
       width: double.infinity,
@@ -495,7 +496,7 @@ class _CustomerBookingDetailScreenState
                 ),
               ),
               Text(
-                '#SS-$orderRef',
+                '#$orderRef',
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: fg),
               ),
             ],
@@ -901,7 +902,9 @@ class _CustomerBookingDetailScreenState
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '$workerTrade • $workerRating ★',
+                      workerRating > 0
+                          ? '$workerTrade • ${workerRating.toStringAsFixed(1)} ★'
+                          : '$workerTrade • New',
                       style: const TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
                     ),
                     const SizedBox(height: 2),

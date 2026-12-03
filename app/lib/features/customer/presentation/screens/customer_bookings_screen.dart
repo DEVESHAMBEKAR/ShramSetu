@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/utils/order_id_formatter.dart';
 import '../../../../core/models/booking_status.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
@@ -344,13 +345,16 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Booking #$bId', style: AppTypography.labelMd.copyWith(fontWeight: FontWeight.bold)),
-                    Text(item['service_name']?.toString() ?? 'Service Request', style: AppTypography.bodySm),
-                  ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Order ${OrderIdFormatter.display(bId)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: AppTypography.labelMd.copyWith(fontWeight: FontWeight.bold)),
+                      Text(item['service_name']?.toString() ?? 'Service Request', maxLines: 1, overflow: TextOverflow.ellipsis, style: AppTypography.bodySm),
+                    ],
+                  ),
                 ),
+                const SizedBox(width: 8),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
                     backgroundColor: AppColors.civicNavy,
@@ -389,8 +393,8 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
     final rawRating = workerData?['rating'] ?? booking['worker_rating'];
     final workerRating = (rawRating is num)
         ? rawRating.toDouble()
-        : (double.tryParse(rawRating?.toString() ?? '') ?? 4.8);
-    final ratingDisplay = '${workerRating.toStringAsFixed(1)} ★';
+        : (double.tryParse(rawRating?.toString() ?? '') ?? 0.0);
+    final ratingDisplay = workerRating > 0 ? '${workerRating.toStringAsFixed(1)} ★' : 'New';
 
     final rawAmount = booking['base_amount'] ?? booking['amount'];
     final amount = (rawAmount is num)
@@ -398,9 +402,7 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
         : (double.tryParse(rawAmount?.toString() ?? '') ?? 358.0);
 
     final otp = booking['otp']?.toString() ?? '8492';
-    final orderRef = bookingId.length >= 4
-        ? bookingId.substring(0, 4).toUpperCase()
-        : (bookingId.isNotEmpty ? bookingId.toUpperCase() : 'REQ');
+    final orderRef = OrderIdFormatter.format(bookingId);
 
     final bookingStatus = BookingStatus.fromDbString(status);
     final isLive = !isPast && status != 'completed' && status != 'cancelled' && status != 'rejected';
@@ -429,47 +431,49 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            // Top Row: Status Badge + Order Reference
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Flexible(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+            // Top Row: Status Badge + Order Reference (wraps cleanly on narrow viewports)
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
                     children: [
                       BookingStatusBadge(status: bookingStatus, isCompact: true),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(
-                          isLive ? 'Active Live Order'.tr() : 'Order History'.tr(),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppTypography.labelSm.copyWith(
-                            color: AppColors.onSurfaceVariant,
-                            fontWeight: FontWeight.w600,
-                          ),
+                      Text(
+                        isLive ? 'Active Live Order'.tr() : 'Order History'.tr(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.labelSm.copyWith(
+                          color: AppColors.onSurfaceVariant,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceContainerLow,
-                    borderRadius: AppRadius.radiusSm,
-                  ),
-                  child: Text(
-                    '#BK-$orderRef',
-                    style: AppTypography.labelSm.copyWith(
-                      color: AppColors.outline,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceContainerLow,
+                      borderRadius: AppRadius.radiusSm,
+                    ),
+                    child: Text(
+                      '#$orderRef',
+                      style: AppTypography.labelSm.copyWith(
+                        color: AppColors.outline,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
             const Divider(height: 18),
 

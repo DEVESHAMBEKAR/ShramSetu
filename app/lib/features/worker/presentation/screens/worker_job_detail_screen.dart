@@ -1,15 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../data/models/worker_models.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/models/communication_models.dart';
+import '../../../../core/models/federation_models.dart';
 import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/utils/distance_calculator.dart';
+import '../../../../core/utils/order_id_formatter.dart';
 import '../../../customer/data/repositories/supabase_customer_repository.dart';
 import '../../../../shared/widgets/booking_communication_sheet.dart';
 import '../../../../shared/widgets/live_delivery_map_widget.dart';
@@ -39,14 +43,22 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
   bool _otpVerified = false;
   bool _isValidatingOtp = false;
   bool _isCompletingJob = false;
-  bool _hardwareBillAdded = false;
+  List<_HardwarePartLine> _hardwareParts = [];
   bool _cashCollected = false;
+  String? _assignedFederationPhone;
   String? _otpErrorMessage;
+
+  String get _hardwareStorageKey => 'hardware_parts_booking_${widget.jobId}';
+  String get _cashStorageKey => 'cash_collected_booking_${widget.jobId}';
+  double get _hardwarePartsTotal =>
+      _hardwareParts.fold(0.0, (sum, part) => sum + part.subtotal);
 
   @override
   void initState() {
     super.initState();
     _otpVerified = LocalStorageService.getBool('otp_verified_booking_${widget.jobId}') == true;
+    _cashCollected = LocalStorageService.getBool(_cashStorageKey) == true;
+    _loadPersistedHardwareParts();
     _refreshData();
     _jobsSub = DI.workerRepo.watchWorkerBookings().listen(
       (_) {
@@ -54,6 +66,33 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
       },
       onError: (_) {},
     );
+  }
+
+  void _loadPersistedHardwareParts() {
+    final raw = LocalStorageService.getString(_hardwareStorageKey);
+    if (raw == null || raw.trim().isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        _hardwareParts = decoded
+            .whereType<Map>()
+            .map((e) => _HardwarePartLine.fromJson(Map<String, dynamic>.from(e)))
+            .where((p) => p.name.isNotEmpty && p.unitPrice > 0 && p.quantity > 0)
+            .toList();
+      }
+    } catch (_) {}
+  }
+
+  void _savePersistedHardwareParts() {
+    final payload = jsonEncode(_hardwareParts.map((p) => p.toJson()).toList());
+    LocalStorageService.setString(_hardwareStorageKey, payload);
+  }
+
+  void _setCashCollected(bool value) {
+    LocalStorageService.setBool(_cashStorageKey, value);
+    if (mounted) {
+      setState(() => _cashCollected = value);
+    }
   }
 
   @override
@@ -85,8 +124,14 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
 
     try {
       final prof = await DI.workerRepo.getWorkerProfile(wId);
+      final fedPhone = await DI.workerRepo.getAssignedFederationAdminPhone(wId);
       if (mounted) {
-        setState(() => _workerProfile = prof);
+        setState(() {
+          _workerProfile = prof;
+          if (fedPhone != null && fedPhone.trim().isNotEmpty) {
+            _assignedFederationPhone = fedPhone.trim();
+          }
+        });
       }
     } catch (_) {}
   }
@@ -253,8 +298,7 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
   }
 
   Future<bool> _confirmCashCollectionDialog(JobRequest job) async {
-    final extraCost = _hardwareBillAdded ? 140 : 0;
-    final total = job.totalAmount.toInt() + extraCost;
+    final total = job.totalAmount + _hardwarePartsTotal;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -273,7 +317,7 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
           ],
         ),
         content: Text(
-          'Have you collected ₹$total.00 in cash from ${job.customerName} to complete and settle this order?',
+          'Have you collected ₹${total.toStringAsFixed(2)} in cash from ${job.customerName} to complete and settle this order?\n\nNote: Cash orders settle directly with you and do not trigger an escrow payout release.',
           style: const TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant, height: 1.4),
         ),
         actions: [
@@ -292,8 +336,8 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
         ],
       ),
     );
-    if (confirmed == true && mounted) {
-      setState(() => _cashCollected = true);
+    if (confirmed == true) {
+      _setCashCollected(true);
       return true;
     }
     return false;
@@ -400,13 +444,17 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
         children: [
           Row(
             children: [
-              Text(
-                'Job #${job.id.length > 8 ? job.id.substring(0, 7).toUpperCase() : job.id.toUpperCase()}',
-                style: const TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.primary,
-                  letterSpacing: -0.2,
+              Flexible(
+                child: Text(
+                  'Order ${OrderIdFormatter.display(job.id)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    color: AppColors.primary,
+                    letterSpacing: -0.2,
+                  ),
                 ),
               ),
               const SizedBox(width: 6),
@@ -855,21 +903,27 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.route_outlined, size: 16, color: AppColors.primary),
-                    SizedBox(width: 6),
-                    Text(
-                      'LIVE ROUTE TO CUSTOMER',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.primary,
-                        letterSpacing: 0.5,
+                const Flexible(
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.route_outlined, size: 16, color: AppColors.primary),
+                      SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          'LIVE ROUTE TO CUSTOMER',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primary,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Flexible(
@@ -1256,11 +1310,12 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                             await LiveLocationTrackingService.instance.stopWorkerTracking();
                             LocalStorageService.remove('otp_verified_booking_${job.id}');
                             if (mounted) {
+                              final finalTotal = job.totalAmount + _hardwarePartsTotal;
                               ScaffoldMessenger.of(context).showSnackBar(
                                 SnackBar(
                                   content: Text(job.isCash
-                                      ? 'Job completed and ₹${job.totalAmount.toInt()} cash payment settled!'
-                                      : 'Job successfully completed! Payout queued to Bank account.'),
+                                      ? 'Job completed and ₹${finalTotal.toStringAsFixed(0)} cash payment settled (no escrow payout).'
+                                      : 'Job completed! Gateway escrow held for weekly Federation Admin release.'),
                                 ),
                               );
                               Navigator.of(context).pop();
@@ -1460,9 +1515,24 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
     );
   }
 
+  Future<void> _showAddHardwarePartDialog() async {
+    final added = await showDialog<_HardwarePartLine>(
+      context: context,
+      builder: (_) => const _AddHardwarePartDialog(),
+    );
+
+    if (added != null && mounted) {
+      setState(() => _hardwareParts.add(added));
+      _savePersistedHardwareParts();
+    }
+  }
+
   Widget _buildSettlementCard(JobRequest job) {
-    final extraCost = _hardwareBillAdded ? 140 : 0;
-    final total = job.totalAmount.toInt() + extraCost;
+    final extraCost = _hardwarePartsTotal;
+    final total = job.totalAmount + extraCost;
+    final formattedTotal = total == total.roundToDouble()
+        ? '${total.toInt()}.00'
+        : total.toStringAsFixed(2);
 
     return Container(
       padding: const EdgeInsets.all(AppSpacing.spacingMd),
@@ -1513,7 +1583,7 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                     ),
                     const SizedBox(width: 3),
                     Text(
-                      job.isCash ? 'Cash on Service' : 'Escrow Secured',
+                      job.isCash ? 'Cash on Service' : 'Main Gateway Escrow',
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w700,
@@ -1529,60 +1599,106 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
           _buildSettlementRow('Base Visit & Inspection Fee', '₹${job.baseAmount.toInt()}.00'),
           const Divider(height: 16, color: AppColors.surfaceContainerLow),
           _buildSettlementRow('Skill & Labor Allowance', '₹${job.laborAllowance.toInt()}.00'),
-          if (_hardwareBillAdded) ...[
+          for (final part in _hardwareParts) ...[
             const Divider(height: 16, color: AppColors.surfaceContainerLow),
-            _buildSettlementRow('Extra Brass Valve & Washer Ring', '+ ₹140.00', isHighlight: true),
-          ],
-          const SizedBox(height: 12),
-          if (!_hardwareBillAdded)
-            SizedBox(
-              width: double.infinity,
-              height: 40,
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  setState(() {
-                    _hardwareBillAdded = true;
-                  });
-                },
-                icon: const Icon(Icons.receipt_long, size: 16, color: AppColors.primary),
-                label: const Text(
-                  '+ Add Hardware Parts Bill',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
-                  ),
-                ),
-                style: OutlinedButton.styleFrom(
-                  side: const BorderSide(color: AppColors.outlineVariant),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                  backgroundColor: AppColors.background,
-                ),
-              ),
-            ),
-          if (job.isCash) ...[
-            const SizedBox(height: 10),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFF8E1),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFFFB300)),
-              ),
-              child: Row(
-                children: [
-                  Checkbox(
-                    value: _cashCollected,
-                    onChanged: (v) => setState(() => _cashCollected = v ?? false),
-                    activeColor: const Color(0xFFE65100),
-                  ),
-                  Expanded(
-                    child: Text(
-                      'I have collected ₹$total.00 in cash from ${job.customerName}',
-                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFFE65100)),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    part.quantity > 1
+                        ? '${part.name} (×${part.quantity} @ ₹${part.unitPrice.toStringAsFixed(0)})'
+                        : part.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.onWarningContainer,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                ],
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '+ ₹${part.subtotal.toStringAsFixed(2)}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.onWarningContainer,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                InkWell(
+                  onTap: () {
+                    setState(() => _hardwareParts.removeWhere((p) => p.id == part.id));
+                    _savePersistedHardwareParts();
+                  },
+                  borderRadius: BorderRadius.circular(12),
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(Icons.close, size: 15, color: AppColors.error),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 40,
+            child: OutlinedButton.icon(
+              onPressed: _showAddHardwarePartDialog,
+              icon: const Icon(Icons.receipt_long, size: 16, color: AppColors.primary),
+              label: Text(
+                _hardwareParts.isEmpty ? '+ Add Hardware Parts Bill' : '+ Add Another Hardware Part',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.primary,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: AppColors.outlineVariant),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                backgroundColor: AppColors.background,
+              ),
+            ),
+          ),
+          if (job.isCash) ...[
+            const SizedBox(height: 10),
+            Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => _setCashCollected(!_cashCollected),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: _cashCollected ? const Color(0xFFE8F5E9) : const Color(0xFFFFF8E1),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: _cashCollected ? const Color(0xFF4CAF50) : const Color(0xFFFFB300),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Checkbox(
+                        value: _cashCollected,
+                        onChanged: (v) => _setCashCollected(v ?? false),
+                        activeColor: const Color(0xFF2E7D32),
+                      ),
+                      Expanded(
+                        child: Text(
+                          'I have collected ₹$formattedTotal in cash from ${job.customerName}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: _cashCollected ? const Color(0xFF1B5E20) : const Color(0xFFE65100),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
           ],
@@ -1601,7 +1717,7 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        job.isCash ? 'CASH COLLECTION AMOUNT' : 'GUARANTEED PAYOUT',
+                        job.isCash ? 'CASH COLLECTION AMOUNT' : 'GATEWAY ESCROW PAYOUT',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -1612,9 +1728,11 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                         ),
                       ),
                       Text(
-                        job.isCash 
-                            ? (_cashCollected ? '✓ Cash Received' : 'Collect cash before finish')
-                            : 'Instant Direct UPI • Rahul Patil',
+                        job.isCash
+                            ? (_cashCollected
+                                ? '✓ Cash Received • No Escrow Payout'
+                                : 'Collect cash directly • No Escrow release')
+                            : 'Held at Main Gateway • Weekly Federation Payout',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1627,7 +1745,7 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '₹$total.00',
+                  '₹$formattedTotal',
                   style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
@@ -1672,7 +1790,39 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
     );
   }
 
+  Future<void> _dialFederationContact(String phone) async {
+    final cleanDial = phone.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (cleanDial.isEmpty) return;
+    final uri = Uri(scheme: 'tel', path: cleanDial);
+    try {
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri);
+        return;
+      }
+    } catch (_) {}
+    await Clipboard.setData(ClipboardData(text: phone));
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Dial $phone (copied to clipboard)')),
+      );
+    }
+  }
+
+  String _resolveAssignedFederationPhone() {
+    if (_assignedFederationPhone != null && _assignedFederationPhone!.isNotEmpty) {
+      return _assignedFederationPhone!;
+    }
+    final resolvedFed = FederationModel.resolveFederation(
+      federationId: _workerProfile?.federationRefId,
+      federationName: _workerProfile?.guildName,
+      city: _workerProfile?.city,
+      district: _workerProfile?.district,
+    );
+    return (resolvedFed.contactPhone ?? '').trim();
+  }
+
   Widget _buildLiaisonCard() {
+    final contactNumber = _resolveAssignedFederationPhone();
     return Container(
       padding: const EdgeInsets.all(AppSpacing.spacingMd),
       decoration: BoxDecoration(
@@ -1693,7 +1843,7 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                     SizedBox(width: 6),
                     Flexible(
                       child: Text(
-                        'ShramSetu Guild On-Duty Liaison',
+                        'Assigned Federation Helpline',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1726,43 +1876,51 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
           ),
           const SizedBox(height: 6),
           const Text(
-            'Facing technical blockers or dispute on site? Kothrud ward senior union coordinator is available for immediate assistance.',
+            'Facing technical blockers or dispute on site? Call your assigned federation support contact number below.',
             style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant, height: 1.3),
           ),
           const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              border: Border.all(color: AppColors.outlineVariant),
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
               borderRadius: BorderRadius.circular(10),
-            ),
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Icon(Icons.phone_in_talk, size: 15, color: AppColors.primary),
-                      SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          'Call Kothrud Ward Liaison',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+              onTap: contactNumber.isEmpty ? null : () => _dialFederationContact(contactNumber),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  border: Border.all(color: AppColors.outlineVariant),
+                  borderRadius: BorderRadius.circular(10),
                 ),
-                SizedBox(width: 8),
-                Icon(Icons.chevron_right, size: 16, color: AppColors.onSurfaceVariant),
-              ],
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          const Icon(Icons.phone_in_talk, size: 15, color: AppColors.primary),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              contactNumber.isNotEmpty ? contactNumber : 'Contact unavailable',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.primary,
+                                letterSpacing: 0.3,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Icon(Icons.call_made, size: 16, color: AppColors.onSurfaceVariant),
+                  ],
+                ),
+              ),
             ),
           ),
         ],
@@ -1854,5 +2012,206 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
       default:
         return '';
     }
+  }
+}
+
+class _HardwarePartLine {
+  final String id;
+  final String name;
+  final int quantity;
+  final double unitPrice;
+
+  const _HardwarePartLine({
+    required this.id,
+    required this.name,
+    required this.quantity,
+    required this.unitPrice,
+  });
+
+  double get subtotal => quantity * unitPrice;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'quantity': quantity,
+        'unit_price': unitPrice,
+      };
+
+  factory _HardwarePartLine.fromJson(Map<String, dynamic> json) {
+    return _HardwarePartLine(
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] ?? '').toString().trim(),
+      quantity: (json['quantity'] as num?)?.toInt() ?? 1,
+      unitPrice: (json['unit_price'] as num?)?.toDouble() ?? 0.0,
+    );
+  }
+}
+
+class _AddHardwarePartDialog extends StatefulWidget {
+  const _AddHardwarePartDialog();
+
+  @override
+  State<_AddHardwarePartDialog> createState() => _AddHardwarePartDialogState();
+}
+
+class _AddHardwarePartDialogState extends State<_AddHardwarePartDialog> {
+  final _formKey = GlobalKey<FormState>();
+  final _nameCtrl = TextEditingController();
+  final _qtyCtrl = TextEditingController(text: '1');
+  final _priceCtrl = TextEditingController();
+  double _previewSubtotal = 0.0;
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _qtyCtrl.dispose();
+    _priceCtrl.dispose();
+    super.dispose();
+  }
+
+  void _recalc() {
+    final q = int.tryParse(_qtyCtrl.text.trim()) ?? 0;
+    final p = double.tryParse(_priceCtrl.text.trim()) ?? 0.0;
+    setState(() {
+      _previewSubtotal = (q > 0 && p > 0) ? (q * p) : 0.0;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: AppColors.surfaceContainerLowest,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      title: const Row(
+        children: [
+          Icon(Icons.build_circle_outlined, color: AppColors.primary),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Add Hardware Part Used',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppColors.primary),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Enter actual spare parts or consumables replaced during this job. No preset price is enforced.',
+                style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant, height: 1.35),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: _nameCtrl,
+                textCapitalization: TextCapitalization.words,
+                decoration: InputDecoration(
+                  labelText: 'Part / Material Name *',
+                  hintText: 'e.g. Concealed Copper Pipe, MCB Switch',
+                  isDense: true,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                validator: (v) =>
+                    (v == null || v.trim().length < 2) ? 'Enter the item name used' : null,
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: TextFormField(
+                      controller: _qtyCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      onChanged: (_) => _recalc(),
+                      decoration: InputDecoration(
+                        labelText: 'Qty *',
+                        isDense: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      validator: (v) {
+                        final q = int.tryParse((v ?? '').trim()) ?? 0;
+                        return q <= 0 ? 'Min 1' : null;
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 3,
+                    child: TextFormField(
+                      controller: _priceCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      onChanged: (_) => _recalc(),
+                      decoration: InputDecoration(
+                        labelText: 'Unit Price (₹) *',
+                        hintText: 'e.g. 220',
+                        isDense: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                      ),
+                      validator: (v) {
+                        final p = double.tryParse((v ?? '').trim());
+                        if (p == null || p <= 0) return 'Enter price > 0';
+                        return null;
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              if (_previewSubtotal > 0) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceContainerLow,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'Part Subtotal: ₹${_previewSubtotal.toStringAsFixed(2)}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton.icon(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.primary,
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () {
+            if (!_formKey.currentState!.validate()) return;
+            final qty = int.parse(_qtyCtrl.text.trim());
+            final unitPrice = double.parse(_priceCtrl.text.trim());
+            Navigator.pop(
+              context,
+              _HardwarePartLine(
+                id: 'part_${DateTime.now().microsecondsSinceEpoch}',
+                name: _nameCtrl.text.trim(),
+                quantity: qty,
+                unitPrice: unitPrice,
+              ),
+            );
+          },
+          icon: const Icon(Icons.add, size: 16),
+          label: const Text('Add Part'),
+        ),
+      ],
+    );
   }
 }

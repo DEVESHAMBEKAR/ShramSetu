@@ -1567,20 +1567,6 @@ class SupabaseUserRepository implements IUserRepository {
         );
       } catch (_) {}
     }
-
-    try {
-      await LifecycleNotificationService.instance.notifyApprovalEvent(
-        recipientUserId: userId,
-        recipientName: currentUser?.userMetadata?['full_name']?.toString() ?? 'Member',
-        stageLabel: 'Email Verified',
-        title: 'Primary Email Verified',
-        body: 'Your email address $cleanEmail is now verified and active for ShramSetu alerts and receipts.',
-        email: cleanEmail,
-        details: [
-          {'label': 'Verified Email', 'value': cleanEmail},
-        ],
-      );
-    } catch (_) {}
   }
 
   @override
@@ -1614,19 +1600,5 @@ class SupabaseUserRepository implements IUserRepository {
         }).eq('id', userId);
       } catch (_) {}
     }
-
-    try {
-      await LifecycleNotificationService.instance.notifyApprovalEvent(
-        recipientUserId: userId,
-        recipientName: _client.auth.currentUser?.userMetadata?['full_name']?.toString() ?? 'Member',
-        stageLabel: 'Phone Verified',
-        title: 'Mobile Number Verified',
-        body: 'Your mobile number $effectivePhone is verified and enabled for ShramSetu phone alerts.',
-        phone: effectivePhone,
-        details: [
-          {'label': 'Verified Phone', 'value': effectivePhone},
-        ],
-      );
-    } catch (_) {}
   }
 }

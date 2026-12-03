@@ -16,6 +16,7 @@ import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/services/worker_active_order_overlay_service.dart';
+import '../../../../shared/widgets/responsive_web_shell.dart';
 
 class WorkerMainLayout extends StatefulWidget {
   const WorkerMainLayout({super.key});
@@ -158,75 +159,92 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
     ];
     final effectiveIndex = _currentIndex.clamp(0, screens.length - 1);
 
-    final isWide = MediaQuery.of(context).size.width >= 800;
-
     return ListenableBuilder(
       listenable: LocaleController.instance,
       builder: (context, _) {
-        if (isWide) {
-          return Scaffold(
-            backgroundColor: AppColors.background,
-            body: Row(
-              children: [
-                _buildDesktopSidebar(needsBankSetup: needsBankSetup),
-                Expanded(
-                  child: Column(
-                    children: [
-                      Expanded(child: screens[effectiveIndex]),
-                      const WorkerActiveOrderOverlayWidget(),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 800;
 
-        return Scaffold(
-          backgroundColor: AppColors.background,
-          body: Column(
-            children: [
-              Expanded(child: screens[effectiveIndex]),
-              const WorkerActiveOrderOverlayWidget(),
-            ],
-          ),
-          bottomNavigationBar: Container(
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.98),
-              border: const Border(
-                top: BorderSide(color: AppColors.outlineVariant, width: 1),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.04),
-                  blurRadius: 12,
-                  offset: const Offset(0, -2),
-                ),
-              ],
-            ),
-            child: SafeArea(
-              child: SizedBox(
-                height: 60,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+            if (isWide) {
+              return Scaffold(
+                backgroundColor: AppColors.background,
+                body: Row(
                   children: [
-                    _buildNavItem(0, Icons.home_outlined, Icons.home, 'Home'.tr()),
-                    _buildNavItem(1, Icons.assignment_outlined, Icons.assignment, 'Jobs'.tr()),
-                    _buildNavItem(2, Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Earnings'.tr()),
-                    _buildNavItem(3, Icons.person_outline, Icons.person, 'Profile'.tr()),
-                    if (needsBankSetup)
-                      _buildNavItem(
-                        4,
-                        Icons.account_balance_outlined,
-                        Icons.account_balance,
-                        'Bank',
-                        isAlert: true,
+                    _buildDesktopSidebar(needsBankSetup: needsBankSetup),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          WebPortalTopBar(
+                            portalLabel: 'ARTISAN PARTNER PORTAL',
+                            statusText: _profile?.guildName.isNotEmpty == true
+                                ? _profile!.guildName
+                                : 'Verified Cooperative Partner',
+                            statusIcon: Icons.verified_outlined,
+                            userName: _workerName,
+                            onProfileTap: () => setState(() => _currentIndex = 3),
+                          ),
+                          Expanded(
+                            child: WebResponsiveContentFrame(
+                              child: screens[effectiveIndex],
+                            ),
+                          ),
+                          const WorkerActiveOrderOverlayWidget(),
+                        ],
                       ),
+                    ),
                   ],
                 ),
+              );
+            }
+
+            return Scaffold(
+              backgroundColor: AppColors.background,
+              body: Column(
+                children: [
+                  Expanded(child: screens[effectiveIndex]),
+                  const WorkerActiveOrderOverlayWidget(),
+                ],
               ),
-            ),
-          ),
+              bottomNavigationBar: Container(
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.98),
+                  border: const Border(
+                    top: BorderSide(color: AppColors.outlineVariant, width: 1),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.04),
+                      blurRadius: 12,
+                      offset: const Offset(0, -2),
+                    ),
+                  ],
+                ),
+                child: SafeArea(
+                  child: SizedBox(
+                    height: 60,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        _buildNavItem(0, Icons.home_outlined, Icons.home, 'Home'.tr()),
+                        _buildNavItem(1, Icons.assignment_outlined, Icons.assignment, 'Jobs'.tr()),
+                        _buildNavItem(2, Icons.account_balance_wallet_outlined, Icons.account_balance_wallet, 'Earnings'.tr()),
+                        _buildNavItem(3, Icons.person_outline, Icons.person, 'Profile'.tr()),
+                        if (needsBankSetup)
+                          _buildNavItem(
+                            4,
+                            Icons.account_balance_outlined,
+                            Icons.account_balance,
+                            'Bank',
+                            isAlert: true,
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
         );
       },
     );

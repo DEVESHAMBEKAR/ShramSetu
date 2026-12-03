@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import '../../features/worker/data/models/worker_models.dart';
-import '../config/dependency_injection.dart';
 import '../config/app_config.dart';
 import 'lifecycle_notification_service.dart';
 import 'local_storage_service.dart';
@@ -489,12 +488,9 @@ class SharedBookingStore {
 
     _persistToLocalStorage();
 
-    if (newStatus == BookingStatus.completed) {
-      try {
-        await DI.paymentRepo.releaseEscrow(bookingId);
-      } catch (_) {}
-    }
-
+    // Gateway escrow payments are NOT auto-released on job completion;
+    // they stay held at the main gateway until manually released weekly by Federation Admin.
+    // Cash orders are settled on site and never enter escrow payout release.
     _changeController.add(null);
 
     // Send stage-specific lifecycle alerts to customer & worker when running locally/mock

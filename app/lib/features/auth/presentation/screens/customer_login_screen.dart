@@ -10,7 +10,9 @@ import '../../../../core/utils/phone_number_util.dart';
 import '../../../../core/utils/uuid_util.dart';
 import '../../../../core/services/auth_identity_service.dart';
 import '../../../../core/services/local_storage_service.dart';
+import '../../../../shared/widgets/desktop_auth_shell.dart';
 import '../../../../shared/widgets/google_sign_in_button.dart';
+import '../../../../shared/widgets/responsive_web_shell.dart';
 import '../../data/repositories/mock_auth_repository.dart';
 
 class CustomerLoginScreen extends StatefulWidget {
@@ -20,7 +22,8 @@ class CustomerLoginScreen extends StatefulWidget {
   State<CustomerLoginScreen> createState() => _CustomerLoginScreenState();
 }
 
-class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
+class _CustomerLoginScreenState extends State<CustomerLoginScreen>
+    with WidgetsBindingObserver {
   final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _otpController = TextEditingController();
   final FocusNode _otpFocusNode = FocusNode();
@@ -39,6 +42,7 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _authSub = DI.authRepo.authStateChanges.listen((state) {
       if (state.event == AuthChangeEvent.signedIn || state.session != null) {
         final pendingRole =
@@ -51,7 +55,23 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _isGoogleLoading) {
+      Future.delayed(const Duration(milliseconds: 900), () async {
+        if (!mounted || !_isGoogleLoading) return;
+        final user = await DI.authRepo.getCurrentUser();
+        if (user != null) {
+          await _completeGoogleSignInCallback();
+        } else if (mounted) {
+          setState(() => _isGoogleLoading = false);
+        }
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _authSub?.cancel();
     _phoneController.dispose();
     _otpController.dispose();
@@ -470,47 +490,115 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildTopNav(),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.marginMobile,
-                  vertical: AppSpacing.spacingSm,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 880) {
+            return DesktopAuthPortalShell(
+              topBar: _buildTopNav(),
+              portalTitle: 'ShramSetu',
+              badgeText: 'CUSTOMER WEB PORTAL',
+              headline: 'Book Verified Cooperative Pros with Escrow Safety.',
+              subtitle:
+                  'Compare union-vetted electricians, plumbers, and technicians nearby with transparent tariffs and zero middleman markup.',
+              features: const [
+                DesktopShowcaseFeature(
+                  icon: Icons.verified_user_outlined,
+                  title: 'FairMatch Verified Karigars',
+                  subtitle: 'Every partner holds cooperative KYC & trade certification.',
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildBrandingHeader(),
-                    _buildHeadingSection(),
-                    if (_errorMessage != null) _buildErrorBanner(),
-                    _buildMobileInputCard(),
-                    if (_isOtpSent) _buildOtpVerificationCard(),
-                    const SizedBox(height: 12),
-                    _buildEscrowProtectionCallout(),
-                    const SizedBox(height: 20),
-                    _buildActionCta(),
-                    if (!_isOtpSent) ...[
-                      const SizedBox(height: 16),
-                      const OrDivider(),
-                      const SizedBox(height: 16),
-                      GoogleSignInButton(
-                        onPressed: _handleGoogleSignIn,
-                        isLoading: _isGoogleLoading,
-                        label: 'Continue with Google',
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                    _buildAlternativeModeSwitch(),
-                    const SizedBox(height: 40),
-                  ],
+                DesktopShowcaseFeature(
+                  icon: Icons.account_balance_wallet_outlined,
+                  title: 'Razorpay Gateway Escrow',
+                  subtitle: 'Digital payments stay protected until OTP handshake completes.',
+                ),
+                DesktopShowcaseFeature(
+                  icon: Icons.location_on_outlined,
+                  title: 'Live Dispatch & Arrival OTP',
+                  subtitle: 'Track arrival live and close jobs only after on-site verification.',
+                ),
+              ],
+              showcaseFooter: Text(
+                'Available across Android Mobile App & Desktop Web',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.72),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
+              formContent: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildHeadingSection(),
+                  if (_errorMessage != null) _buildErrorBanner(),
+                  _buildMobileInputCard(),
+                  if (_isOtpSent) _buildOtpVerificationCard(),
+                  const SizedBox(height: 12),
+                  _buildEscrowProtectionCallout(),
+                  const SizedBox(height: 20),
+                  _buildActionCta(),
+                  if (!_isOtpSent) ...[
+                    const SizedBox(height: 16),
+                    const OrDivider(),
+                    const SizedBox(height: 16),
+                    GoogleSignInButton(
+                      onPressed: _handleGoogleSignIn,
+                      isLoading: _isGoogleLoading,
+                      label: 'Continue with Google',
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  _buildAlternativeModeSwitch(),
+                ],
+              ),
+            );
+          }
+
+          return ResponsiveTabletCardWrapper(
+            child: SafeArea(
+              child: Column(
+                children: [
+                  _buildTopNav(),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.marginMobile,
+                        vertical: AppSpacing.spacingSm,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildBrandingHeader(),
+                          _buildHeadingSection(),
+                          if (_errorMessage != null) _buildErrorBanner(),
+                          _buildMobileInputCard(),
+                          if (_isOtpSent) _buildOtpVerificationCard(),
+                          const SizedBox(height: 12),
+                          _buildEscrowProtectionCallout(),
+                          const SizedBox(height: 20),
+                          _buildActionCta(),
+                          if (!_isOtpSent) ...[
+                            const SizedBox(height: 16),
+                            const OrDivider(),
+                            const SizedBox(height: 16),
+                            GoogleSignInButton(
+                              onPressed: _handleGoogleSignIn,
+                              isLoading: _isGoogleLoading,
+                              label: 'Continue with Google',
+                            ),
+                          ],
+                          const SizedBox(height: 16),
+                          _buildAlternativeModeSwitch(),
+                          const SizedBox(height: 40),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -603,48 +691,56 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
             ),
           ),
           const SizedBox(width: 10),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Text(
-                    'ShramSetu',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
-                      color: AppColors.primary,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: const Text(
-                      'OFFICIAL',
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                        letterSpacing: 0.5,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Flexible(
+                      child: Text(
+                        'ShramSetu',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.primary,
+                          letterSpacing: -0.5,
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const Text(
-                'National Workers & Trade Cooperative',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.onSurfaceVariant,
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppColors.primary,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text(
+                        'OFFICIAL',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
+                const Text(
+                  'National Workers & Trade Cooperative',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1029,48 +1125,47 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
   }
 
   Widget _buildOtpInputBoxes() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final totalWidth = constraints.maxWidth;
-        final gap = totalWidth < 300 ? 4.0 : 8.0;
-        final boxSize = ((totalWidth - (5 * gap)) / 6).clamp(32.0, 48.0);
-
-        return Stack(
-          children: [
-            Opacity(
-              opacity: 0.0,
-              child: TextField(
-                controller: _otpController,
-                focusNode: _otpFocusNode,
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(6),
-                ],
-                onChanged: (val) {
-                  setState(() {});
-                  if (val.length == 6) {
-                    _handlePrimaryAction();
-                  }
-                },
-              ),
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Opacity(
+            opacity: 0.0,
+            child: TextField(
+              key: const Key('customer_otp_hidden_field'),
+              controller: _otpController,
+              focusNode: _otpFocusNode,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(6),
+              ],
+              onChanged: (val) {
+                setState(() {});
+                if (val.length == 6) {
+                  _handlePrimaryAction();
+                }
+              },
             ),
-            GestureDetector(
-              onTap: () => _otpFocusNode.requestFocus(),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: List.generate(6, (index) {
-                  final text = _otpController.text;
-                  final isFocused = _otpFocusNode.hasFocus && text.length == index;
-                  final hasValue = text.length > index;
-                  final char = hasValue ? text[index] : '';
+          ),
+        ),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _otpFocusNode.requestFocus(),
+          child: Row(
+            children: List.generate(6, (index) {
+              final text = _otpController.text;
+              final isFocused = _otpFocusNode.hasFocus && text.length == index;
+              final hasValue = text.length > index;
+              final char = hasValue ? text[index] : '';
 
-                  return Container(
-                    width: boxSize,
-                    height: boxSize,
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: index < 5 ? 8 : 0),
+                  child: Container(
+                    height: 48,
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(boxSize < 40 ? 8 : 12),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: isFocused ? AppColors.primary : AppColors.outlineVariant,
                         width: isFocused ? 2 : 1,
@@ -1087,8 +1182,8 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                     child: hasValue
                         ? Text(
                             char,
-                            style: TextStyle(
-                              fontSize: boxSize < 40 ? 15 : 18,
+                            style: const TextStyle(
+                              fontSize: 18,
                               fontWeight: FontWeight.w800,
                               color: AppColors.primary,
                             ),
@@ -1103,13 +1198,13 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
                                 ),
                               )
                             : null),
-                  );
-                }),
-              ),
-            ),
-          ],
-        );
-      },
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1176,11 +1271,15 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
             : Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
-                    _isOtpSent
-                        ? (_isCreateAccountMode ? 'Verify & Create Account' : 'Verify & Continue')
-                        : (_isCreateAccountMode ? 'Send OTP & Create Account' : 'Send Verification OTP'),
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                  Flexible(
+                    child: Text(
+                      _isOtpSent
+                          ? (_isCreateAccountMode ? 'Verify & Create Account' : 'Verify & Continue')
+                          : (_isCreateAccountMode ? 'Send OTP & Create Account' : 'Send Verification OTP'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                    ),
                   ),
                   const SizedBox(width: 8),
                   const Icon(Icons.arrow_forward, size: 18),
@@ -1215,12 +1314,16 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
               children: [
                 Icon(Icons.handshake, size: 14, color: AppColors.primary),
                 SizedBox(width: 6),
-                Text(
-                  'Are you a service partner? Switch to Partner Sign-in →',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
+                Flexible(
+                  child: Text(
+                    'Are you a service partner? Switch to Partner Sign-in →',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                    ),
                   ),
                 ),
               ],
@@ -1237,12 +1340,16 @@ class _CustomerLoginScreenState extends State<CustomerLoginScreen> {
             children: [
               Icon(Icons.admin_panel_settings_outlined, size: 14, color: AppColors.secondary),
               SizedBox(width: 5),
-              Text(
-                'Federation Official? Admin Console Sign-in →',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.secondary,
+              Flexible(
+                child: Text(
+                  'Federation Official? Admin Console Sign-in →',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.secondary,
+                  ),
                 ),
               ),
             ],

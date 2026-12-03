@@ -2,10 +2,12 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/config/app_config.dart';
 import '../../../../core/models/identity_verification_models.dart';
 import '../../../../core/repositories/i_auth_repository.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/services/android_native_auth_service.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
 import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/local_storage_service.dart';
@@ -485,12 +487,6 @@ class SupabaseAuthRepository implements IAuthRepository {
           try {
             await DI.notificationService.registerDeviceToken(userId: uid);
             await LifecycleNotificationService.instance.startRealtimePhoneNotificationListener(uid);
-            await LifecycleNotificationService.instance.notifyAccountCreated(
-              userId: uid,
-              fullName: 'ShramSetu Member',
-              role: (LocalStorageService.getString('pending_selected_role') ?? 'CUSTOMER').toUpperCase(),
-              phone: formattedPhone,
-            );
           } catch (_) {}
           return true;
         }
@@ -537,13 +533,37 @@ class SupabaseAuthRepository implements IAuthRepository {
       }
       LocalStorageService.setString('pending_google_auth_role', normalizedRole);
       LocalStorageService.setString('active_session_method', 'google');
+
+      var cleanHint = (loginHint ?? '').trim();
+      if (!kIsWeb && cleanHint.isEmpty && defaultTargetPlatform == TargetPlatform.android) {
+        final pick = await AndroidNativeAuthService.pickGoogleAccount();
+        if (pick.cancelled) {
+          return false;
+        }
+        if (pick.email != null && pick.email!.isNotEmpty) {
+          cleanHint = pick.email!;
+        }
+      }
+
+      if (kIsWeb) {
+        LocalStorageService.setString(
+          'shramsetu_web_oauth_origin_ts',
+          DateTime.now().millisecondsSinceEpoch.toString(),
+        );
+      }
+
       final webBasePath = Uri.base.path.startsWith('/ShramSetu') ? '/ShramSetu' : '';
       final redirectUrl = kIsWeb
           ? '${Uri.base.origin}$webBasePath/?auth_role=$normalizedRole'
           : 'io.supabase.shramsetu://login-callback';
+      final queryParams = <String, String>{
+        'prompt': 'select_account',
+        if (cleanHint.isNotEmpty) 'login_hint': cleanHint,
+      };
       final authUrlRes = await _client.auth.getOAuthSignInUrl(
         provider: OAuthProvider.google,
         redirectTo: redirectUrl,
+        queryParams: queryParams,
       );
 
       // Preflight check: prevent browser redirecting to a raw 400 error page if provider is disabled in Supabase
@@ -570,17 +590,28 @@ class SupabaseAuthRepository implements IAuthRepository {
         }
       }
 
-      final cleanHint = (loginHint ?? '').trim();
-      final success = await _client.auth.signInWithOAuth(
-        OAuthProvider.google,
-        redirectTo: redirectUrl,
-        queryParams: {
-          'prompt': 'select_account',
-          if (cleanHint.isNotEmpty) 'login_hint': cleanHint,
-        },
-      );
+      bool launched;
+      if (kIsWeb) {
+        launched = await launchUrl(
+          Uri.parse(authUrlRes.url),
+          webOnlyWindowName: '_self',
+        );
+      } else {
+        // Prefer In-App Custom Tabs overlay so the Google account chooser stays attached
+        // to ShramSetu and deep-links straight back via io.supabase.shramsetu://login-callback.
+        launched = await launchUrl(
+          Uri.parse(authUrlRes.url),
+          mode: LaunchMode.inAppBrowserView,
+        );
+        if (!launched) {
+          launched = await launchUrl(
+            Uri.parse(authUrlRes.url),
+            mode: LaunchMode.externalApplication,
+          );
+        }
+      }
       DI.federationScopeService?.clearCache();
-      return success;
+      return launched;
     } catch (e) {
       debugPrint('[AuthRepo] Supabase signInWithGoogle note: $e');
       rethrow;

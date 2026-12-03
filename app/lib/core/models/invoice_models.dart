@@ -2,6 +2,8 @@
 /// Generated for bookings and payments in compliance with cooperative marketplace standards.
 library;
 
+import '../utils/order_id_formatter.dart';
+
 class InvoiceModel {
   final String invoiceId;
   final String bookingId;
@@ -88,8 +90,8 @@ class InvoiceModel {
     Map<String, dynamic>? payment,
   }) {
     final bookingId = (booking['id'] ?? '').toString();
-    final cleanId = bookingId.length > 8 ? bookingId.substring(0, 8).toUpperCase() : bookingId.toUpperCase();
-    final invoiceId = 'INV-${DateTime.now().year}-$cleanId';
+    final formattedOrder = OrderIdFormatter.format(bookingId);
+    final invoiceId = 'INV-$formattedOrder';
 
     final rawTotal = booking['base_amount'] ?? booking['amount'];
     final total = (rawTotal is num)
@@ -163,7 +165,7 @@ class InvoiceModel {
       totalAmount: double.parse(total.toStringAsFixed(2)),
       paymentStatus: (payment?['status'] as String?)?.toUpperCase() ?? 'PAID',
       paymentMethod: (payment?['payment_method'] ?? booking['payment_method'] ?? 'UPI / Union Escrow').toString(),
-      transactionRef: (payment?['transaction_reference'] ?? payment?['razorpay_payment_id'] ?? 'TXN-$cleanId').toString(),
+      transactionRef: (payment?['transaction_reference'] ?? payment?['razorpay_payment_id'] ?? 'TXN-$formattedOrder').toString(),
       issuedAt: DateTime.tryParse(booking['created_at']?.toString() ?? '') ?? DateTime.now(),
     );
   }

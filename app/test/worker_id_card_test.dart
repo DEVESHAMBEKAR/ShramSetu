@@ -171,6 +171,7 @@ void main() {
 
       expect(find.text('Digital Worker Identity Card'), findsOneWidget);
       expect(find.text('Download ID Card (PDF)'), findsOneWidget);
+      expect(find.text('Copy HTML Card'), findsNothing);
     });
 
     test('PDF ID card uses exact PAN card dimensions (85.60mm x 53.98mm) on both sides', () async {

@@ -16,6 +16,7 @@ import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../shared/widgets/address_map_picker_tile.dart';
 import '../../../../shared/widgets/notification_preferences_sheet.dart';
+import '../../../../shared/widgets/responsive_web_shell.dart';
 
 class CustomerMainLayout extends StatefulWidget {
   const CustomerMainLayout({super.key});
@@ -917,42 +918,63 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
     return ListenableBuilder(
       listenable: LocaleController.instance,
       builder: (context, _) {
-        final isWide = MediaQuery.of(context).size.width >= 800;
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final isWide = constraints.maxWidth >= 800;
 
-        if (isWide) {
-          return Scaffold(
-            backgroundColor: AppColors.background,
-            body: Row(
-              children: [
-                _buildDesktopSidebar(),
-                Expanded(child: _screens[_currentIndex]),
-              ],
-            ),
-          );
-        }
-
-        return Scaffold(
-          body: _screens[_currentIndex],
-          bottomNavigationBar: Container(
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: AppColors.outlineVariant, width: 1)),
-            ),
-            child: SafeArea(
-              child: SizedBox(
-                height: 60,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+            if (isWide) {
+              return Scaffold(
+                backgroundColor: AppColors.background,
+                body: Row(
                   children: [
-                    _buildNavItem(0, Icons.account_balance_outlined, Icons.account_balance, 'Home'.tr()),
-                    _buildNavItem(1, Icons.handyman_outlined, Icons.handyman, 'Services'.tr()),
-                    _buildNavItem(2, Icons.verified_user_outlined, Icons.verified_user, 'Bookings'.tr(), hasBadge: true),
-                    _buildNavItem(3, Icons.badge_outlined, Icons.badge, 'Profile'.tr()),
+                    _buildDesktopSidebar(),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          WebPortalTopBar(
+                            portalLabel: 'CUSTOMER WEB PORTAL',
+                            statusText: _customerSubtitle,
+                            statusIcon: Icons.location_on_outlined,
+                            userName: _customerName,
+                            onProfileTap: () => setState(() => _currentIndex = 3),
+                          ),
+                          Expanded(
+                            child: WebResponsiveContentFrame(
+                              child: _screens[_currentIndex],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
+              );
+            }
+
+            return Scaffold(
+              body: _screens[_currentIndex],
+              bottomNavigationBar: Container(
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(top: BorderSide(color: AppColors.outlineVariant, width: 1)),
+                ),
+                child: SafeArea(
+                  child: SizedBox(
+                    height: 60,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceAround,
+                      children: [
+                        _buildNavItem(0, Icons.account_balance_outlined, Icons.account_balance, 'Home'.tr()),
+                        _buildNavItem(1, Icons.handyman_outlined, Icons.handyman, 'Services'.tr()),
+                        _buildNavItem(2, Icons.verified_user_outlined, Icons.verified_user, 'Bookings'.tr(), hasBadge: true),
+                        _buildNavItem(3, Icons.badge_outlined, Icons.badge, 'Profile'.tr()),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
         );
       },
     );
@@ -1160,32 +1182,34 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      child: ListTile(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        tileColor: isSelected ? AppColors.deepTeal.withValues(alpha: 0.08) : Colors.transparent,
-        leading: Icon(
-          isSelected ? iconFilled : iconOutlined,
-          color: isSelected ? AppColors.deepTeal : AppColors.outline,
-        ),
-        title: Text(
-          label,
-          style: AppTypography.labelLg.copyWith(
+      child: Material(
+        color: Colors.transparent,
+        child: ListTile(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          tileColor: isSelected ? AppColors.deepTeal.withValues(alpha: 0.08) : Colors.transparent,
+          leading: Icon(
+            isSelected ? iconFilled : iconOutlined,
             color: isSelected ? AppColors.deepTeal : AppColors.outline,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
           ),
+          title: Text(
+            label,
+            style: AppTypography.labelLg.copyWith(
+              color: isSelected ? AppColors.deepTeal : AppColors.outline,
+              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+            ),
+          ),
+          onTap: () => setState(() => _currentIndex = index),
         ),
-        onTap: () => setState(() => _currentIndex = index),
       ),
     );
   }
 
   Widget _buildNavItem(int index, IconData iconOutlined, IconData iconFilled, String label, {bool hasBadge = false}) {
     final isSelected = _currentIndex == index;
-    return GestureDetector(
-      onTap: () => setState(() => _currentIndex = index),
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: 70,
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _currentIndex = index),
+        behavior: HitTestBehavior.opaque,
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [

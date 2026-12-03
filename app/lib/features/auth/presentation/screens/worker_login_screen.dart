@@ -11,7 +11,9 @@ import '../../../../core/utils/phone_number_util.dart';
 import '../../../../core/utils/uuid_util.dart';
 import '../../../../core/services/auth_identity_service.dart';
 import '../../../../core/services/local_storage_service.dart';
+import '../../../../shared/widgets/desktop_auth_shell.dart';
 import '../../../../shared/widgets/google_sign_in_button.dart';
+import '../../../../shared/widgets/responsive_web_shell.dart';
 import '../../data/repositories/mock_auth_repository.dart';
 
 class WorkerLoginScreen extends StatefulWidget {
@@ -21,7 +23,8 @@ class WorkerLoginScreen extends StatefulWidget {
   State<WorkerLoginScreen> createState() => _WorkerLoginScreenState();
 }
 
-class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
+class _WorkerLoginScreenState extends State<WorkerLoginScreen>
+    with WidgetsBindingObserver {
   final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _otpController = TextEditingController();
   final FocusNode _otpFocusNode = FocusNode();
@@ -40,6 +43,7 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _authSub = DI.authRepo.authStateChanges.listen((state) {
       if (state.event == AuthChangeEvent.signedIn || state.session != null) {
         final pendingRole =
@@ -52,7 +56,23 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _isGoogleLoading) {
+      Future.delayed(const Duration(milliseconds: 900), () async {
+        if (!mounted || !_isGoogleLoading) return;
+        final user = await DI.authRepo.getCurrentUser();
+        if (user != null) {
+          await _completeGoogleSignInCallback();
+        } else if (mounted) {
+          setState(() => _isGoogleLoading = false);
+        }
+      });
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _authSub?.cancel();
     _phoneController.dispose();
     _otpController.dispose();
@@ -476,47 +496,120 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildTopNav(),
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.marginMobile,
-                  vertical: AppSpacing.spacingSm,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 880) {
+            return DesktopAuthPortalShell(
+              topBar: _buildTopNav(),
+              portalTitle: 'ShramSetu Partner',
+              badgeText: 'ARTISAN GUILD DESKTOP',
+              gradientColors: const [
+                Color(0xFF082A3A),
+                AppColors.primary,
+                Color(0xFF145369),
+              ],
+              headline: 'Direct Karigar Bookings & 100% Union-Protected Earnings.',
+              subtitle:
+                  'Manage dispatch orders, hardware parts billing, bank payouts with UTR verification, and your Digital Worker ID from desktop or phone.',
+              features: const [
+                DesktopShowcaseFeature(
+                  icon: Icons.currency_rupee,
+                  title: '0% Commission Deduction',
+                  subtitle: 'Keep 100% of verified service tariffs & parts billed on site.',
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildBrandingHeader(),
-                    _buildHeadingSection(),
-                    if (_errorMessage != null) _buildErrorBanner(),
-                    _buildMobileInputCard(),
-                    if (_isOtpSent) _buildOtpVerificationCard(),
-                    const SizedBox(height: 12),
-                    _buildUnionProtectionCallout(),
-                    const SizedBox(height: 20),
-                    _buildActionCta(),
-                    if (!_isOtpSent) ...[
-                      const SizedBox(height: 16),
-                      const OrDivider(),
-                      const SizedBox(height: 16),
-                      GoogleSignInButton(
-                        onPressed: _handleGoogleSignIn,
-                        isLoading: _isGoogleLoading,
-                        label: 'Sign in with Google as Partner',
-                      ),
-                    ],
-                    const SizedBox(height: 16),
-                    _buildAlternativeModeSwitch(),
-                    const SizedBox(height: 40),
-                  ],
+                DesktopShowcaseFeature(
+                  icon: Icons.badge_outlined,
+                  title: 'Official QR Worker ID Card',
+                  subtitle: 'Instant cooperative federation credentialing & live verification.',
+                ),
+                DesktopShowcaseFeature(
+                  icon: Icons.account_balance_outlined,
+                  title: 'Weekly Gateway UTR Settlements',
+                  subtitle: 'Verified bank disbursements tracked end-to-end by your federation.',
+                ),
+              ],
+              showcaseFooter: Text(
+                'Zero middleman fees • Backed by your District Cooperative Federation',
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: 0.72),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
+              formContent: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildHeadingSection(),
+                  if (_errorMessage != null) _buildErrorBanner(),
+                  _buildMobileInputCard(),
+                  if (_isOtpSent) _buildOtpVerificationCard(),
+                  const SizedBox(height: 12),
+                  _buildUnionProtectionCallout(),
+                  const SizedBox(height: 20),
+                  _buildActionCta(),
+                  if (!_isOtpSent) ...[
+                    const SizedBox(height: 16),
+                    const OrDivider(),
+                    const SizedBox(height: 16),
+                    GoogleSignInButton(
+                      onPressed: _handleGoogleSignIn,
+                      isLoading: _isGoogleLoading,
+                      label: 'Sign in with Google as Partner',
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  _buildAlternativeModeSwitch(),
+                ],
+              ),
+            );
+          }
+
+          return ResponsiveTabletCardWrapper(
+            child: SafeArea(
+              child: Column(
+                children: [
+                  _buildTopNav(),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.marginMobile,
+                        vertical: AppSpacing.spacingSm,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildBrandingHeader(),
+                          _buildHeadingSection(),
+                          if (_errorMessage != null) _buildErrorBanner(),
+                          _buildMobileInputCard(),
+                          if (_isOtpSent) _buildOtpVerificationCard(),
+                          const SizedBox(height: 12),
+                          _buildUnionProtectionCallout(),
+                          const SizedBox(height: 20),
+                          _buildActionCta(),
+                          if (!_isOtpSent) ...[
+                            const SizedBox(height: 16),
+                            const OrDivider(),
+                            const SizedBox(height: 16),
+                            GoogleSignInButton(
+                              onPressed: _handleGoogleSignIn,
+                              isLoading: _isGoogleLoading,
+                              label: 'Sign in with Google as Partner',
+                            ),
+                          ],
+                          const SizedBox(height: 16),
+                          _buildAlternativeModeSwitch(),
+                          const SizedBox(height: 40),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -609,48 +702,56 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
             ),
           ),
           const SizedBox(width: 10),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  const Text(
-                    'ShramSetu Partner',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
-                      color: AppColors.primary,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: AppColors.tertiaryContainer,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: const Text(
-                      'GUILD',
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.onTertiaryContainer,
-                        letterSpacing: 0.5,
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Flexible(
+                      child: Text(
+                        'ShramSetu Partner',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.primary,
+                          letterSpacing: -0.5,
+                        ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const Text(
-                'Karigar Login & Trade Union Escrow Hub',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: AppColors.onSurfaceVariant,
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: AppColors.tertiaryContainer,
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: const Text(
+                        'GUILD',
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.onTertiaryContainer,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
+                const Text(
+                  'Karigar Login & Trade Union Escrow Hub',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: AppColors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),
@@ -1006,48 +1107,47 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
   }
 
   Widget _buildOtpInputBoxes() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final totalWidth = constraints.maxWidth;
-        final gap = totalWidth < 300 ? 4.0 : 8.0;
-        final boxSize = ((totalWidth - (5 * gap)) / 6).clamp(32.0, 48.0);
-
-        return Stack(
-          children: [
-            Opacity(
-              opacity: 0.0,
-              child: TextField(
-                controller: _otpController,
-                focusNode: _otpFocusNode,
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(6),
-                ],
-                onChanged: (val) {
-                  setState(() {});
-                  if (val.length == 6) {
-                    _handlePrimaryAction();
-                  }
-                },
-              ),
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Opacity(
+            opacity: 0.0,
+            child: TextField(
+              key: const Key('worker_otp_hidden_field'),
+              controller: _otpController,
+              focusNode: _otpFocusNode,
+              keyboardType: TextInputType.number,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(6),
+              ],
+              onChanged: (val) {
+                setState(() {});
+                if (val.length == 6) {
+                  _handlePrimaryAction();
+                }
+              },
             ),
-            GestureDetector(
-              onTap: () => _otpFocusNode.requestFocus(),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: List.generate(6, (index) {
-                  final text = _otpController.text;
-                  final isFocused = _otpFocusNode.hasFocus && text.length == index;
-                  final hasValue = text.length > index;
-                  final char = hasValue ? text[index] : '';
+          ),
+        ),
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _otpFocusNode.requestFocus(),
+          child: Row(
+            children: List.generate(6, (index) {
+              final text = _otpController.text;
+              final isFocused = _otpFocusNode.hasFocus && text.length == index;
+              final hasValue = text.length > index;
+              final char = hasValue ? text[index] : '';
 
-                  return Container(
-                    width: boxSize,
-                    height: boxSize,
+              return Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(right: index < 5 ? 8 : 0),
+                  child: Container(
+                    height: 48,
                     decoration: BoxDecoration(
                       color: Colors.white,
-                      borderRadius: BorderRadius.circular(boxSize < 40 ? 8 : 12),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: isFocused ? AppColors.primary : AppColors.outlineVariant,
                         width: isFocused ? 2 : 1,
@@ -1064,8 +1164,8 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
                     child: hasValue
                         ? Text(
                             char,
-                            style: TextStyle(
-                              fontSize: boxSize < 40 ? 15 : 18,
+                            style: const TextStyle(
+                              fontSize: 18,
                               fontWeight: FontWeight.w800,
                               color: AppColors.primary,
                             ),
@@ -1080,13 +1180,13 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
                                 ),
                               )
                             : null),
-                  );
-                }),
-              ),
-            ),
-          ],
-        );
-      },
+                  ),
+                ),
+              );
+            }),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1153,11 +1253,15 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
             : Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
-                    _isOtpSent
-                        ? (_isCreateAccountMode ? 'Verify & Create Partner Account' : 'Verify & Open Partner Hub')
-                        : (_isCreateAccountMode ? 'Send OTP & Create Partner' : 'Send Partner OTP'),
-                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                  Flexible(
+                    child: Text(
+                      _isOtpSent
+                          ? (_isCreateAccountMode ? 'Verify & Create Partner Account' : 'Verify & Open Partner Hub')
+                          : (_isCreateAccountMode ? 'Send OTP & Create Partner' : 'Send Partner OTP'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+                    ),
                   ),
                   const SizedBox(width: 8),
                   const Icon(Icons.arrow_forward, size: 18),
@@ -1192,12 +1296,16 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
               children: [
                 Icon(Icons.home_repair_service, size: 14, color: AppColors.primary),
                 SizedBox(width: 6),
-                Text(
-                  'Switch to Customer Sign-in â†’',
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: AppColors.primary,
+                Flexible(
+                  child: Text(
+                    'Switch to Customer Sign-in →',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.primary,
+                    ),
                   ),
                 ),
               ],
@@ -1214,12 +1322,16 @@ class _WorkerLoginScreenState extends State<WorkerLoginScreen> {
             children: [
               Icon(Icons.admin_panel_settings_outlined, size: 14, color: AppColors.secondary),
               SizedBox(width: 5),
-              Text(
-                'Federation Official? Admin Console Sign-in â†’',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.secondary,
+              Flexible(
+                child: Text(
+                  'Federation Official? Admin Console Sign-in →',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.secondary,
+                  ),
                 ),
               ),
             ],

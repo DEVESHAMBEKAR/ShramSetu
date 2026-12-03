@@ -56,7 +56,6 @@ class _NotificationPreferencesSheetBodyState
     extends State<_NotificationPreferencesSheetBody> {
   late NotificationPreferences _prefs;
   late List<NotificationDeliveryRecord> _logs;
-  bool _isSendingTest = false;
   bool _canDrawOverlays = false;
 
   @override
@@ -98,29 +97,6 @@ class _NotificationPreferencesSheetBodyState
     await LifecycleNotificationService.instance.updatePreferences(
       widget.userId,
       next,
-    );
-  }
-
-  Future<void> _handleSendTest() async {
-    setState(() => _isSendingTest = true);
-    await LifecycleNotificationService.instance.sendTestNotification(
-      userId: widget.userId,
-      fullName: widget.fullName,
-      email: widget.email,
-      phone: widget.phone,
-    );
-    final updatedLogs = await LifecycleNotificationService.instance
-        .getRecentDeliveryLogs(widget.userId, limit: 12);
-    if (!mounted) return;
-    setState(() {
-      _logs = updatedLogs;
-      _isSendingTest = false;
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        backgroundColor: Color(0xFF0D3557),
-        content: Text('Triggered Email & Phone Notification check.'),
-      ),
     );
   }
 
@@ -342,31 +318,6 @@ class _NotificationPreferencesSheetBodyState
                       LifecycleStageKey.paymentUpdates,
                       'Escrow & Payout Releases',
                       'Payment receipts & direct bank UTR payout confirmations',
-                    ),
-
-                    const SizedBox(height: 12),
-                    SizedBox(
-                      width: double.infinity,
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF0D3557),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                        ),
-                        onPressed: _isSendingTest ? null : _handleSendTest,
-                        icon: _isSendingTest
-                            ? const SizedBox(
-                                width: 14,
-                                height: 14,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Icon(Icons.send_outlined, size: 16),
-                        label: Text(
-                          _isSendingTest ? 'Sending Test Alert...' : 'Send Test Email & Phone Alert',
-                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                        ),
-                      ),
                     ),
 
                     if (_logs.isNotEmpty) ...[

@@ -1454,9 +1454,54 @@ class _AdminWorkerVerificationDetailScreenState
           const SizedBox(height: 14),
           _buildInfoRow('Full Name', _worker.name),
           _buildInfoRow('Phone Number', _worker.phone),
-          _buildInfoRow('Current Address', _worker.address?.isNotEmpty == true ? _worker.address! : _worker.serviceLocation),
-          _buildInfoRow('District', _worker.district?.isNotEmpty == true ? _worker.district! : 'Pune District'),
-          _buildInfoRow('PIN Code', _worker.pincode?.isNotEmpty == true ? _worker.pincode! : 'Not specified'),
+          _buildInfoRow(
+            'Email Address',
+            _worker.email?.trim().isNotEmpty == true ? _worker.email! : 'Not specified',
+          ),
+          _buildInfoRow(
+            'Residential Address',
+            _worker.address?.trim().isNotEmpty == true ? _worker.address! : 'Not specified',
+          ),
+          _buildInfoRow(
+            'Operating Areas',
+            _worker.serviceAreas.isNotEmpty
+                ? _worker.serviceAreas.join(', ')
+                : (_worker.serviceLocation.isNotEmpty ? _worker.serviceLocation : 'Not specified'),
+          ),
+          _buildInfoRow(
+            'City / Town',
+            _worker.city?.trim().isNotEmpty == true ? _worker.city! : 'Not specified',
+          ),
+          _buildInfoRow(
+            'District',
+            _worker.district?.trim().isNotEmpty == true ? _worker.district! : 'Not specified',
+          ),
+          _buildInfoRow(
+            'State',
+            _worker.state?.trim().isNotEmpty == true ? _worker.state! : 'Not specified',
+          ),
+          _buildInfoRow(
+            'PIN Code',
+            _worker.pincode?.trim().isNotEmpty == true ? _worker.pincode! : 'Not specified',
+          ),
+          _buildInfoRow(
+            'Trade & Skill',
+            '${_worker.trade?.trim().isNotEmpty == true ? _worker.trade! : (_worker.skills.isNotEmpty ? _worker.skills.first : 'Not specified')}'
+            '${_worker.skillLevel?.trim().isNotEmpty == true ? ' • ${_worker.skillLevel}' : ''}',
+          ),
+          _buildInfoRow(
+            'Experience',
+            _worker.experience.trim().isNotEmpty ? _worker.experience : 'Not specified',
+          ),
+          _buildInfoRow('Jobs Completed', '${_worker.completedJobs}'),
+          _buildInfoRow(
+            'Partner Rating',
+            _worker.reviewCount > 0
+                ? '${_worker.rating.toStringAsFixed(1)} ★ (${_worker.reviewCount} reviews)'
+                : (_worker.rating > 0 ? '${_worker.rating.toStringAsFixed(1)} ★' : 'New (No reviews yet)'),
+          ),
+          if (_worker.bio?.trim().isNotEmpty == true)
+            _buildInfoRow('Bio / Summary', _worker.bio!),
         ],
       ),
     );
@@ -1806,9 +1851,13 @@ class _AdminWorkerVerificationDetailScreenState
                   children: [
                     const Icon(Icons.place, size: 14, color: Color(0xFF2E7D32)),
                     const SizedBox(width: 4),
-                    Text(
-                      area,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF1B5E20)),
+                    Flexible(
+                      child: Text(
+                        area,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF1B5E20)),
+                      ),
                     ),
                   ],
                 ),
@@ -1854,16 +1903,22 @@ class _AdminWorkerVerificationDetailScreenState
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       const Row(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(Icons.assignment_late, color: Color(0xFFE65100), size: 18),
                           SizedBox(width: 6),
-                          Text(
-                            'Pending Area Change Request Ticket',
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFFBF360C)),
+                          Flexible(
+                            child: Text(
+                              'Pending Area Change Request Ticket',
+                              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFFBF360C)),
+                            ),
                           ),
                         ],
                       ),
@@ -1888,7 +1943,9 @@ class _AdminWorkerVerificationDetailScreenState
                     style: const TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
                   ),
                   const SizedBox(height: 12),
-                  Row(
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 8,
                     children: [
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
@@ -1902,7 +1959,6 @@ class _AdminWorkerVerificationDetailScreenState
                         icon: const Icon(Icons.check_circle, size: 16),
                         label: const Text('Approve & Apply Areas', style: TextStyle(fontSize: 12)),
                       ),
-                      const SizedBox(width: 10),
                       OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           foregroundColor: AppColors.error,

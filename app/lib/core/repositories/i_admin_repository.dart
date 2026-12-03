@@ -213,6 +213,13 @@ abstract class IAdminRepository {
     String? transferId,
   });
 
+  /// Manually trigger the weekly Federation Admin 1-click batch release for all
+  /// bank-verified Gateway escrow payments (never includes Cash payments), generating UTRs.
+  Future<List<PaymentRecord>> releaseWeeklyEscrowBatch({
+    String? federationId,
+    String? batchUtrPrefix,
+  });
+
   /// Fetch worker bank account verification requests (optionally scoped by federationId).
   Future<List<Map<String, dynamic>>> getBankChangeRequests({String? federationId});
 

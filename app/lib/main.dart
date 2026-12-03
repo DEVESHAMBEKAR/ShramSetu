@@ -1,3 +1,4 @@
+import 'dart:ui' show PointerDeviceKind;
 import 'package:app/core/config/dependency_injection.dart';
 import 'package:app/core/services/notification_service.dart';
 import 'package:flutter/material.dart';
@@ -35,6 +36,19 @@ void main() async {
   runApp(const ShramSetuApp());
 }
 
+class ShramSetuScrollBehavior extends MaterialScrollBehavior {
+  const ShramSetuScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.unknown,
+      };
+}
+
 class ShramSetuApp extends StatelessWidget {
   const ShramSetuApp({super.key});
 
@@ -46,9 +60,18 @@ class ShramSetuApp extends StatelessWidget {
         return MaterialApp(
           navigatorKey: NotificationService.navigatorKey,
           title: 'ShramSetu',
+          scrollBehavior: const ShramSetuScrollBehavior(),
           locale: Locale(LocaleController.instance.languageCode),
           theme: AppTheme.lightTheme,
           debugShowCheckedModeBanner: false,
+          builder: (context, child) {
+            final mq = MediaQuery.of(context);
+            final clampedScale = mq.textScaler.scale(1.0).clamp(0.85, 1.25);
+            return MediaQuery(
+              data: mq.copyWith(textScaler: TextScaler.linear(clampedScale)),
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
       initialRoute: '/',
       routes: {
         '/': (context) => const SplashScreen(),

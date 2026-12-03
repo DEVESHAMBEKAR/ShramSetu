@@ -1067,6 +1067,9 @@ class _WorkerRegistrationScreenState extends State<WorkerRegistrationScreen> {
               if (worker.email != null && worker.email!.isNotEmpty && _emailController.text.isEmpty) {
                 _emailController.text = worker.email!;
               }
+              if (worker.bio != null && worker.bio!.isNotEmpty && _bioController.text.isEmpty) {
+                _bioController.text = worker.bio!;
+              }
               if (worker.dob != null && worker.dob!.isNotEmpty) _dobController.text = worker.dob!;
               if (worker.gender != null && _genderOptions.contains(worker.gender)) _selectedGender = worker.gender!;
               if (worker.address != null && worker.address!.isNotEmpty) _addressController.text = worker.address!;

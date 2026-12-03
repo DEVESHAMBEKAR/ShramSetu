@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/utils/order_id_formatter.dart';
 import '../../../../core/models/booking_status.dart';
 import '../../../../core/models/communication_models.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -297,13 +298,7 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
     return BookingStatus.fromDbString(statusStr);
   }
 
-  String get _orderRef {
-    final id = widget.bookingId;
-    if (id.length >= 4) {
-      return id.substring(0, 4).toUpperCase();
-    }
-    return id.toUpperCase();
-  }
+  String get _orderRef => OrderIdFormatter.format(widget.bookingId);
 
   void _copyOtp(String otp) {
     Clipboard.setData(ClipboardData(text: otp));
@@ -608,12 +603,12 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
     final rawRating = worker['rating'] ?? booking['worker_rating'];
     final workerRating = (rawRating is num)
         ? rawRating.toDouble()
-        : (double.tryParse(rawRating?.toString() ?? '') ?? 4.8);
+        : (double.tryParse(rawRating?.toString() ?? '') ?? 0.0);
 
     final rawJobs = worker['completed_jobs'] ?? booking['completed_jobs'];
     final jobsCompleted = (rawJobs is num)
         ? rawJobs.toInt()
-        : (int.tryParse(rawJobs?.toString() ?? '') ?? 342);
+        : (int.tryParse(rawJobs?.toString() ?? '') ?? 0);
 
     final workerLocation = worker['location_tag']?.toString() ??
         booking['worker_location']?.toString() ??
@@ -874,7 +869,7 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
                         ],
                       ),
                       Text(
-                        '#SS-$_orderRef',
+                        '#$_orderRef',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: AppTypography.headlineSm.copyWith(color: AppColors.primary, fontWeight: FontWeight.bold),
@@ -1140,7 +1135,10 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
                         children: [
                           const Icon(Icons.star, size: 16, color: AppColors.starRating),
                           const SizedBox(width: 3),
-                          Text(rating.toStringAsFixed(1), style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold)),
+                          Text(
+                            rating > 0 ? rating.toStringAsFixed(1) : 'New',
+                            style: AppTypography.labelSm.copyWith(fontWeight: FontWeight.bold),
+                          ),
                           const SizedBox(width: 4),
                           Flexible(
                             child: Text(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:app/core/models/invoice_models.dart';
+import 'package:app/core/utils/order_id_formatter.dart';
 import 'package:app/features/customer/presentation/dialogs/invoice_view_dialog.dart';
 
 void main() {
@@ -38,7 +39,10 @@ void main() {
         payment: (booking['payments'] as List).first as Map<String, dynamic>,
       );
 
-      expect(invoice.invoiceNumber, contains('D392B7AA'));
+      expect(
+        invoice.invoiceNumber,
+        equals('INV-${OrderIdFormatter.format('d392b7aa-1111-2222-3333-444455556666')}'),
+      );
       expect(invoice.artisanName, 'Devesh Ambekar');
       expect(invoice.workerTrade, 'Master Electrician');
       expect(invoice.serviceName, 'Electrical Wiring Repair');

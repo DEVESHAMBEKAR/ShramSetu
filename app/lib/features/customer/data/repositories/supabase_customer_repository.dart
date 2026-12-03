@@ -456,6 +456,11 @@ class SupabaseCustomerRepository implements ICustomerRepository {
         final workerList = (workerRows as List);
         final workerIds = workerList.map((w) => w['id']?.toString()).whereType<String>().toList();
         final addressMap = <String, Map<String, dynamic>>{};
+        final completedJobsMap = <String, int>{};
+        final reviewsCountMap = <String, int>{};
+        final reviewsAvgMap = <String, double>{};
+        bool bookingsLoaded = false;
+        bool reviewsLoaded = false;
         if (workerIds.isNotEmpty) {
           try {
             final addrRows = await _client
@@ -466,6 +471,38 @@ class SupabaseCustomerRepository implements ICustomerRepository {
               final uid = a['user_id']?.toString();
               if (uid != null) {
                 addressMap[uid] = Map<String, dynamic>.from(a as Map);
+              }
+            }
+          } catch (_) {}
+          try {
+            final bRows = await _client
+                .from('bookings')
+                .select('worker_id, status')
+                .inFilter('worker_id', workerIds);
+            bookingsLoaded = true;
+            for (final b in (bRows as List)) {
+              final wid = b['worker_id']?.toString() ?? '';
+              if (wid.isNotEmpty && (b['status']?.toString() ?? '').trim().toUpperCase() == 'COMPLETED') {
+                completedJobsMap[wid] = (completedJobsMap[wid] ?? 0) + 1;
+              }
+            }
+          } catch (_) {}
+          try {
+            final rRows = await _client
+                .from('reviews')
+                .select('worker_id, rating')
+                .inFilter('worker_id', workerIds);
+            reviewsLoaded = true;
+            final sumMap = <String, int>{};
+            for (final r in (rRows as List)) {
+              final wid = r['worker_id']?.toString() ?? '';
+              if (wid.isEmpty) continue;
+              reviewsCountMap[wid] = (reviewsCountMap[wid] ?? 0) + 1;
+              sumMap[wid] = (sumMap[wid] ?? 0) + ((r['rating'] as num?)?.toInt() ?? 0);
+            }
+            for (final entry in reviewsCountMap.entries) {
+              if (entry.value > 0) {
+                reviewsAvgMap[entry.key] = double.parse(((sumMap[entry.key] ?? 0) / entry.value).toStringAsFixed(2));
               }
             }
           } catch (_) {}
@@ -746,14 +783,24 @@ class SupabaseCustomerRepository implements ICustomerRepository {
           specializations.add(tradeLabel);
           specializations.addAll(['Union Certified', 'Cooperative Member']);
 
+          final liveCompleted = bookingsLoaded
+              ? (completedJobsMap[workerId] ?? 0)
+              : ((wData['completed_jobs'] as num?)?.toInt() ?? 0);
+          final liveReviewCount = reviewsLoaded
+              ? (reviewsCountMap[workerId] ?? 0)
+              : 0;
+          final liveRating = reviewsLoaded
+              ? (liveReviewCount > 0 ? (reviewsAvgMap[workerId] ?? 0.0) : 0.0)
+              : ((wData['rating'] as num?)?.toDouble() ?? 0.0);
+
           final workerObj = Worker(
             id: workerId,
             name: displayName,
             categoryId: workerCategoryId,
             rate: 349,
-            rating: (wData['rating'] as num?)?.toDouble() ?? 4.85,
-            reviewCount: ((wData['completed_jobs'] as num?)?.toInt() ?? 25) + 14,
-            jobsCompleted: (wData['completed_jobs'] as num?)?.toInt() ?? 40,
+            rating: liveRating,
+            reviewCount: liveReviewCount,
+            jobsCompleted: liveCompleted,
             distanceKm: distanceKm,
             experience: '${wData['experience_years'] ?? 5} yrs exp',
             availability: 'Available Today',
@@ -927,9 +974,9 @@ class SupabaseCustomerRepository implements ICustomerRepository {
                 name: wp.name,
                 categoryId: catId,
                 rate: 349,
-                rating: wp.rating > 0 ? wp.rating : 4.88,
-                reviewCount: wp.reviewCount > 0 ? wp.reviewCount : 28,
-                jobsCompleted: wp.completedJobs > 0 ? wp.completedJobs : 35,
+                rating: wp.rating,
+                reviewCount: wp.reviewCount,
+                jobsCompleted: wp.completedJobs,
                 distanceKm: 0.7,
                 experience: wp.experience.isNotEmpty ? wp.experience : '5 Years exp',
                 availability: 'Available Today',
@@ -1163,9 +1210,9 @@ class SupabaseCustomerRepository implements ICustomerRepository {
                 name: (uData['full_name']?.toString().trim().isNotEmpty == true) ? uData['full_name'].toString().trim() : 'Verified Artisan',
                 categoryId: finalServiceId,
                 rate: amount.toInt(),
-                rating: (row['rating'] as num?)?.toDouble() ?? 4.8,
-                reviewCount: (row['completed_jobs'] as num?)?.toInt() ?? 10,
-                jobsCompleted: (row['completed_jobs'] as num?)?.toInt() ?? 10,
+                rating: (row['rating'] as num?)?.toDouble() ?? 0.0,
+                reviewCount: 0,
+                jobsCompleted: (row['completed_jobs'] as num?)?.toInt() ?? 0,
                 distanceKm: dist,
                 experience: '${row['experience_years'] ?? 3} yrs exp',
                 availability: 'Available Today',

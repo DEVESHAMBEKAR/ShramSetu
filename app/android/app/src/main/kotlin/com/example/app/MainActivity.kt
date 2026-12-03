@@ -1,9 +1,12 @@
 package com.example.app
 
+import android.accounts.AccountManager
+import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -16,8 +19,14 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
 
+    companion object {
+        private const val REQ_PICK_GOOGLE_ACCOUNT = 9401
+    }
+
     private var overlayChannel: MethodChannel? = null
     private var notifChannel: MethodChannel? = null
+    private var nativeAuthChannel: MethodChannel? = null
+    private var pendingGoogleAccountResult: MethodChannel.Result? = null
     private var pendingLaunchBookingId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -142,6 +151,59 @@ class MainActivity : FlutterActivity() {
                     }
                     else -> result.notImplemented()
                 }
+            }
+        }
+
+        nativeAuthChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.shramsetu/native_auth"
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "pickGoogleAccount" -> {
+                        if (pendingGoogleAccountResult != null) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            @Suppress("DEPRECATION")
+                            val chooserIntent = AccountManager.newChooseAccountIntent(
+                                null,
+                                null,
+                                arrayOf("com.google"),
+                                false,
+                                "Select your Google account to continue to ShramSetu",
+                                null,
+                                null,
+                                null
+                            )
+                            pendingGoogleAccountResult = result
+                            startActivityForResult(chooserIntent, REQ_PICK_GOOGLE_ACCOUNT)
+                        } catch (_: ActivityNotFoundException) {
+                            pendingGoogleAccountResult = null
+                            result.success(null)
+                        } catch (_: Exception) {
+                            pendingGoogleAccountResult = null
+                            result.success(null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_GOOGLE_ACCOUNT) {
+            val callback = pendingGoogleAccountResult
+            pendingGoogleAccountResult = null
+            if (resultCode == Activity.RESULT_OK) {
+                val accountName = data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME)?.trim()
+                callback?.success(if (accountName.isNullOrEmpty()) null else accountName)
+            } else {
+                callback?.success("__CANCELLED__")
             }
         }
     }

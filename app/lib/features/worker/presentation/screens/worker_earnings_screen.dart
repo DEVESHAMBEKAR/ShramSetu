@@ -103,7 +103,7 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
         phone: user?.phone ?? '',
         skills: ['General Service'],
         experience: '2 Years',
-        rating: 5.0,
+        rating: 0.0,
         completedJobs: 0,
         earnings: 0.0,
         isVerified: true,
@@ -259,13 +259,20 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
           processedBookingIds.add(p.bookingId);
         }
 
-        // Secondary: Include completed bookings not already in payments table
+        // Secondary: Include Cash-settled completed bookings ONLY (Gateway jobs stay HELD until weekly admin release)
+        double pendingWeeklyGatewayEscrow = 0.0;
+        int pendingWeeklyGatewayCount = 0;
         for (final b in allBookings) {
           if (b.status == BookingStatus.completed && !processedBookingIds.contains(b.id)) {
+            final amount = b.totalAmount > 0 ? b.totalAmount : b.baseAmount;
+            if (!b.isCash) {
+              pendingWeeklyGatewayEscrow += amount;
+              pendingWeeklyGatewayCount += 1;
+              continue;
+            }
             final bookingRef = b.id.length >= 6
                 ? b.id.substring(0, 6).toUpperCase()
                 : b.id.toUpperCase();
-            final amount = b.totalAmount > 0 ? b.totalAmount : b.baseAmount;
 
             DateTime itemDate = DateTime.now();
             if (b.createdAt.toLowerCase() != 'recently' && b.createdAt.toLowerCase() != 'just now') {
@@ -277,7 +284,7 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
               id: 'bk_${b.id}',
               bookingId: b.id,
               title: 'Job #$bookingRef',
-              subtitle: 'Completed • Direct Settlement • ${b.serviceName}',
+              subtitle: 'Cash Collected On Site • No Escrow Payout • ${b.serviceName}',
               amount: amount,
               date: itemDate,
             ));
@@ -332,6 +339,8 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
                     earnings: periodEarnings,
                     jobsCount: periodJobsCount,
                     worker: worker,
+                    pendingWeeklyEscrow: pendingWeeklyGatewayEscrow,
+                    pendingWeeklyCount: pendingWeeklyGatewayCount,
                   ),
                   const SizedBox(height: 12),
                   _buildRecentPayoutsSection(periodItems),
@@ -521,6 +530,8 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
     required double earnings,
     required int jobsCount,
     required WorkerProfile worker,
+    double pendingWeeklyEscrow = 0,
+    int pendingWeeklyCount = 0,
   }) {
     return Container(
       padding: const EdgeInsets.all(AppSpacing.spacingMd),
@@ -650,6 +661,22 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
               ),
             ],
           ),
+          if (pendingWeeklyEscrow > 0) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE3F2FD),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFF90CAF9)),
+              ),
+              child: Text(
+                'Main Gateway Escrow Held ($pendingWeeklyCount ${pendingWeeklyCount == 1 ? 'order' : 'orders'}): ₹${pendingWeeklyEscrow.toStringAsFixed(0)} • Released weekly by Federation Admin with UTR',
+                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFF0D47A1)),
+              ),
+            ),
+          ],
           const SizedBox(height: 14),
           // 0% Commission Guarantee Ribbon
           Container(

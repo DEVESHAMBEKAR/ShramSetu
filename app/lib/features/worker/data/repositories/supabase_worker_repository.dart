@@ -17,6 +17,7 @@ import '../../../../core/services/shared_booking_store.dart';
 import '../../../../core/models/federation_models.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
 import '../../../../core/utils/phone_number_util.dart';
+import '../../../../core/utils/uuid_util.dart';
 import '../../../../core/services/persistent_ticket_store.dart';
 import 'mock_worker_repository.dart';
 
@@ -96,7 +97,11 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     // Attempt to resolve real name from database users table
     String resolvedName = (userRes?['full_name'] as String?)?.trim() ?? '';
     String resolvedPhone = (userRes?['phone'] as String?)?.trim() ?? '';
+    final cachedEmail = LocalStorageService.getString('worker_email_$effectiveId')?.trim() ?? '';
     String resolvedEmail = (userRes?['email'] as String?)?.trim() ?? (authUser?.email?.trim() ?? '');
+    if (resolvedEmail.isEmpty && cachedEmail.isNotEmpty) {
+      resolvedEmail = cachedEmail;
+    }
 
     // If missing or generic placeholder, inspect auth metadata or DI.userRepo
     if (resolvedName.isEmpty || resolvedName.startsWith('User ')) {
@@ -298,13 +303,18 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       }).eq('id', effectiveId).then((_) {}, onError: (_) {});
     }
 
-    String? workerAddressLine = LocalStorageService.getString('worker_address_$effectiveId');
+    String? workerAddressLine = (workerRes?['residential_address'] as String?)?.trim();
+    if (workerAddressLine == null || workerAddressLine.isEmpty) {
+      workerAddressLine = LocalStorageService.getString('worker_address_$effectiveId')?.trim();
+    }
     String? workerAddrPinCode;
-    if (isUuid && (workerAddressLine == null || workerAddressLine.isEmpty || (workerRes?['pincode'] as String?)?.trim().isEmpty != false)) {
+    String? workerAddrCity;
+    String? workerAddrState;
+    if (isUuid) {
       try {
         final addrRow = await _supabase
             .from('addresses')
-            .select('address_line, postal_code')
+            .select('address_line, postal_code, city, state')
             .eq('user_id', effectiveId)
             .order('is_default', ascending: false)
             .order('created_at', ascending: false)
@@ -312,22 +322,97 @@ class SupabaseWorkerRepository implements IWorkerRepository {
             .maybeSingle();
         if (addrRow != null) {
           final aLine = (addrRow['address_line'] as String?)?.trim();
-          if (aLine != null && aLine.isNotEmpty) {
+          if ((workerAddressLine == null || workerAddressLine.isEmpty) && aLine != null && aLine.isNotEmpty) {
             workerAddressLine = aLine;
             LocalStorageService.setString('worker_address_$effectiveId', aLine);
           }
           final pCode = (addrRow['postal_code'] as String?)?.trim();
-          if (pCode != null && pCode.isNotEmpty) {
+          if (pCode != null && pCode.isNotEmpty && pCode != '000000') {
             workerAddrPinCode = pCode;
+          }
+          final aCity = (addrRow['city'] as String?)?.trim();
+          if (aCity != null && aCity.isNotEmpty) {
+            workerAddrCity = aCity;
+          }
+          final aState = (addrRow['state'] as String?)?.trim();
+          if (aState != null && aState.isNotEmpty) {
+            workerAddrState = aState;
           }
         }
       } catch (_) {}
     }
 
     final rawDbPin = (workerRes?['pincode'] as String?)?.trim();
-    final effectivePin = (rawDbPin != null && rawDbPin.isNotEmpty) ? rawDbPin : workerAddrPinCode;
+    final cachedPin = LocalStorageService.getString('worker_pincode_$effectiveId')?.trim();
+    final effectivePin = (rawDbPin != null && rawDbPin.isNotEmpty)
+        ? rawDbPin
+        : ((workerAddrPinCode != null && workerAddrPinCode.isNotEmpty)
+            ? workerAddrPinCode
+            : ((cachedPin != null && cachedPin.isNotEmpty) ? cachedPin : null));
     final rawDbDob = workerRes?['dob']?.toString().trim();
     final effectiveDob = (rawDbDob != null && rawDbDob.isNotEmpty) ? rawDbDob.split('T').first : null;
+
+    // Compute authoritative completedJobs and review rating/count from live bookings & reviews
+    int resolvedCompletedJobs = (workerRes?['completed_jobs'] as num?)?.toInt() ?? 0;
+    int resolvedReviewCount = (workerRes?['review_count'] as num?)?.toInt() ?? 0;
+    double resolvedRating = resolvedReviewCount > 0
+        ? ((workerRes?['rating'] as num?)?.toDouble() ?? 0.0)
+        : 0.0;
+
+    if (isUuid) {
+      try {
+        final bRows = await _supabase
+            .from('bookings')
+            .select('status')
+            .eq('worker_id', effectiveId);
+        final liveCompleted = (bRows as List)
+            .where((b) => (b['status']?.toString() ?? '').trim().toUpperCase() == 'COMPLETED')
+            .length;
+        resolvedCompletedJobs = liveCompleted;
+
+        final dbCompleted = (workerRes?['completed_jobs'] as num?)?.toInt() ?? -1;
+        if (dbCompleted != liveCompleted) {
+          _supabase.from('workers').update({
+            'completed_jobs': liveCompleted,
+          }).eq('id', effectiveId).then((_) {}, onError: (_) {});
+        }
+      } catch (_) {}
+
+      try {
+        final rRows = await _supabase
+            .from('reviews')
+            .select('rating')
+            .eq('worker_id', effectiveId);
+        final rList = rRows as List;
+        resolvedReviewCount = rList.length;
+        if (resolvedReviewCount > 0) {
+          final sum = rList.fold<int>(0, (prev, r) => prev + ((r['rating'] as num?)?.toInt() ?? 0));
+          resolvedRating = double.parse((sum / resolvedReviewCount).toStringAsFixed(2));
+        } else {
+          resolvedRating = 0.0;
+        }
+      } catch (_) {}
+    }
+
+    final rawDbBio = (workerRes?['bio'] as String?)?.trim() ?? '';
+    final strippedDbBio = rawDbBio.contains('•') ? rawDbBio.split('•').sublist(1).join('•').trim() : rawDbBio;
+    final cachedBio = LocalStorageService.getString('worker_bio_$effectiveId')?.trim() ?? '';
+    final resolvedBio = strippedDbBio.isNotEmpty
+        ? strippedDbBio
+        : (cachedBio.isNotEmpty ? cachedBio : null);
+
+    final cachedCity = LocalStorageService.getString('worker_city_$effectiveId')?.trim();
+    final cachedDistrict = LocalStorageService.getString('worker_district_$effectiveId')?.trim();
+    final cachedState = LocalStorageService.getString('worker_state_$effectiveId')?.trim();
+    final effectiveDistrict = (workerRes?['district'] as String?)?.trim().isNotEmpty == true
+        ? (workerRes?['district'] as String).trim()
+        : ((cachedDistrict != null && cachedDistrict.isNotEmpty) ? cachedDistrict : resolvedFed.district);
+    final effectiveCity = (workerRes?['city'] as String?)?.trim().isNotEmpty == true
+        ? (workerRes?['city'] as String).trim()
+        : (workerAddrCity ?? ((cachedCity != null && cachedCity.isNotEmpty) ? cachedCity : resolvedFed.city));
+    final effectiveState = (workerRes?['state'] as String?)?.trim().isNotEmpty == true
+        ? (workerRes?['state'] as String).trim()
+        : (workerAddrState ?? ((cachedState != null && cachedState.isNotEmpty) ? cachedState : resolvedFed.state));
 
     return WorkerProfile(
       id: effectiveId,
@@ -337,37 +422,26 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       email: resolvedEmail.isNotEmpty ? resolvedEmail : null,
       skills: (resolvedSkill != null && resolvedSkill.isNotEmpty) ? [resolvedSkill] : const [],
       experience: '${workerRes?['experience_years'] ?? 2} Years',
-      rating: (workerRes?['rating'] as num?)?.toDouble() ?? 0.0,
-      reviewCount: (workerRes?['review_count'] as num?)?.toInt() ?? 0,
-      completedJobs: workerRes?['completed_jobs'] ?? 0,
+      rating: resolvedRating,
+      reviewCount: resolvedReviewCount,
+      completedJobs: resolvedCompletedJobs,
       earnings: await () async {
         if (!isUuid) return 0.0;
         try {
           final earningsRes = await _supabase
               .from('payments')
-              .select('amount')
+              .select('amount, payment_method')
               .eq('worker_id', effectiveId)
               .eq('escrow_status', 'released');
           double total = 0.0;
           for (final row in (earningsRes as List)) {
+            final pm = (row['payment_method']?.toString() ?? '').trim().toUpperCase();
+            if (pm == 'CASH') continue;
             total += (row['amount'] as num?)?.toDouble() ?? 0.0;
           }
           return total;
         } catch (_) {
-          try {
-            final fallbackRes = await _supabase
-                .from('payments')
-                .select('amount')
-                .eq('worker_id', effectiveId)
-                .eq('status', 'PAID');
-            double total = 0.0;
-            for (final row in (fallbackRes as List)) {
-              total += (row['amount'] as num?)?.toDouble() ?? 0.0;
-            }
-            return total;
-          } catch (_) {
-            return 0.0;
-          }
+          return 0.0;
         }
       }(),
       isVerified: verificationStatus == VerificationStatus.approved,
@@ -387,10 +461,11 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       dob: effectiveDob,
       gender: (workerRes?['gender'] as String?)?.trim(),
       address: workerAddressLine,
-      district: workerRes?['district'] as String? ?? resolvedFed.district,
-      city: workerRes?['city'] as String? ?? resolvedFed.city,
-      state: workerRes?['state'] as String? ?? resolvedFed.state,
+      district: effectiveDistrict,
+      city: effectiveCity,
+      state: effectiveState,
       pinCode: effectivePin,
+      bio: resolvedBio,
       trade: resolvedSkill,
       primarySkill: resolvedSkill,
       skillLevel: workerRes?['skill_level'] as String? ?? 'Intermediate',
@@ -1394,6 +1469,8 @@ class SupabaseWorkerRepository implements IWorkerRepository {
               .inFilter('booking_id', jobUuids);
           final paidIds = <String>{};
           for (final p in (payRows as List)) {
+            final m = (p['payment_method']?.toString() ?? '').toUpperCase().trim();
+            if (m == 'CASH') continue;
             final s = (p['status']?.toString() ?? '').toUpperCase().trim();
             if (s == 'PAID' ||
                 s == 'HELD' ||
@@ -1548,18 +1625,35 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       await SharedBookingStore.instance.updateBookingStatus(bookingId, newStatus);
     } catch (_) {}
 
+    // Keep workers.completed_jobs synced with authoritative COMPLETED bookings count
+    if (newStatus == BookingStatus.completed &&
+        broadcastWorkerId != null &&
+        RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$').hasMatch(broadcastWorkerId)) {
+      try {
+        final bRows = await _supabase
+            .from('bookings')
+            .select('status')
+            .eq('worker_id', broadcastWorkerId);
+        final completedCount = (bRows as List)
+            .where((b) => (b['status']?.toString() ?? '').trim().toUpperCase() == 'COMPLETED')
+            .length;
+        await _supabase.from('workers').update({
+          'completed_jobs': completedCount,
+          'updated_at': DateTime.now().toIso8601String(),
+        }).eq('id', broadcastWorkerId);
+      } catch (syncErr) {
+        debugPrint('[SupabaseWorkerRepo] Sync completed_jobs note: $syncErr');
+      }
+    }
+
     if (updated != null && updated['customer_id'] != null) {
       final customerId = updated['customer_id'] as String;
       final serviceData = updated['services'] is Map ? updated['services'] as Map<String, dynamic> : null;
       final serviceName = serviceData?['name'] as String? ?? 'your booking';
 
-      if (newStatus == BookingStatus.completed) {
-        try {
-          await DI.paymentRepo.releaseEscrow(bookingId);
-        } catch (e) {
-          debugPrint('[WorkerRepo] auto-release escrow note: $e');
-        }
-      }
+      // Gateway escrow is NOT auto-released on job completion — it remains HELD until
+      // Federation Admin manually releases the weekly batch with UTR numbers.
+      // Cash jobs are settled directly with the customer and never create escrow payouts.
 
       try {
         await LifecycleNotificationService.instance.notifyBookingStageChanged(
@@ -1819,6 +1913,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     required String membershipId,
     String? dob,
     String? gender,
+    String? address,
     String? city,
     String? district,
     String? pinCode,
@@ -1833,6 +1928,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
   }) {
     final cleanDob = dob?.trim() ?? '';
     final cleanGender = gender?.trim() ?? '';
+    final cleanAddr = address?.trim() ?? '';
     final cleanPin = pinCode?.trim() ?? '';
     final cleanHolder = bankAccountHolder?.trim() ?? '';
     final cleanAcct = bankAccountNumber?.replaceAll(RegExp(r'\s+'), '') ?? '';
@@ -1858,6 +1954,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       'city': cleanCity,
       'district': cleanDistrict,
       'state': targetFederation.state,
+      if (cleanAddr.isNotEmpty) 'residential_address': cleanAddr,
       if (cleanPin.isNotEmpty) 'pincode': cleanPin,
       if (cleanDob.isNotEmpty) 'dob': cleanDob,
       if (cleanGender.isNotEmpty) 'gender': cleanGender,
@@ -1967,6 +2064,25 @@ class SupabaseWorkerRepository implements IWorkerRepository {
 
         LocalStorageService.setString('worker_trade_$workerId', effectiveSkill);
         LocalStorageService.setStringList('worker_service_areas_$workerId', areasList);
+        if (email != null && email.trim().isNotEmpty) {
+          LocalStorageService.setString('worker_email_$workerId', email.trim());
+        }
+        if (address != null && address.trim().isNotEmpty) {
+          LocalStorageService.setString('worker_address_$workerId', address.trim());
+        }
+        if (pinCode != null && pinCode.trim().isNotEmpty) {
+          LocalStorageService.setString('worker_pincode_$workerId', pinCode.trim());
+        }
+        if (city != null && city.trim().isNotEmpty) {
+          LocalStorageService.setString('worker_city_$workerId', city.trim());
+        }
+        if (district != null && district.trim().isNotEmpty) {
+          LocalStorageService.setString('worker_district_$workerId', district.trim());
+        }
+        LocalStorageService.setString('worker_state_$workerId', targetFed.state);
+        if (bio != null && bio.trim().isNotEmpty) {
+          LocalStorageService.setString('worker_bio_$workerId', bio.trim());
+        }
         _cacheLocalBankDetails(
           workerId,
           holder: bankAccountHolder,
@@ -1989,6 +2105,7 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           membershipId: cleanMemId,
           dob: dob,
           gender: gender,
+          address: address,
           city: city,
           district: district,
           pinCode: pinCode,
@@ -2014,27 +2131,37 @@ class SupabaseWorkerRepository implements IWorkerRepository {
         } catch (colErr) {
           debugPrint('[SupabaseWorkerRepo] workers upsert note: $colErr');
           try {
-            final withoutDob = Map<String, dynamic>.from(safePayload)..remove('dob');
-            await _supabase.from('workers').upsert(withoutDob, onConflict: 'id');
+            final withoutNewCols = Map<String, dynamic>.from(safePayload)
+              ..remove('residential_address');
+            await _supabase.from('workers').upsert(withoutNewCols, onConflict: 'id');
           } catch (updateErr) {
-            debugPrint('[SupabaseWorkerRepo] workers upsert without dob note: $updateErr');
+            debugPrint('[SupabaseWorkerRepo] workers upsert without residential_address note: $updateErr');
             try {
-              await _supabase.from('workers').upsert({
-                'id': workerId,
-                'trade': effectiveTrade,
-                'primary_skill': effectiveSkill,
-                'bio': structuredBio,
-                'experience_years': experienceYears,
-                'location_tag': serviceLocation,
-                'city': safePayload['city'],
-                'district': safePayload['district'],
-                'state': targetFed.state,
-                'federation_name': targetFed.name,
-                'federation_ref_id': targetFed.id,
-                'worker_status': 'PENDING_VERIFICATION',
-              }, onConflict: 'id');
-            } catch (err3) {
-              debugPrint('[SupabaseWorkerRepo] workers minimal upsert error: $err3');
+              final withoutDob = Map<String, dynamic>.from(safePayload)
+                ..remove('dob')
+                ..remove('residential_address');
+              await _supabase.from('workers').upsert(withoutDob, onConflict: 'id');
+            } catch (_) {
+              try {
+                await _supabase.from('workers').upsert({
+                  'id': workerId,
+                  'trade': effectiveTrade,
+                  'primary_skill': effectiveSkill,
+                  'skill_level': skillLevel ?? 'Skilled Artisan',
+                  'bio': structuredBio,
+                  'experience_years': experienceYears,
+                  'location_tag': serviceLocation,
+                  'city': safePayload['city'],
+                  'district': safePayload['district'],
+                  'state': targetFed.state,
+                  if (safePayload['pincode'] != null) 'pincode': safePayload['pincode'],
+                  'federation_name': targetFed.name,
+                  'federation_ref_id': targetFed.id,
+                  'worker_status': 'PENDING_VERIFICATION',
+                }, onConflict: 'id');
+              } catch (err3) {
+                debugPrint('[SupabaseWorkerRepo] workers minimal upsert error: $err3');
+              }
             }
           }
         }
@@ -2054,11 +2181,16 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           );
         }
 
-        // Persist worker's street address line & postal code in public.addresses (workers table has no address column)
+        // Persist worker's street address line & postal code in public.addresses
         final cleanAddr = address?.trim() ?? '';
         final cleanPin = pinCode?.trim() ?? '';
-        if (cleanAddr.isNotEmpty) {
-          LocalStorageService.setString('worker_address_$workerId', cleanAddr);
+        if (cleanAddr.isNotEmpty || cleanPin.isNotEmpty) {
+          if (cleanAddr.isNotEmpty) {
+            LocalStorageService.setString('worker_address_$workerId', cleanAddr);
+          }
+          if (cleanPin.isNotEmpty) {
+            LocalStorageService.setString('worker_pincode_$workerId', cleanPin);
+          }
           try {
             final existingAddr = await _supabase
                 .from('addresses')
@@ -2550,5 +2682,45 @@ class SupabaseWorkerRepository implements IWorkerRepository {
         toolCategory: toolCategory,
       );
     }
+  }
+
+  @override
+  Future<String?> getAssignedFederationAdminPhone(String workerId) async {
+    final profile = await getWorkerProfile(workerId);
+    final resolvedFed = FederationModel.resolveFederation(
+      federationId: profile.federationRefId,
+      federationName: profile.guildName,
+      city: profile.city,
+      district: profile.district,
+    );
+
+    // 1. Optional security-definer RPC returning ONLY the assigned federation admin phone (never name)
+    if (UuidUtil.isValidUuid(workerId) || UuidUtil.isValidUuid(resolvedFed.id)) {
+      try {
+        final rpcPhone = await _supabase.rpc(
+          'get_assigned_federation_contact_phone',
+          params: {
+            'p_worker_id': UuidUtil.isValidUuid(workerId) ? workerId : null,
+            'p_federation_id': UuidUtil.isValidUuid(resolvedFed.id) ? resolvedFed.id : null,
+          },
+        );
+        final clean = (rpcPhone?.toString() ?? '').trim();
+        if (clean.isNotEmpty) return clean;
+      } catch (_) {}
+
+      // 2. Publicly readable federations table contact_phone (updated when federation or admin is configured)
+      try {
+        final fedRow = await _supabase
+            .from('federations')
+            .select('contact_phone')
+            .eq('id', resolvedFed.id)
+            .maybeSingle();
+        final dbPhone = (fedRow?['contact_phone']?.toString() ?? '').trim();
+        if (dbPhone.isNotEmpty) return dbPhone;
+      } catch (_) {}
+    }
+
+    final fallback = resolvedFed.contactPhone?.trim();
+    return (fallback != null && fallback.isNotEmpty) ? fallback : null;
   }
 }

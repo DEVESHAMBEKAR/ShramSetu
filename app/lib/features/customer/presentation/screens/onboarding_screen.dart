@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/localization/locale_controller.dart';
+import '../../../../shared/widgets/desktop_auth_shell.dart';
+import '../../../../shared/widgets/responsive_web_shell.dart';
 
 class OnboardingScreen extends StatefulWidget {
   const OnboardingScreen({super.key});
@@ -44,39 +46,119 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.marginMobile,
-                  vertical: AppSpacing.spacingSm,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth >= 880) {
+            return DesktopAuthPortalShell(
+              portalTitle: 'ShramSetu',
+              badgeText: 'NATIONAL WORKERS COOPERATIVE',
+              headline: 'Skilled Local Craftsmanship, Zero Commission Exploitation.',
+              subtitle:
+                  'Choose your role and preferred language to continue to the Customer Portal or Artisan Partner Workbench.',
+              features: const [
+                DesktopShowcaseFeature(
+                  icon: Icons.handshake_outlined,
+                  title: 'FairMatch Cooperative Dispatch',
+                  subtitle: 'Skill, distance, and fairness-weighted worker allocation.',
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _buildHeader(),
-                    const SizedBox(height: 14),
-                    _buildHeroBanner(),
-                    const SizedBox(height: 16),
-                    _buildTitle(),
-                    const SizedBox(height: 14),
-                    _buildRoleSegmentedControl(),
-                    const SizedBox(height: 14),
-                    _buildLanguageCards(),
-                    const SizedBox(height: 14),
-                    _buildFeaturesStrip(),
-                    const SizedBox(height: 12),
-                    _buildAudioPill(),
-                    const SizedBox(height: 16),
-                  ],
+                DesktopShowcaseFeature(
+                  icon: Icons.verified_user_outlined,
+                  title: 'Union KYC & QR Verification',
+                  subtitle: 'District federation verified trade credentials on every profile.',
                 ),
+                DesktopShowcaseFeature(
+                  icon: Icons.security_outlined,
+                  title: 'Gateway Escrow & OTP Handshake',
+                  subtitle: 'Protected digital payments released weekly with bank UTR audit.',
+                ),
+              ],
+              showcaseFooter: ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: SizedBox(height: 112, child: _buildHeroBanner()),
+              ),
+              formContent: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildTitle(),
+                  const SizedBox(height: 14),
+                  _buildRoleSegmentedControl(),
+                  const SizedBox(height: 14),
+                  _buildLanguageCards(),
+                  const SizedBox(height: 14),
+                  _buildAudioPill(),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton(
+                      onPressed: _handleContinue,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        elevation: 0,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            _buttonText,
+                            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                          ),
+                          const SizedBox(width: 8),
+                          const Icon(Icons.arrow_forward, size: 18),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'By continuing, you agree to ShramSetu\'s Fair Work Terms & Privacy Policy.',
+                    style: TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            );
+          }
+
+          return ResponsiveTabletCardWrapper(
+            child: SafeArea(
+              child: Column(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.marginMobile,
+                        vertical: AppSpacing.spacingSm,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildHeader(),
+                          const SizedBox(height: 14),
+                          _buildHeroBanner(),
+                          const SizedBox(height: 16),
+                          _buildTitle(),
+                          const SizedBox(height: 14),
+                          _buildRoleSegmentedControl(),
+                          const SizedBox(height: 14),
+                          _buildLanguageCards(),
+                          const SizedBox(height: 14),
+                          _buildFeaturesStrip(),
+                          const SizedBox(height: 12),
+                          _buildAudioPill(),
+                          const SizedBox(height: 16),
+                        ],
+                      ),
+                    ),
+                  ),
+                  _buildBottomCta(),
+                ],
               ),
             ),
-            _buildBottomCta(),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -185,12 +267,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               children: [
                 const Icon(Icons.verified, size: 16, color: AppColors.tertiaryFixed),
                 const SizedBox(width: 6),
-                const Text(
-                  '100% Union Backed • Direct Karigar Payouts',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
+                const Flexible(
+                  child: Text(
+                    '100% Union Backed • Direct Karigar Payouts',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
                   ),
                 ),
               ],
@@ -400,68 +486,83 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         child: Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceContainerLow,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppColors.outlineVariant),
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    prefix,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.primary,
+            Expanded(
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: AppColors.surfaceContainerLow,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppColors.outlineVariant),
+                    ),
+                    alignment: Alignment.center,
+                    child: Text(
+                      prefix,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.primary,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          title,
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: AppColors.primary,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            color: badgeBg ?? AppColors.surfaceContainerLow,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppColors.outlineVariant),
-                          ),
-                          child: Text(
-                            badge,
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: badgeColor ?? AppColors.primary,
+                        Row(
+                          children: [
+                            Flexible(
+                              child: Text(
+                                title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.primary,
+                                ),
+                              ),
                             ),
-                          ),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: badgeBg ?? AppColors.surfaceContainerLow,
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: AppColors.outlineVariant),
+                                ),
+                                child: Text(
+                                  badge,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: badgeColor ?? AppColors.primary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
-                    ),
-                  ],
-                ),
-              ],
+                  ),
+                ],
+              ),
             ),
+            const SizedBox(width: 8),
             Container(
               width: 20,
               height: 20,
@@ -502,9 +603,9 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       child: const Row(
         mainAxisAlignment: MainAxisAlignment.spaceAround,
         children: [
-          _FeatureItem(icon: Icons.payments, title: 'Direct Bank Pay', sub: '0% Middleman Cut', color: AppColors.onTertiaryContainer),
-          _FeatureItem(icon: Icons.verified_user, title: 'Govt ITI & KYC', sub: '100% Background Check', color: AppColors.secondary),
-          _FeatureItem(icon: Icons.shield, title: 'Co-op Escrow', sub: 'Guaranteed Quality', color: AppColors.warning),
+          Expanded(child: _FeatureItem(icon: Icons.payments, title: 'Direct Bank Pay', sub: '0% Middleman Cut', color: AppColors.onTertiaryContainer)),
+          Expanded(child: _FeatureItem(icon: Icons.verified_user, title: 'Govt ITI & KYC', sub: '100% Background Check', color: AppColors.secondary)),
+          Expanded(child: _FeatureItem(icon: Icons.shield, title: 'Co-op Escrow', sub: 'Guaranteed Quality', color: AppColors.warning)),
         ],
       ),
     );
@@ -524,9 +625,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
           children: [
             Icon(Icons.volume_up, size: 15, color: AppColors.secondary),
             SizedBox(width: 6),
-            Text(
-              'Listen in audio (ऐका / आवाज में सुनें)',
-              style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.primary),
+            Flexible(
+              child: Text(
+                'Listen in audio (ऐका / आवाज में सुनें)',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: AppColors.primary),
+              ),
             ),
           ],
         ),
@@ -564,9 +669,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(
-                    _buttonText,
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                  Flexible(
+                    child: Text(
+                      _buttonText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                    ),
                   ),
                   const SizedBox(width: 8),
                   const Icon(Icons.arrow_forward, size: 18),
@@ -608,10 +717,16 @@ class _FeatureItem extends StatelessWidget {
         const SizedBox(height: 3),
         Text(
           title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800, color: AppColors.primary),
         ),
         Text(
           sub,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
           style: const TextStyle(fontSize: 9, color: AppColors.onSurfaceVariant),
         ),
       ],

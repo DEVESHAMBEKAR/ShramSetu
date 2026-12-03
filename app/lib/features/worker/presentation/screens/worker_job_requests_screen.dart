@@ -4,6 +4,7 @@ import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../data/models/worker_models.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/utils/order_id_formatter.dart';
 import 'worker_job_detail_screen.dart';
 import '../widgets/worker_bank_update_dialog.dart';
 
@@ -257,22 +258,47 @@ class _WorkerJobRequestsScreenState extends State<WorkerJobRequestsScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: AppColors.bookingStatusContainer(job.status),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Text(
-                    job.status.name.toUpperCase(),
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.bookingStatusTextColor(job.status),
-                      letterSpacing: 0.3,
-                    ),
+                Flexible(
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppColors.bookingStatusContainer(job.status),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          job.status.name.toUpperCase(),
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.bookingStatusTextColor(job.status),
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceContainerLow,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          OrderIdFormatter.display(job.id),
+                          style: const TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.primary,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
+                const SizedBox(width: 8),
                 Text(
                   '₹${job.totalAmount.toInt()}',
                   style: const TextStyle(

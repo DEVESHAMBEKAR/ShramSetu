@@ -2297,38 +2297,39 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Expanded(
-                      child: Row(
-                        children: [
-                          const Icon(Icons.location_on, color: AppColors.secondary, size: 18),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              _selectedArea == 'All Areas'
-                                  ? (LocaleController.instance.isMarathi
-                                      ? 'सर्व पुणे प्रभाग'
-                                      : (LocaleController.instance.isHindi ? 'सभी पुणे प्रभाग' : 'All Pune Wards'))
-                                  : _selectedArea,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTypography.labelMd.copyWith(
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.primary,
-                              ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.location_on, color: AppColors.secondary, size: 18),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            _selectedArea == 'All Areas'
+                                ? (LocaleController.instance.isMarathi
+                                    ? 'सर्व पुणे प्रभाग'
+                                    : (LocaleController.instance.isHindi ? 'सभी पुणे प्रभाग' : 'All Pune Wards'))
+                                : _selectedArea,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTypography.labelMd.copyWith(
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.primary,
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          InkWell(
-                            onTap: _showLocationPickerSheet,
-                            child: const Icon(Icons.arrow_drop_down, color: AppColors.secondary, size: 20),
-                          ),
-                        ],
-                      ),
+                        ),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: _showLocationPickerSheet,
+                          child: const Icon(Icons.arrow_drop_down, color: AppColors.secondary, size: 20),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                       decoration: BoxDecoration(
@@ -2353,24 +2354,28 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                 : const Color(0xFFD97706),
                           ),
                           const SizedBox(width: 4),
-                          Text(
-                            totalArtisansInArea > 0
-                                ? (LocaleController.instance.isMarathi
-                                    ? '⚡ $totalArtisansInArea कारागीर सज्ज'
-                                    : (LocaleController.instance.isHindi
-                                        ? '⚡ $totalArtisansInArea कारीगर तैयार'
-                                        : '⚡ $totalArtisansInArea Artisans Ready'))
-                                : (LocaleController.instance.isMarathi
-                                    ? '⚡ महासंघ एक्सप्रेस'
-                                    : (LocaleController.instance.isHindi
-                                        ? '⚡ महासंघ एक्सप्रेस'
-                                        : '⚡ Federation Express')),
-                            style: AppTypography.labelSm.copyWith(
-                              fontSize: 10,
-                              fontWeight: FontWeight.bold,
-                              color: totalArtisansInArea > 0
-                                  ? const Color(0xFF15803D)
-                                  : const Color(0xFFB45309),
+                          Flexible(
+                            child: Text(
+                              totalArtisansInArea > 0
+                                  ? (LocaleController.instance.isMarathi
+                                      ? '⚡ $totalArtisansInArea कारागीर सज्ज'
+                                      : (LocaleController.instance.isHindi
+                                          ? '⚡ $totalArtisansInArea कारीगर तैयार'
+                                          : '⚡ $totalArtisansInArea Artisans Ready'))
+                                  : (LocaleController.instance.isMarathi
+                                      ? '⚡ महासंघ एक्सप्रेस'
+                                      : (LocaleController.instance.isHindi
+                                          ? '⚡ महासंघ एक्सप्रेस'
+                                          : '⚡ Federation Express')),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTypography.labelSm.copyWith(
+                                fontSize: 10,
+                                fontWeight: FontWeight.bold,
+                                color: totalArtisansInArea > 0
+                                    ? const Color(0xFF15803D)
+                                    : const Color(0xFFB45309),
+                              ),
                             ),
                           ),
                         ],
@@ -2697,12 +2702,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                     children: [
                                       const Icon(Icons.star, size: 12, color: AppColors.starRating),
                                       const SizedBox(width: 2),
-                                      Text(
-                                        '${spec.rating} (${spec.jobsCount}+)',
-                                        style: AppTypography.labelSm.copyWith(
-                                          color: AppColors.onSurface,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
+                                      Flexible(
+                                        child: Text(
+                                          '${spec.rating} (${spec.jobsCount}+)',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: AppTypography.labelSm.copyWith(
+                                            color: AppColors.onSurface,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                          ),
                                         ),
                                       ),
                                     ],

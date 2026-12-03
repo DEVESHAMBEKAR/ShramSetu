@@ -199,7 +199,10 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
-              _buildProfileStat('Rating', '${worker.rating} ★'),
+              _buildProfileStat(
+                'Rating',
+                worker.rating > 0 ? '${worker.rating.toStringAsFixed(1)} ★' : 'New',
+              ),
               Container(width: 1, height: 32, color: AppColors.surfaceVariant),
               _buildProfileStat('Jobs', worker.completedJobs.toString()),
               Container(width: 1, height: 32, color: AppColors.surfaceVariant),
@@ -266,6 +269,20 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
             isThreeLine: true,
             trailing: const Icon(Icons.edit_outlined, color: AppColors.primary, size: 20),
             onTap: () => _showEditCredentialsDialog(worker),
+          ),
+          const Divider(height: 1, indent: 56),
+          ListTile(
+            leading: const Icon(Icons.person_outline, color: AppColors.primary),
+            title: Text('Personal & Address Details', style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold)),
+            subtitle: Text(
+              '${worker.address?.isNotEmpty == true ? worker.address! : worker.serviceLocation}'
+              '${worker.pincode?.isNotEmpty == true ? ' • ${worker.pincode}' : ''}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+            ),
+            trailing: const Icon(Icons.chevron_right, color: AppColors.outline),
+            onTap: () => _showPersonalDetailsSheet(worker),
           ),
           const Divider(height: 1, indent: 56),
           ListTile(
@@ -372,6 +389,85 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  void _showPersonalDetailsSheet(WorkerProfile worker) {
+    final rows = <(String, String)>[
+      ('Full Name', worker.name),
+      ('Phone Number', worker.phone),
+      ('Email Address', worker.email?.trim().isNotEmpty == true ? worker.email! : 'Not set'),
+      if (worker.dob?.trim().isNotEmpty == true) ('Date of Birth', worker.dob!),
+      if (worker.gender?.trim().isNotEmpty == true) ('Gender', worker.gender!),
+      ('Residential Address', worker.address?.trim().isNotEmpty == true ? worker.address! : 'Not set'),
+      ('City / Town', worker.city?.trim().isNotEmpty == true ? worker.city! : 'Not set'),
+      ('District', worker.district?.trim().isNotEmpty == true ? worker.district! : 'Not set'),
+      ('State', worker.state?.trim().isNotEmpty == true ? worker.state! : 'Not set'),
+      ('PIN Code', worker.pincode?.trim().isNotEmpty == true ? worker.pincode! : 'Not set'),
+      ('Trade & Skill', worker.trade?.trim().isNotEmpty == true ? worker.trade! : worker.skills.join(', ')),
+      ('Experience', worker.experience),
+      if (worker.bio?.trim().isNotEmpty == true) ('Bio', worker.bio!),
+    ];
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.person_pin_outlined, color: AppColors.primary),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Personal & Address Details',
+                        style: AppTypography.titleMd.copyWith(fontWeight: FontWeight.bold, color: AppColors.primary),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+                const Divider(),
+                ...rows.map(
+                  (r) => Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        SizedBox(
+                          width: 130,
+                          child: Text(
+                            r.$1,
+                            style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            r.$2,
+                            style: AppTypography.bodySm.copyWith(fontWeight: FontWeight.w600, color: AppColors.primary),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

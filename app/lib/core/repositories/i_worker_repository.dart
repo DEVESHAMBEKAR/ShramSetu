@@ -139,4 +139,8 @@ abstract class IWorkerRepository {
     required String purpose,
     String? toolCategory,
   });
+
+  /// Fetch ONLY the contact phone number of the worker's assigned Federation Admin / Federation support desk.
+  /// Never returns personal/admin names to enforce privacy on worker screens.
+  Future<String?> getAssignedFederationAdminPhone(String workerId);
 }

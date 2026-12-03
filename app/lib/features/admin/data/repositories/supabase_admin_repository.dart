@@ -152,7 +152,7 @@ class SupabaseAdminRepository implements IAdminRepository {
         id, bio, experience_years, rating, completed_jobs, is_available, worker_status, location_tag, service_areas,
         trade, primary_skill, skill_level, district, pincode, membership_id, worker_serial, worker_code, country_code, verification_token, verification_remarks, created_at, federation_ref_id, state, city,
         bank_account_holder, bank_account_number, ifsc_code, bank_name, branch_name, upi_id, bank_verified, bank_verification_status, bank_verification_remarks,
-        users!inner(full_name, phone, avatar_url)
+        users!inner(full_name, phone, email, avatar_url)
       ''');
 
       // Apply strict federation scope filter for FEDERATION_ADMIN
@@ -164,33 +164,23 @@ class SupabaseAdminRepository implements IAdminRepository {
       final response = await query.order('created_at', ascending: false).limit(200);
       final rawWorkers = (response as List);
 
-      // Batch fetch saved street addresses & postal codes for all workers
-      final Map<String, Map<String, dynamic>> workerAddressMap = {};
-      try {
-        final wIds = rawWorkers
-            .map((r) => r['id']?.toString() ?? '')
-            .where((id) => id.isNotEmpty)
-            .toSet()
-            .toList();
-        if (wIds.isNotEmpty) {
-          final addrRows = await _client
-              .from('addresses')
-              .select('user_id, address_line, postal_code, is_default')
-              .inFilter('user_id', wIds);
-          for (final a in (addrRows as List)) {
-            final uid = a['user_id']?.toString() ?? '';
-            if (uid.isEmpty) continue;
-            if (!workerAddressMap.containsKey(uid) || a['is_default'] == true) {
-              workerAddressMap[uid] = Map<String, dynamic>.from(a as Map);
-            }
-          }
-        }
-      } catch (_) {}
+      final wIds = rawWorkers
+          .map((r) => r['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toSet()
+          .toList();
+      final statsBundle = await _fetchWorkerLiveStatsAndAddresses(wIds);
+      final workerAddressMap = statsBundle.addressMap;
+      final completedJobsMap = statsBundle.completedJobsMap;
+      final reviewsCountMap = statsBundle.reviewsCountMap;
+      final reviewsAvgMap = statsBundle.reviewsAvgMap;
+      final extraWorkerColsMap = statsBundle.extraWorkerColsMap;
 
       var list = rawWorkers.map((json) {
         final uData = json['users'] ?? {};
         final status = VerificationStatus.fromDb(json['worker_status']);
         final workerId = json['id']?.toString() ?? '';
+        final extraCols = extraWorkerColsMap[workerId];
 
         final rawTrade = (json['trade'] as String?)?.trim();
         final rawPrimary = (json['primary_skill'] as String?)?.trim();
@@ -275,27 +265,69 @@ class SupabaseAdminRepository implements IAdminRepository {
         }
 
         final workerAddr = workerAddressMap[workerId];
+        final dbResAddr = (extraCols?['residential_address'] as String?)?.trim();
         final rawAddress = (workerAddr?['address_line'] as String?)?.trim();
         final cachedAddress = LocalStorageService.getString('worker_address_$workerId')?.trim();
-        final resolvedAddress = (rawAddress != null && rawAddress.isNotEmpty)
-            ? rawAddress
-            : (cachedAddress != null && cachedAddress.isNotEmpty ? cachedAddress : null);
+        final resolvedAddress = (dbResAddr != null && dbResAddr.isNotEmpty)
+            ? dbResAddr
+            : ((rawAddress != null && rawAddress.isNotEmpty)
+                ? rawAddress
+                : (cachedAddress != null && cachedAddress.isNotEmpty ? cachedAddress : null));
 
         final rawPin = (json['pincode'] as String?)?.trim();
         final addrPin = (workerAddr?['postal_code'] as String?)?.trim();
+        final cachedPin = LocalStorageService.getString('worker_pincode_$workerId')?.trim();
         final resolvedPin = (rawPin != null && rawPin.isNotEmpty)
             ? rawPin
-            : (addrPin != null && addrPin.isNotEmpty && addrPin != '000000' ? addrPin : null);
+            : ((addrPin != null && addrPin.isNotEmpty && addrPin != '000000')
+                ? addrPin
+                : (cachedPin != null && cachedPin.isNotEmpty ? cachedPin : null));
+
+        final rawEmail = (uData['email'] as String?)?.trim();
+        final cachedEmail = LocalStorageService.getString('worker_email_$workerId')?.trim();
+        final resolvedEmail = (rawEmail != null && rawEmail.isNotEmpty)
+            ? rawEmail
+            : (cachedEmail != null && cachedEmail.isNotEmpty ? cachedEmail : null);
+
+        final rawBioStr = (json['bio'] as String?)?.trim() ?? '';
+        final cleanBioStr = rawBioStr.contains('•')
+            ? rawBioStr.split('•').sublist(1).join('•').trim()
+            : rawBioStr;
+        final cachedBioStr = LocalStorageService.getString('worker_bio_$workerId')?.trim() ?? '';
+        final resolvedBio = cleanBioStr.isNotEmpty
+            ? cleanBioStr
+            : (cachedBioStr.isNotEmpty ? cachedBioStr : null);
+
+        final liveCompleted = statsBundle.bookingsLoaded
+            ? (completedJobsMap[workerId] ?? 0)
+            : ((json['completed_jobs'] as num?)?.toInt() ?? 0);
+        final dbCompleted = (json['completed_jobs'] as num?)?.toInt() ?? 0;
+        final effectiveCompletedJobs = liveCompleted > dbCompleted ? liveCompleted : (statsBundle.bookingsLoaded ? liveCompleted : dbCompleted);
+        if (statsBundle.bookingsLoaded && dbCompleted != liveCompleted && workerId.isNotEmpty) {
+          _client.from('workers').update({
+            'completed_jobs': liveCompleted,
+          }).eq('id', workerId).then((_) {}, onError: (_) {});
+        }
+
+        final dbReviewCount = (extraCols?['review_count'] as num?)?.toInt() ?? 0;
+        final liveReviewCount = statsBundle.reviewsLoaded
+            ? (reviewsCountMap[workerId] ?? 0)
+            : dbReviewCount;
+        final liveRating = statsBundle.reviewsLoaded
+            ? (liveReviewCount > 0 ? (reviewsAvgMap[workerId] ?? 0.0) : 0.0)
+            : (dbReviewCount > 0 ? ((json['rating'] as num?)?.toDouble() ?? 0.0) : 0.0);
 
         return WorkerProfile(
           id: json['id'],
           name: uData['full_name'] ?? 'Unknown',
           phone: uData['phone'] ?? 'Unknown',
+          email: resolvedEmail,
           profileImage: uData['avatar_url'] ?? 'assets/images/workers/default.jpg',
           skills: [pSkill],
           experience: '${json['experience_years'] ?? 0} Years',
-          rating: (json['rating'] ?? 0).toDouble(),
-          completedJobs: json['completed_jobs'] ?? 0,
+          rating: liveRating,
+          reviewCount: liveReviewCount,
+          completedJobs: effectiveCompletedJobs,
           isVerified: status == VerificationStatus.approved,
           isAvailable: json['is_available'] ?? false,
           verificationStatus: status,
@@ -309,6 +341,7 @@ class SupabaseAdminRepository implements IAdminRepository {
           state: st,
           city: effectiveCity,
           pinCode: resolvedPin,
+          bio: resolvedBio,
           trade: resolvedTrade,
           primarySkill: pSkill,
           skillLevel: json['skill_level'] as String? ?? 'Intermediate',
@@ -352,7 +385,7 @@ class SupabaseAdminRepository implements IAdminRepository {
         // Guaranteed fallback query selecting only base schema columns that always exist
         var fallbackQuery = _client.from('workers').select('''
           id, bio, experience_years, rating, completed_jobs, is_available, worker_status, location_tag, federation_ref_id, state, city, created_at,
-          users!inner(full_name, phone, avatar_url)
+          users!inner(full_name, phone, email, avatar_url)
         ''');
 
         if (!isGlobal) {
@@ -361,8 +394,15 @@ class SupabaseAdminRepository implements IAdminRepository {
         }
 
         final response = await fallbackQuery.order('created_at', ascending: false).limit(200);
+        final fbRawWorkers = (response as List);
+        final fbIds = fbRawWorkers
+            .map((r) => r['id']?.toString() ?? '')
+            .where((id) => id.isNotEmpty)
+            .toSet()
+            .toList();
+        final fbStats = await _fetchWorkerLiveStatsAndAddresses(fbIds);
 
-        var list = (response as List).map((json) {
+        var list = fbRawWorkers.map((json) {
           final uData = json['users'] ?? {};
           final status = VerificationStatus.fromDb(json['worker_status']);
           final rawFedId = json['federation_ref_id']?.toString();
@@ -430,17 +470,60 @@ class SupabaseAdminRepository implements IAdminRepository {
               ? rawPrimary
               : resolvedTrade;
 
+          final fbAddr = fbStats.addressMap[workerId];
+          final fbExtra = fbStats.extraWorkerColsMap[workerId];
+          final fbResAddr = (fbExtra?['residential_address'] as String?)?.trim();
+          final fbAddrLine = (fbAddr?['address_line'] as String?)?.trim();
+          final fbCachedAddr = LocalStorageService.getString('worker_address_$workerId')?.trim();
+          final resolvedFbAddr = (fbResAddr != null && fbResAddr.isNotEmpty)
+              ? fbResAddr
+              : ((fbAddrLine != null && fbAddrLine.isNotEmpty)
+                  ? fbAddrLine
+                  : (fbCachedAddr != null && fbCachedAddr.isNotEmpty ? fbCachedAddr : null));
+
+          final fbAddrPin = (fbAddr?['postal_code'] as String?)?.trim();
+          final fbCachedPin = LocalStorageService.getString('worker_pincode_$workerId')?.trim();
+          final resolvedFbPin = (fbAddrPin != null && fbAddrPin.isNotEmpty && fbAddrPin != '000000')
+              ? fbAddrPin
+              : (fbCachedPin != null && fbCachedPin.isNotEmpty ? fbCachedPin : null);
+
+          final fbEmail = (uData['email'] as String?)?.trim();
+          final fbCachedEmail = LocalStorageService.getString('worker_email_$workerId')?.trim();
+          final resolvedFbEmail = (fbEmail != null && fbEmail.isNotEmpty)
+              ? fbEmail
+              : (fbCachedEmail != null && fbCachedEmail.isNotEmpty ? fbCachedEmail : null);
+
+          final fbRawBio = (json['bio'] as String?)?.trim() ?? '';
+          final fbCleanBio = fbRawBio.contains('•') ? fbRawBio.split('•').sublist(1).join('•').trim() : fbRawBio;
+          final fbCachedBio = LocalStorageService.getString('worker_bio_$workerId')?.trim() ?? '';
+          final resolvedFbBio = fbCleanBio.isNotEmpty
+              ? fbCleanBio
+              : (fbCachedBio.isNotEmpty ? fbCachedBio : null);
+
+          final fbCompleted = fbStats.bookingsLoaded
+              ? (fbStats.completedJobsMap[workerId] ?? 0)
+              : ((json['completed_jobs'] as num?)?.toInt() ?? 0);
+          final fbDbRevCount = (fbExtra?['review_count'] as num?)?.toInt() ?? 0;
+          final fbRevCount = fbStats.reviewsLoaded
+              ? (fbStats.reviewsCountMap[workerId] ?? 0)
+              : fbDbRevCount;
+          final fbRating = fbStats.reviewsLoaded
+              ? (fbRevCount > 0 ? (fbStats.reviewsAvgMap[workerId] ?? 0.0) : 0.0)
+              : (fbRevCount > 0 ? ((json['rating'] as num?)?.toDouble() ?? 0.0) : 0.0);
+
           return WorkerProfile(
             id: json['id'],
             name: uData['full_name'] ?? 'Unknown',
             phone: uData['phone'] ?? 'Unknown',
+            email: resolvedFbEmail,
             skills: [pSkill],
             trade: resolvedTrade,
             primarySkill: pSkill,
             skillLevel: (json['skill_level'] as String?) ?? 'Skilled Artisan',
             experience: '${json['experience_years'] ?? 0} Years',
-            rating: (json['rating'] ?? 0).toDouble(),
-            completedJobs: json['completed_jobs'] ?? 0,
+            rating: fbRating,
+            reviewCount: fbRevCount,
+            completedJobs: fbCompleted,
             isVerified: status == VerificationStatus.approved,
             isAvailable: json['is_available'] ?? false,
             verificationStatus: status,
@@ -450,9 +533,12 @@ class SupabaseAdminRepository implements IAdminRepository {
             guildName: effectiveFedName,
             serviceLocation: json['location_tag'] ?? json['city'] ?? dist,
             serviceAreas: parsedAreas,
+            address: resolvedFbAddr,
             district: dist,
             state: st,
             city: effectiveCity,
+            pinCode: resolvedFbPin,
+            bio: resolvedFbBio,
             federationRefId: effectiveFedId,
             registeredAt: json['created_at'] != null ? DateTime.tryParse(json['created_at'].toString()) : null,
           );
@@ -506,6 +592,121 @@ class SupabaseAdminRepository implements IAdminRepository {
         return [];
       }
     }
+  }
+
+  Future<({
+    Map<String, Map<String, dynamic>> addressMap,
+    Map<String, int> completedJobsMap,
+    Map<String, int> reviewsCountMap,
+    Map<String, double> reviewsAvgMap,
+    Map<String, Map<String, dynamic>> extraWorkerColsMap,
+    bool bookingsLoaded,
+    bool reviewsLoaded,
+  })> _fetchWorkerLiveStatsAndAddresses(List<String> wIds) async {
+    final Map<String, Map<String, dynamic>> addressMap = {};
+    final Map<String, int> completedJobsMap = {};
+    final Map<String, int> reviewsCountMap = {};
+    final Map<String, double> reviewsAvgMap = {};
+    final Map<String, Map<String, dynamic>> extraWorkerColsMap = {};
+    bool bookingsLoaded = false;
+    bool reviewsLoaded = false;
+
+    if (wIds.isEmpty) {
+      return (
+        addressMap: addressMap,
+        completedJobsMap: completedJobsMap,
+        reviewsCountMap: reviewsCountMap,
+        reviewsAvgMap: reviewsAvgMap,
+        extraWorkerColsMap: extraWorkerColsMap,
+        bookingsLoaded: false,
+        reviewsLoaded: false,
+      );
+    }
+
+    try {
+      final addrRows = await _client
+          .from('addresses')
+          .select('user_id, address_line, city, state, postal_code, is_default')
+          .inFilter('user_id', wIds);
+      for (final a in (addrRows as List)) {
+        final uid = a['user_id']?.toString() ?? '';
+        if (uid.isEmpty) continue;
+        if (!addressMap.containsKey(uid) || a['is_default'] == true) {
+          addressMap[uid] = Map<String, dynamic>.from(a as Map);
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final bookingRows = await _client
+          .from('bookings')
+          .select('worker_id, status')
+          .inFilter('worker_id', wIds);
+      bookingsLoaded = true;
+      for (final b in (bookingRows as List)) {
+        final wid = b['worker_id']?.toString() ?? '';
+        if (wid.isEmpty) continue;
+        if ((b['status']?.toString() ?? '').trim().toUpperCase() == 'COMPLETED') {
+          completedJobsMap[wid] = (completedJobsMap[wid] ?? 0) + 1;
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final reviewRows = await _client
+          .from('reviews')
+          .select('worker_id, rating')
+          .inFilter('worker_id', wIds);
+      reviewsLoaded = true;
+      final sumMap = <String, int>{};
+      for (final r in (reviewRows as List)) {
+        final wid = r['worker_id']?.toString() ?? '';
+        if (wid.isEmpty) continue;
+        reviewsCountMap[wid] = (reviewsCountMap[wid] ?? 0) + 1;
+        sumMap[wid] = (sumMap[wid] ?? 0) + ((r['rating'] as num?)?.toInt() ?? 0);
+      }
+      for (final entry in reviewsCountMap.entries) {
+        if (entry.value > 0) {
+          reviewsAvgMap[entry.key] = double.parse(((sumMap[entry.key] ?? 0) / entry.value).toStringAsFixed(2));
+        }
+      }
+    } catch (_) {}
+
+    try {
+      final extraRows = await _client
+          .from('workers')
+          .select('id, review_count, residential_address')
+          .inFilter('id', wIds);
+      for (final er in (extraRows as List)) {
+        final wid = er['id']?.toString() ?? '';
+        if (wid.isNotEmpty) {
+          extraWorkerColsMap[wid] = Map<String, dynamic>.from(er as Map);
+        }
+      }
+    } catch (_) {
+      try {
+        final extraRows = await _client
+            .from('workers')
+            .select('id, review_count')
+            .inFilter('id', wIds);
+        for (final er in (extraRows as List)) {
+          final wid = er['id']?.toString() ?? '';
+          if (wid.isNotEmpty) {
+            extraWorkerColsMap[wid] = Map<String, dynamic>.from(er as Map);
+          }
+        }
+      } catch (_) {}
+    }
+
+    return (
+      addressMap: addressMap,
+      completedJobsMap: completedJobsMap,
+      reviewsCountMap: reviewsCountMap,
+      reviewsAvgMap: reviewsAvgMap,
+      extraWorkerColsMap: extraWorkerColsMap,
+      bookingsLoaded: bookingsLoaded,
+      reviewsLoaded: reviewsLoaded,
+    );
   }
 
   Future<void> _executeVerificationAction(String workerId, String action, String? remarks, String newWorkerStatus) async {
@@ -3218,6 +3419,10 @@ class SupabaseAdminRepository implements IAdminRepository {
       );
     }
 
+    if (current.isCashPayment) {
+      throw Exception('Cash-on-Service orders are collected directly by the worker — no escrow payout is released.');
+    }
+
     final federationFilter = await _getFederationFilter();
     if (federationFilter.isNotEmpty &&
         current.federationId != null &&
@@ -3291,6 +3496,37 @@ class SupabaseAdminRepository implements IAdminRepository {
       workerIfscCode: current.workerIfscCode,
       workerUpiId: current.workerUpiId,
     );
+  }
+
+  @override
+  Future<List<PaymentRecord>> releaseWeeklyEscrowBatch({
+    String? federationId,
+    String? batchUtrPrefix,
+  }) async {
+    final payments = await getPayments();
+    final eligible = payments.where((p) {
+      if (!p.isReadyForWeeklyEscrowRelease || !p.workerBankVerified) return false;
+      if (federationId != null && federationId.isNotEmpty && p.federationId != federationId) {
+        return false;
+      }
+      return true;
+    }).toList();
+
+    final released = <PaymentRecord>[];
+    final now = DateTime.now();
+    for (var i = 0; i < eligible.length; i++) {
+      final p = eligible[i];
+      final utr = (batchUtrPrefix != null && batchUtrPrefix.trim().length >= 4)
+          ? '${batchUtrPrefix.trim().toUpperCase()}${(i + 1).toString().padLeft(3, '0')}'
+          : p.generateWeeklyUtr(sequence: i + 1, timestamp: now);
+      final updated = await releasePaymentPayout(
+        paymentId: p.id,
+        utrNumber: utr,
+        transferId: p.allocatedTransferId,
+      );
+      released.add(updated);
+    }
+    return released;
   }
 
   @override

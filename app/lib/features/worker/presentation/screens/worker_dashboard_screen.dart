@@ -126,7 +126,9 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                   ],
                   _buildPerformanceGrid(
                     worker,
-                    completedJobsCount: completedJobs.length,
+                    completedJobsCount: worker.completedJobs > completedJobs.length
+                        ? worker.completedJobs
+                        : completedJobs.length,
                     activeQueueCount: activeRequests.length,
                   ),
                   const SizedBox(height: AppSpacing.spacingMd),
@@ -392,7 +394,9 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     const SizedBox(height: 6),
-                    Row(
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
                       children: [
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -406,35 +410,36 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                             children: [
                               Icon(Icons.verified, size: 13, color: AppColors.onTertiaryContainer),
                               SizedBox(width: 3),
-                              Text(
-                                'ITI Certified',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: AppColors.primary,
+                              Flexible(
+                                child: Text(
+                                  'ITI Certified',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.primary,
+                                  ),
                                 ),
                               ),
                             ],
                           ),
                         ),
-                        const SizedBox(width: 6),
-                        Flexible(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: AppColors.background,
-                              border: Border.all(color: AppColors.outlineVariant),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              'ID ${worker.formattedWorkerId}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.onSurfaceVariant,
-                              ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: AppColors.background,
+                            border: Border.all(color: AppColors.outlineVariant),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            'ID ${worker.formattedWorkerId}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.onSurfaceVariant,
                             ),
                           ),
                         ),
@@ -623,8 +628,11 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -637,19 +645,24 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                   children: [
                     const Icon(Icons.bolt, size: 14, color: AppColors.onWarningContainer),
                     const SizedBox(width: 4),
-                    Text(
-                      'URGENT DISPATCH • ${request.distanceKm}',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.onWarningContainer,
-                        letterSpacing: 0.2,
+                    Flexible(
+                      child: Text(
+                        'URGENT DISPATCH • ${request.distanceKm}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: AppColors.onWarningContainer,
+                          letterSpacing: 0.2,
+                        ),
                       ),
                     ),
                   ],
                 ),
               ),
               Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
                   const Icon(Icons.schedule, size: 13, color: AppColors.onSurfaceVariant),
                   const SizedBox(width: 4),
@@ -777,19 +790,26 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        const Icon(Icons.calendar_today, size: 13, color: AppColors.onSurfaceVariant),
-                        const SizedBox(width: 5),
-                        Text(
-                          '${request.date} • ${request.time}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppColors.onSurfaceVariant,
+                    Expanded(
+                      child: Row(
+                        children: [
+                          const Icon(Icons.calendar_today, size: 13, color: AppColors.onSurfaceVariant),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              '${request.date} • ${request.time}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: AppColors.onSurfaceVariant,
+                              ),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
+                    const SizedBox(width: 8),
                     const Text(
                       'Fixed Price',
                       style: TextStyle(
@@ -900,15 +920,20 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                       }
                     },
                     icon: const Icon(Icons.redo, size: 15, color: AppColors.onSurfaceVariant),
-                    label: Text(
-                      'Pass to Guild'.tr(),
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Pass to Guild'.tr(),
+                        maxLines: 1,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
                       ),
                     ),
                     style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                       side: const BorderSide(color: AppColors.outlineVariant),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       backgroundColor: Colors.white,
@@ -923,15 +948,20 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                   child: OutlinedButton.icon(
                     onPressed: () {},
                     icon: const Icon(Icons.call, size: 15, color: AppColors.onSurfaceVariant),
-                    label: const Text(
-                      'Call Society',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
+                    label: const FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Call Society',
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
                       ),
                     ),
                     style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
                       side: const BorderSide(color: AppColors.outlineVariant),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       backgroundColor: Colors.white,
@@ -1092,31 +1122,35 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text(
-                    mainValue,
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.primary,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                  if (subValue != null) ...[
-                    const SizedBox(width: 3),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
                     Text(
-                      subValue,
+                      mainValue,
                       style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.onSurfaceVariant,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.primary,
+                        letterSpacing: -0.5,
                       ),
                     ),
+                    if (subValue != null) ...[
+                      const SizedBox(width: 3),
+                      Text(
+                        subValue,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
               if (showProgress)
                 Container(
@@ -1280,6 +1314,9 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                 time: job.time,
                 service: '${job.serviceName} • ${job.customerLocation.split(',').first}',
                 amount: job.totalAmount.toInt().toString(),
+                settlementLabel: job.paymentMethod.trim().toUpperCase() == 'CASH'
+                    ? 'Cash Settled • Verified Job'
+                    : 'Escrow Payout • Verified Job',
               ),
             ),
           ),
@@ -1292,6 +1329,7 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
     required String time,
     required String service,
     required String amount,
+    String settlementLabel = 'Verified Job Settlement',
   }) {
     return Container(
       padding: const EdgeInsets.all(12),
@@ -1325,12 +1363,16 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
               children: [
                 Row(
                   children: [
-                    Text(
-                      customerName,
-                      style: const TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.primary,
+                    Flexible(
+                      child: Text(
+                        customerName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.primary,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 6),
@@ -1354,13 +1396,13 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 const SizedBox(height: 4),
-                const Row(
+                Row(
                   children: [
-                    Icon(Icons.bolt, size: 12, color: AppColors.onTertiaryContainer),
-                    SizedBox(width: 2),
+                    const Icon(Icons.bolt, size: 12, color: AppColors.onTertiaryContainer),
+                    const SizedBox(width: 2),
                     Text(
-                      'Instant UPI • ★ 5.0',
-                      style: TextStyle(
+                      settlementLabel,
+                      style: const TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
                         color: AppColors.onTertiaryContainer,

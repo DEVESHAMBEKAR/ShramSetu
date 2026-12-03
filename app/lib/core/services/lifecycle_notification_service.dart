@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/app_config.dart';
 import '../config/dependency_injection.dart';
 import '../models/notification_preferences.dart';
+import '../utils/order_id_formatter.dart';
 import 'local_storage_service.dart';
 
 /// Unified multi-channel lifecycle alert orchestrator for ShramSetu:
@@ -334,6 +335,18 @@ class LifecycleNotificationService {
     bool triggerLocalPhoneTrayIfCurrentUser = false,
     bool force = false,
   }) async {
+    final normalizedEvent = eventType.trim().toLowerCase();
+    final normalizedStage = stageLabel.trim().toLowerCase();
+    // Never send email/phone/push alerts merely for login OTP verification.
+    if (normalizedEvent == 'login_otp_verified' ||
+        normalizedEvent == 'otp_verified' ||
+        normalizedEvent == 'phone_verified' ||
+        normalizedEvent == 'email_verified' ||
+        normalizedStage == 'phone verified' ||
+        normalizedStage == 'email verified') {
+      return;
+    }
+
     NotificationPreferences currentPrefs = preferencesNotifier.value;
     if (recipientUserId.isNotEmpty) {
       final cachedRaw = LocalStorageService.getString(_prefsCacheKey(recipientUserId));
@@ -644,7 +657,7 @@ class LifecycleNotificationService {
     String? otp,
     String? customerLocation,
   }) async {
-    final shortId = bookingId.length > 8 ? bookingId.substring(0, 8).toUpperCase() : bookingId;
+    final shortId = OrderIdFormatter.format(bookingId);
 
     // 1. Notify Customer (Order Placed Confirmation)
     await dispatchLifecycleEvent(
@@ -710,7 +723,7 @@ class LifecycleNotificationService {
     String? note,
   }) async {
     final normalized = statusKey.toLowerCase();
-    final shortId = bookingId.length > 8 ? bookingId.substring(0, 8).toUpperCase() : bookingId;
+    final shortId = OrderIdFormatter.format(bookingId);
     final artisan = (workerName != null && workerName.isNotEmpty) ? workerName : 'Your ShramSetu Partner';
 
     String stageKey = LifecycleStageKey.bookingStages;
@@ -825,32 +838,5 @@ class LifecycleNotificationService {
         triggerLocalPhoneTrayIfCurrentUser: true,
       );
     }
-  }
-
-  /// Trigger a test Email + Phone notification directly from Settings UI.
-  Future<void> sendTestNotification({
-    required String userId,
-    required String fullName,
-    String? email,
-    String? phone,
-  }) async {
-    await dispatchLifecycleEvent(
-      recipientUserId: userId,
-      eventType: 'test_notification',
-      stageKey: LifecycleStageKey.bookingStages,
-      stageLabel: 'Test Alert',
-      title: 'ShramSetu Test Email & Phone Alert',
-      body: 'Your ShramSetu multi-channel Email and Phone Notification alerts are active and working properly.',
-      recipientEmail: email,
-      recipientPhone: phone,
-      recipientName: fullName,
-      details: [
-        {'label': 'Status', 'value': 'Verified Active'},
-        if (email != null && email.isNotEmpty) {'label': 'Email', 'value': email},
-        if (phone != null && phone.isNotEmpty) {'label': 'Phone', 'value': phone},
-      ],
-      force: false,
-      triggerLocalPhoneTrayIfCurrentUser: true,
-    );
   }
 }

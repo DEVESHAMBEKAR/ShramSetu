@@ -4,6 +4,7 @@ import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/utils/order_id_formatter.dart';
 import '../../data/models/admin_models.dart';
 
 class AdminPaymentsScreen extends StatefulWidget {
@@ -16,8 +17,10 @@ class AdminPaymentsScreen extends StatefulWidget {
 
 class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
   late Future<List<PaymentRecord>> _paymentsFuture;
-  String _statusFilter = 'ALL'; // 'ALL', 'PENDING_RELEASE', 'RELEASED'
+  List<PaymentRecord>? _cachedPayments;
+  String _statusFilter = 'ALL'; // 'ALL', 'PENDING_RELEASE', 'RELEASED', 'CASH'
   String _searchQuery = '';
+  bool _isBatchReleasing = false;
   final TextEditingController _searchCtrl = TextEditingController();
 
   @override
@@ -65,12 +68,145 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
     }
   }
 
+  Future<void> _releaseSingleOneClick(PaymentRecord payment) async {
+    if (payment.isCashPayment) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFFE65100),
+          content: Text('Cash payment collected on site — no Gateway escrow release allowed.'),
+        ),
+      );
+      return;
+    }
+    if (!payment.workerBankVerified) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          backgroundColor: Color(0xFFE65100),
+          content: Text('Worker bank account & passbook must be verified before releasing payout.'),
+        ),
+      );
+      return;
+    }
+    final generatedUtr = payment.generateWeeklyUtr(sequence: 1);
+    try {
+      final updated = await DI.adminRepo.releasePaymentPayout(
+        paymentId: payment.id,
+        transferId: payment.allocatedTransferId,
+        utrNumber: generatedUtr,
+      );
+      if (!mounted) return;
+      _refreshData();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: const Color(0xFF2E7D32),
+          content: Text(
+            '1-Click Weekly Release complete • ${updated.workerName} • UTR: ${updated.utrNumber}',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(backgroundColor: AppColors.error, content: Text('Weekly release failed: $e')),
+      );
+    }
+  }
+
+  Future<void> _releaseWeeklyBatchOneClick(List<PaymentRecord> eligible) async {
+    if (_isBatchReleasing || eligible.isEmpty) return;
+    setState(() => _isBatchReleasing = true);
+    try {
+      final released = await DI.adminRepo.releaseWeeklyEscrowBatch();
+      if (!mounted) return;
+      _refreshData();
+      if (released.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            backgroundColor: Color(0xFFE65100),
+            content: Text('No bank-verified Gateway escrow payouts eligible for weekly release.'),
+          ),
+        );
+        return;
+      }
+      final totalAmount = released.fold<double>(0.0, (s, p) => s + p.amount);
+      if (mounted) setState(() => _isBatchReleasing = false);
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.check_circle, color: Color(0xFF2E7D32)),
+              SizedBox(width: 8),
+              Expanded(child: Text('Weekly Gateway Payouts Released')),
+            ],
+          ),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Released ${released.length} verified Gateway escrow ${released.length == 1 ? 'payout' : 'payouts'} totalling ₹${totalAmount.toStringAsFixed(0)}:',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 10),
+                  ...released.map(
+                    (p) => Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE8F5E9),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFF81C784)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${p.workerName} • ₹${p.amount.toStringAsFixed(0)}',
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1B5E20)),
+                          ),
+                          const SizedBox(height: 2),
+                          Text('Transfer ID: ${p.allocatedTransferId}', style: const TextStyle(fontSize: 11, color: Color(0xFF2E7D32))),
+                          Text('UTR: ${p.utrNumber ?? '-'}', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: AppColors.primary)),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx),
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2E7D32), foregroundColor: Colors.white),
+              child: const Text('Done'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(backgroundColor: AppColors.error, content: Text('Weekly batch release failed: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _isBatchReleasing = false);
+    }
+  }
+
   List<PaymentRecord> _applyFilters(List<PaymentRecord> payments) {
     return payments.where((p) {
-      if (_statusFilter == 'PENDING_RELEASE' && (p.isPayoutReleased || p.status != PaymentStatus.paid)) {
+      if (_statusFilter == 'PENDING_RELEASE' && !p.isReadyForWeeklyEscrowRelease) {
         return false;
       }
-      if (_statusFilter == 'RELEASED' && !p.isPayoutReleased) {
+      if (_statusFilter == 'RELEASED' && !(p.isGatewayEscrow && p.isPayoutReleased)) {
+        return false;
+      }
+      if (_statusFilter == 'CASH' && !p.isCashPayment) {
         return false;
       }
       if (_searchQuery.trim().isNotEmpty) {
@@ -91,11 +227,15 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
   Widget build(BuildContext context) {
     return FutureBuilder<List<PaymentRecord>>(
       future: _paymentsFuture,
+      initialData: _cachedPayments,
       builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.waiting) {
+        if (snapshot.hasData) {
+          _cachedPayments = snapshot.data;
+        }
+        if (snapshot.connectionState == ConnectionState.waiting && _cachedPayments == null) {
           return const Scaffold(body: Center(child: CircularProgressIndicator()));
         }
-        if (snapshot.hasError) {
+        if (snapshot.hasError && _cachedPayments == null) {
           return Scaffold(
             body: Center(
               child: Column(
@@ -110,10 +250,14 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
           );
         }
 
-        final allPayments = snapshot.data ?? [];
+        final allPayments = snapshot.data ?? _cachedPayments ?? [];
         final filtered = _applyFilters(allPayments);
-        final readyCount = allPayments.where((p) => p.status == PaymentStatus.paid && !p.isPayoutReleased).length;
-        final releasedCount = allPayments.where((p) => p.isPayoutReleased).length;
+        final readyGateway = allPayments.where((p) => p.isReadyForWeeklyEscrowRelease).toList();
+        final verifiedReadyGateway = readyGateway.where((p) => p.workerBankVerified).toList();
+        final readyCount = readyGateway.length;
+        final releasedCount = allPayments.where((p) => p.isGatewayEscrow && p.isPayoutReleased).length;
+        final cashCount = allPayments.where((p) => p.isCashPayment).length;
+        final weeklyReadyTotal = verifiedReadyGateway.fold<double>(0.0, (s, p) => s + p.amount);
 
         return Scaffold(
           backgroundColor: AppColors.background,
@@ -162,12 +306,71 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
                         children: [
                           _buildFilterChip('ALL', 'All (${allPayments.length})'),
                           const SizedBox(width: 8),
-                          _buildFilterChip('PENDING_RELEASE', 'Pending Release ($readyCount)'),
+                          _buildFilterChip('PENDING_RELEASE', 'Pending Weekly ($readyCount)'),
                           const SizedBox(width: 8),
                           _buildFilterChip('RELEASED', 'Released w/ UTR ($releasedCount)'),
+                          if (cashCount > 0) ...[
+                            const SizedBox(width: 8),
+                            _buildFilterChip('CASH', 'Cash Settled ($cashCount)'),
+                          ],
                         ],
                       ),
                     ),
+                    if (verifiedReadyGateway.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE8F5E9),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: const Color(0xFF81C784)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Weekly Gateway Settlement • ${verifiedReadyGateway.length} verified ${verifiedReadyGateway.length == 1 ? 'payout' : 'payouts'} (₹${weeklyReadyTotal.toStringAsFixed(0)})',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF1B5E20),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            const Text(
+                              'Only main gateway payments are queued here. Cash orders are settled on site and excluded.',
+                              style: TextStyle(fontSize: 11, color: Color(0xFF2E7D32)),
+                            ),
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                onPressed: _isBatchReleasing
+                                    ? null
+                                    : () => _releaseWeeklyBatchOneClick(verifiedReadyGateway),
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF1B5E20),
+                                  foregroundColor: Colors.white,
+                                ),
+                                icon: _isBatchReleasing
+                                    ? const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      )
+                                    : const Icon(Icons.flash_on_outlined, size: 16),
+                                label: Text(
+                                  _isBatchReleasing
+                                      ? 'Releasing Weekly Batch...'
+                                      : 'Release Weekly Escrow (1-Click UTR)',
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -215,8 +418,8 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
   }
 
   Widget _buildPaymentCard(PaymentRecord payment) {
-    final bookingShort = payment.bookingId.length >= 8 ? payment.bookingId.substring(0, 8) : payment.bookingId;
-    final canRelease = payment.status == PaymentStatus.paid;
+    final formattedBookingId = OrderIdFormatter.display(payment.bookingId);
+    final canRelease = payment.isGatewayEscrow && payment.status == PaymentStatus.paid;
 
     return Container(
       margin: const EdgeInsets.only(bottom: AppSpacing.spacingSm),
@@ -252,7 +455,7 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
             children: [
               Expanded(
                 child: Text(
-                  'Booking: $bookingShort…',
+                  'Order $formattedBookingId',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppTypography.titleMd.copyWith(color: AppColors.primary),
@@ -321,30 +524,67 @@ class _AdminPaymentsScreenState extends State<AdminPaymentsScreen> {
               Text(payment.date.toString().substring(0, 16), style: AppTypography.labelSm.copyWith(color: AppColors.outline)),
             ],
           ),
-          if (canRelease) ...[
+          if (payment.isCashPayment) ...[
             const SizedBox(height: 10),
-            SizedBox(
+            Container(
               width: double.infinity,
-              child: payment.isPayoutReleased
-                  ? OutlinedButton.icon(
-                      onPressed: () => _showReleasePayoutDialog(payment),
-                      icon: const Icon(Icons.edit_outlined, size: 16),
-                      label: const Text('Update UTR Number'),
-                    )
-                  : ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: payment.workerBankVerified ? const Color(0xFF2E7D32) : Colors.grey.shade600,
-                        foregroundColor: Colors.white,
-                      ),
-                      onPressed: () => _showReleasePayoutDialog(payment),
-                      icon: const Icon(Icons.account_balance_wallet_outlined, size: 16),
-                      label: Text(
-                        payment.workerBankVerified
-                            ? 'Release Payment & Enter UTR'
-                            : 'Bank Passbook Unverified',
-                      ),
-                    ),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF3E0),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFFFB74D)),
+              ),
+              child: const Text(
+                'Cash Collected On Site • No Gateway Escrow Payout Released',
+                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: Color(0xFFE65100)),
+              ),
             ),
+          ] else if (canRelease) ...[
+            const SizedBox(height: 10),
+            if (payment.isPayoutReleased)
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: () => _showReleasePayoutDialog(payment),
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label: const Text('Update UTR Number'),
+                ),
+              )
+            else ...[
+              if (payment.workerBankVerified) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF1B5E20),
+                      foregroundColor: Colors.white,
+                    ),
+                    onPressed: () => _releaseSingleOneClick(payment),
+                    icon: const Icon(Icons.flash_on_outlined, size: 16),
+                    label: Text('1-Click Release (${payment.generateWeeklyUtr()})'),
+                  ),
+                ),
+                const SizedBox(height: 6),
+              ],
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: payment.workerBankVerified ? const Color(0xFF2E7D32) : Colors.grey.shade700,
+                    side: BorderSide(
+                      color: payment.workerBankVerified ? const Color(0xFF2E7D32) : Colors.grey.shade400,
+                    ),
+                  ),
+                  onPressed: () => _showReleasePayoutDialog(payment),
+                  icon: const Icon(Icons.account_balance_wallet_outlined, size: 16),
+                  label: Text(
+                    payment.workerBankVerified
+                        ? 'Release Payment & Enter UTR'
+                        : 'Bank Passbook Unverified',
+                  ),
+                ),
+              ),
+            ],
           ],
         ],
       ),
