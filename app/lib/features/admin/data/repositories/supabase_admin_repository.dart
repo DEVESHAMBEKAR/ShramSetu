@@ -9,6 +9,7 @@ import '../models/admin_models.dart';
 import '../../../../core/models/insurance_models.dart';
 import '../../../../core/models/federation_models.dart';
 import '../../../../core/services/audit_log_service.dart';
+import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/shared_booking_store.dart';
 import '../../../../core/config/app_config.dart';
 import '../../../worker/data/models/worker_models.dart';
@@ -531,6 +532,7 @@ class SupabaseAdminRepository implements IAdminRepository {
         'p_action': action,
         'p_remarks': remarks,
       });
+      await _notifyWorkerVerificationLifecycle(workerId, action, remarks);
       return;
     } catch (_) {}
 
@@ -636,6 +638,55 @@ class SupabaseAdminRepository implements IAdminRepository {
       newStatus: newWorkerStatus,
       remarks: remarks,
     );
+
+    await _notifyWorkerVerificationLifecycle(workerId, action, remarks);
+  }
+
+  Future<void> _notifyWorkerVerificationLifecycle(
+    String workerId,
+    String action,
+    String? remarks,
+  ) async {
+    try {
+      String workerName = 'Partner';
+      String? email;
+      String? phone;
+      String? workerCode;
+      try {
+        final userRow = await _client
+            .from('users')
+            .select('full_name, email, phone')
+            .eq('id', workerId)
+            .maybeSingle();
+        if (userRow != null) {
+          workerName = (userRow['full_name'] as String?)?.trim().isNotEmpty == true
+              ? (userRow['full_name'] as String).trim()
+              : workerName;
+          email = userRow['email']?.toString();
+          phone = userRow['phone']?.toString();
+        }
+        final wRow = await _client
+            .from('workers')
+            .select('worker_code, membership_id')
+            .eq('id', workerId)
+            .maybeSingle();
+        if (wRow != null) {
+          workerCode = (wRow['worker_code'] ?? wRow['membership_id'])?.toString();
+        }
+      } catch (_) {}
+
+      await LifecycleNotificationService.instance.notifyWorkerApprovalStage(
+        workerId: workerId,
+        workerName: workerName,
+        action: action,
+        remarks: remarks,
+        workerCode: workerCode,
+        email: email,
+        phone: phone,
+      );
+    } catch (e) {
+      debugPrint('[SupabaseAdminRepo] Verification lifecycle alert note: $e');
+    }
   }
 
   @override
@@ -729,6 +780,26 @@ class SupabaseAdminRepository implements IAdminRepository {
       status: normalized,
       remarks: cleanRemarks,
     );
+
+    try {
+      await LifecycleNotificationService.instance.notifyApprovalEvent(
+        recipientUserId: workerId,
+        recipientName: 'ShramSetu Partner',
+        stageLabel: isApproved ? 'Bank Approved' : 'Bank $normalized',
+        title: isApproved
+            ? 'Bank Account & Passbook Verified'
+            : 'Bank Verification Update ($normalized)',
+        body: isApproved
+            ? 'Your bank account and passbook have been verified by the Federation Administrator. Payouts are enabled.'
+            : 'Bank verification status updated to $normalized.${cleanRemarks != null && cleanRemarks.isNotEmpty ? ' Remarks: $cleanRemarks' : ''}',
+        details: [
+          {'label': 'Bank Status', 'value': normalized},
+          if (cleanRemarks != null && cleanRemarks.isNotEmpty)
+            {'label': 'Admin Remarks', 'value': cleanRemarks},
+        ],
+        data: {'workerId': workerId, 'bankVerificationStatus': normalized},
+      );
+    } catch (_) {}
 
     // Audit trail entry
     try {
@@ -2381,6 +2452,21 @@ class SupabaseAdminRepository implements IAdminRepository {
       reason: effectiveRemarks,
     );
 
+    try {
+      await LifecycleNotificationService.instance.notifyApprovalEvent(
+        recipientUserId: workerId,
+        recipientName: 'ShramSetu Partner',
+        stageLabel: 'Insurance Active',
+        title: 'Group Insurance Policy Issued ($policyNumber)',
+        body: 'Your ShramSetu Cooperative Welfare Group Insurance (Policy $policyNumber) is approved and active.',
+        details: [
+          {'label': 'Policy Number', 'value': policyNumber},
+          {'label': 'Serial', 'value': '#$serial'},
+        ],
+        data: {'workerId': workerId, 'policyNumber': policyNumber},
+      );
+    } catch (_) {}
+
     return WorkerInsuranceModel.fromJson(updatedRow).copyWith(
       claimSupportPhone: '1800-266-9090',
       claimInstructions: 'In case of workplace injury or hospitalization, notify your local federation secretary within 48 hours with hospital discharge summary.',
@@ -2411,6 +2497,16 @@ class SupabaseAdminRepository implements IAdminRepository {
       newValue: {'worker_id': workerId, 'status': 'CANCELLED'},
       reason: effectiveRemarks,
     );
+    try {
+      await LifecycleNotificationService.instance.notifyApprovalEvent(
+        recipientUserId: workerId,
+        recipientName: 'ShramSetu Partner',
+        stageLabel: 'Insurance Cancelled',
+        title: 'Group Insurance Policy Cancelled',
+        body: 'Your group insurance coverage has been cancelled by administrator. Reason: $effectiveRemarks',
+        data: {'workerId': workerId, 'insuranceStatus': 'CANCELLED'},
+      );
+    } catch (_) {}
     return WorkerInsuranceModel.fromJson(updatedRow);
   }
 
@@ -2459,6 +2555,16 @@ class SupabaseAdminRepository implements IAdminRepository {
       },
       reason: effectiveRemarks,
     );
+    try {
+      await LifecycleNotificationService.instance.notifyApprovalEvent(
+        recipientUserId: workerId,
+        recipientName: 'ShramSetu Partner',
+        stageLabel: 'Insurance Restarted',
+        title: 'Group Insurance Policy Restarted ($policyNumber)',
+        body: 'Your ShramSetu Cooperative Welfare Insurance ($policyNumber) has been restarted and is active.',
+        data: {'workerId': workerId, 'policyNumber': policyNumber},
+      );
+    } catch (_) {}
     return WorkerInsuranceModel.fromJson(updatedRow);
   }
 
@@ -2486,6 +2592,16 @@ class SupabaseAdminRepository implements IAdminRepository {
       newValue: {'worker_id': workerId, 'status': 'SUSPENDED', 'verification_status': 'REJECTED'},
       reason: effectiveRemarks,
     );
+    try {
+      await LifecycleNotificationService.instance.notifyApprovalEvent(
+        recipientUserId: workerId,
+        recipientName: 'ShramSetu Partner',
+        stageLabel: 'Insurance Rejected',
+        title: 'Insurance Application Update',
+        body: 'Your group insurance application was not approved. Remarks: $effectiveRemarks',
+        data: {'workerId': workerId, 'insuranceStatus': 'REJECTED'},
+      );
+    } catch (_) {}
     return WorkerInsuranceModel.fromJson(updatedRow);
   }
 

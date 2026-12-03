@@ -7,12 +7,15 @@ import 'worker_job_requests_screen.dart';
 import 'worker_earnings_screen.dart';
 import 'worker_profile_settings_screen.dart';
 import 'worker_under_verification_screen.dart';
+import '../widgets/worker_active_order_overlay_widget.dart';
 import '../widgets/worker_bank_update_dialog.dart';
 import '../../data/models/worker_models.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
+import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/local_storage_service.dart';
+import '../../../../core/services/worker_active_order_overlay_service.dart';
 
 class WorkerMainLayout extends StatefulWidget {
   const WorkerMainLayout({super.key});
@@ -41,6 +44,7 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
 
   @override
   void dispose() {
+    WorkerActiveOrderOverlayService.instance.stopMonitoring();
     LiveLocationTrackingService.instance.stopWorkerTracking();
     super.dispose();
   }
@@ -98,6 +102,11 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
           _isLoadingProfile = false;
         });
         _syncPortalLiveTracking(profile);
+        LifecycleNotificationService.instance
+            .startRealtimePhoneNotificationListener(profile.id);
+        if (profile.verificationStatus == VerificationStatus.approved) {
+          WorkerActiveOrderOverlayService.instance.startMonitoring(profile.id);
+        }
         if (profile.requiresBankVerificationForWork && !_bankPopupShownThisSession) {
           _bankPopupShownThisSession = true;
           WidgetsBinding.instance.addPostFrameCallback((_) => _openBankPopup(profile));
@@ -160,7 +169,14 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
             body: Row(
               children: [
                 _buildDesktopSidebar(needsBankSetup: needsBankSetup),
-                Expanded(child: screens[effectiveIndex]),
+                Expanded(
+                  child: Column(
+                    children: [
+                      Expanded(child: screens[effectiveIndex]),
+                      const WorkerActiveOrderOverlayWidget(),
+                    ],
+                  ),
+                ),
               ],
             ),
           );
@@ -168,7 +184,12 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
 
         return Scaffold(
           backgroundColor: AppColors.background,
-          body: screens[effectiveIndex],
+          body: Column(
+            children: [
+              Expanded(child: screens[effectiveIndex]),
+              const WorkerActiveOrderOverlayWidget(),
+            ],
+          ),
           bottomNavigationBar: Container(
             decoration: BoxDecoration(
               color: Colors.white.withValues(alpha: 0.98),

@@ -18,6 +18,7 @@ import '../../../../shared/widgets/document_viewer/document_viewer_modal.dart';
 import '../widgets/worker_bank_update_dialog.dart';
 import '../widgets/worker_id_card_widget.dart';
 import '../../../../core/services/worker_photo_crop_service.dart';
+import '../../../../shared/widgets/notification_preferences_sheet.dart';
 
 class _ProfileAreaSuggestion {
   final String name;
@@ -348,6 +349,27 @@ class _WorkerProfileSettingsScreenState extends State<WorkerProfileSettingsScree
             ),
             trailing: const Icon(Icons.chevron_right, color: AppColors.outline),
             onTap: () => _showUpdateLocationSheet(worker),
+          ),
+          const Divider(height: 1, indent: 56),
+          ListTile(
+            leading: const Icon(Icons.notifications_active_outlined, color: Color(0xFFF58220)),
+            title: Text(
+              'Email, Phone SMS & Overlay Alerts',
+              style: AppTypography.bodyMd.copyWith(fontWeight: FontWeight.bold),
+            ),
+            subtitle: Text(
+              'Enable Email, Phone SMS per stage & background floating order popup',
+              style: AppTypography.bodySm.copyWith(color: AppColors.onSurfaceVariant),
+            ),
+            trailing: const Icon(Icons.chevron_right, color: AppColors.outline),
+            onTap: () => showNotificationPreferencesSheet(
+              context,
+              userId: worker.id,
+              fullName: worker.name,
+              email: worker.email,
+              phone: worker.phone,
+              isWorker: true,
+            ),
           ),
         ],
       ),

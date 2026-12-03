@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../../features/worker/data/models/worker_models.dart';
 import '../config/dependency_injection.dart';
 import '../config/app_config.dart';
+import 'lifecycle_notification_service.dart';
 import 'local_storage_service.dart';
 
 /// Single source of truth for mock & demo booking state across Customer, Worker, and Admin.
@@ -207,14 +208,21 @@ class SharedBookingStore {
     _bookings.insert(0, bookingMap);
     _changeController.add(null);
 
-    // Notify Worker
+    // Notify both Customer & Worker via multi-channel LifecycleNotificationService
     try {
-      DI.notificationRepo.sendPushNotification(
-        recipientUserId: workerId,
-        type: 'booking_requested',
-        title: 'New Service Request',
-        body: 'You have a new booking request for $scheduledDate at $scheduledTime.',
-        data: {'bookingId': newId, 'status': 'pending'},
+      LifecycleNotificationService.instance.notifyOrderPlaced(
+        bookingId: newId,
+        customerId: effectiveCustomerId,
+        customerName: effectiveCustomerName,
+        customerPhone: customerPhone,
+        workerId: workerId,
+        workerName: workerName,
+        serviceName: serviceName,
+        scheduledDate: scheduledDate,
+        scheduledTime: scheduledTime,
+        amount: amount,
+        otp: generatedOtp,
+        customerLocation: customerLocation,
       );
     } catch (_) {}
 
@@ -295,16 +303,19 @@ class SharedBookingStore {
       _bookings[index]['cancelled_at'] = DateTime.now().toIso8601String();
       _changeController.add(null);
 
-      // Notify Worker
-      final workerId = _bookings[index]['worker_id'] as String?;
-      if (workerId != null) {
+      // Notify Customer & Worker
+      final workerId = _bookings[index]['worker_id'] as String? ?? '';
+      final custId = _bookings[index]['customer_id'] as String? ?? '';
+      final sName = _bookings[index]['service_name']?.toString() ?? 'Service';
+      if (workerId.isNotEmpty || custId.isNotEmpty) {
         try {
-          DI.notificationRepo.sendPushNotification(
-            recipientUserId: workerId,
-            type: 'booking_status',
-            title: 'Booking Cancelled',
-            body: 'Customer cancelled the booking: ${reason ?? "No reason specified"}',
-            data: {'bookingId': bookingId, 'status': 'cancelled'},
+          LifecycleNotificationService.instance.notifyBookingStageChanged(
+            bookingId: bookingId,
+            statusKey: 'cancelled',
+            serviceName: sName,
+            customerId: custId,
+            workerId: workerId,
+            note: reason,
           );
         } catch (_) {}
       }
@@ -331,16 +342,19 @@ class SharedBookingStore {
       }
       _changeController.add(null);
 
-      // Notify Worker
-      final workerId = _bookings[index]['worker_id'] as String?;
-      if (workerId != null) {
+      // Notify Customer & Worker
+      final workerId = _bookings[index]['worker_id'] as String? ?? '';
+      final custId = _bookings[index]['customer_id'] as String? ?? '';
+      final sName = _bookings[index]['service_name']?.toString() ?? 'Service';
+      if (workerId.isNotEmpty || custId.isNotEmpty) {
         try {
-          DI.notificationRepo.sendPushNotification(
-            recipientUserId: workerId,
-            type: 'booking_rescheduled',
-            title: 'Booking Rescheduled',
-            body: 'Customer has rescheduled booking to $newDate at $newTime.',
-            data: {'bookingId': bookingId, 'status': _bookings[index]['status']},
+          LifecycleNotificationService.instance.notifyBookingStageChanged(
+            bookingId: bookingId,
+            statusKey: 'rescheduled',
+            serviceName: sName,
+            customerId: custId,
+            workerId: workerId,
+            note: 'Updated schedule: $newDate at $newTime.',
           );
         } catch (_) {}
       }
@@ -483,17 +497,28 @@ class SharedBookingStore {
 
     _changeController.add(null);
 
-    // Send push notification to customer
+    // Send stage-specific lifecycle alerts to customer & worker when running locally/mock
     final targetIndex = index != -1 ? index : (_bookings.length - 1);
-    final customerId = _bookings[targetIndex]['customer_id'] as String?;
-    if (customerId != null) {
+    final row = _bookings[targetIndex];
+    final customerId = row['customer_id'] as String? ?? '';
+    final workerId = row['worker_id'] as String? ?? '';
+    final sName = row['service_name']?.toString() ??
+        (row['services'] is Map ? (row['services'] as Map)['name']?.toString() : null) ??
+        'your service';
+    final wName = row['worker_name']?.toString();
+    final cName = row['customer_name']?.toString();
+    final amountVal = (row['base_amount'] is num) ? (row['base_amount'] as num).toDouble() : null;
+    if (AppConfig.useMockData && (customerId.isNotEmpty || workerId.isNotEmpty)) {
       try {
-        DI.notificationRepo.sendPushNotification(
-          recipientUserId: customerId,
-          type: 'booking_status',
-          title: 'Booking Status: ${newStatus.label}',
-          body: 'Your artisan is now ${newStatus.label.toLowerCase()}.',
-          data: {'bookingId': bookingId, 'status': newStatus.toDbString()},
+        LifecycleNotificationService.instance.notifyBookingStageChanged(
+          bookingId: bookingId,
+          statusKey: newStatus.toDbString(),
+          serviceName: sName,
+          customerId: customerId,
+          customerName: cName,
+          workerId: workerId,
+          workerName: wName,
+          amount: amountVal,
         );
       } catch (_) {}
     }

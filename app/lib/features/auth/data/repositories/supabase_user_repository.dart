@@ -8,6 +8,7 @@ import '../../../../features/customer/data/models/customer_profile.dart';
 import '../../../../core/utils/phone_number_util.dart';
 import '../../../../core/utils/uuid_util.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
+import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 
 class SupabaseUserRepository implements IUserRepository {
@@ -802,6 +803,21 @@ class SupabaseUserRepository implements IUserRepository {
       federationId: fid,
     );
     _cacheCustomerProfile(cachedProf);
+
+    final isPlaceholderName = cleanName.isEmpty ||
+        cleanName.startsWith('User ') ||
+        RegExp(r'^\+?\d{10,13}$').hasMatch(cleanName);
+    if (!isPlaceholderName) {
+      try {
+        await LifecycleNotificationService.instance.notifyAccountCreated(
+          userId: effectiveUserId,
+          fullName: cleanName,
+          role: 'CUSTOMER',
+          email: (cleanEmail != null && !_isSyntheticBridgeEmail(cleanEmail)) ? cleanEmail : null,
+          phone: cleanPhone.isNotEmpty ? cleanPhone : phone,
+        );
+      } catch (_) {}
+    }
   }
 
   @override
@@ -1551,6 +1567,20 @@ class SupabaseUserRepository implements IUserRepository {
         );
       } catch (_) {}
     }
+
+    try {
+      await LifecycleNotificationService.instance.notifyApprovalEvent(
+        recipientUserId: userId,
+        recipientName: currentUser?.userMetadata?['full_name']?.toString() ?? 'Member',
+        stageLabel: 'Email Verified',
+        title: 'Primary Email Verified',
+        body: 'Your email address $cleanEmail is now verified and active for ShramSetu alerts and receipts.',
+        email: cleanEmail,
+        details: [
+          {'label': 'Verified Email', 'value': cleanEmail},
+        ],
+      );
+    } catch (_) {}
   }
 
   @override
@@ -1584,5 +1614,19 @@ class SupabaseUserRepository implements IUserRepository {
         }).eq('id', userId);
       } catch (_) {}
     }
+
+    try {
+      await LifecycleNotificationService.instance.notifyApprovalEvent(
+        recipientUserId: userId,
+        recipientName: _client.auth.currentUser?.userMetadata?['full_name']?.toString() ?? 'Member',
+        stageLabel: 'Phone Verified',
+        title: 'Mobile Number Verified',
+        body: 'Your mobile number $effectivePhone is verified and enabled for ShramSetu phone alerts.',
+        phone: effectivePhone,
+        details: [
+          {'label': 'Verified Phone', 'value': effectivePhone},
+        ],
+      );
+    } catch (_) {}
   }
 }

@@ -1,5 +1,206 @@
 package com.example.app
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity()
+class MainActivity : FlutterActivity() {
+
+    private var overlayChannel: MethodChannel? = null
+    private var notifChannel: MethodChannel? = null
+    private var pendingLaunchBookingId: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        captureBookingIntent(intent)
+        ensureDeviceNotificationChannels()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureBookingIntent(intent)
+        val bookingId = pendingLaunchBookingId
+        if (!bookingId.isNullOrEmpty()) {
+            overlayChannel?.invokeMethod("onOverlayBookingTapped", mapOf("bookingId" to bookingId))
+        }
+    }
+
+    private fun captureBookingIntent(intent: Intent?) {
+        val bid = intent?.getStringExtra(WorkerActiveOrderOverlayService.EXTRA_BOOKING_ID)
+        if (!bid.isNullOrEmpty()) {
+            pendingLaunchBookingId = bid
+        }
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+
+        overlayChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.shramsetu/worker_overlay"
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "canDrawOverlays" -> {
+                        val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            Settings.canDrawOverlays(this)
+                        } else {
+                            true
+                        }
+                        result.success(granted)
+                    }
+                    "requestOverlayPermission" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+                            val intent = Intent(
+                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:$packageName")
+                            ).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(intent)
+                        }
+                        result.success(true)
+                    }
+                    "showOverlay" -> {
+                        val bookingId = call.argument<String>("bookingId") ?: ""
+                        val serviceName = call.argument<String>("serviceName") ?: "Active Service"
+                        val customerName = call.argument<String>("customerName") ?: "Customer"
+                        val location = call.argument<String>("location") ?: "Service Location"
+                        val statusLabel = call.argument<String>("statusLabel") ?: "ACTIVE ORDER"
+                        val amountText = call.argument<String>("amountText") ?: ""
+                        val showFloating = call.argument<Boolean>("showFloating") ?: true
+
+                        val serviceIntent = Intent(this, WorkerActiveOrderOverlayService::class.java).apply {
+                            action = if (showFloating) {
+                                WorkerActiveOrderOverlayService.ACTION_SHOW_BUBBLE
+                            } else {
+                                WorkerActiveOrderOverlayService.ACTION_UPDATE
+                            }
+                            putExtra(WorkerActiveOrderOverlayService.EXTRA_BOOKING_ID, bookingId)
+                            putExtra(WorkerActiveOrderOverlayService.EXTRA_SERVICE_NAME, serviceName)
+                            putExtra(WorkerActiveOrderOverlayService.EXTRA_CUSTOMER_NAME, customerName)
+                            putExtra(WorkerActiveOrderOverlayService.EXTRA_LOCATION, location)
+                            putExtra(WorkerActiveOrderOverlayService.EXTRA_STATUS_LABEL, statusLabel)
+                            putExtra(WorkerActiveOrderOverlayService.EXTRA_AMOUNT_TEXT, amountText)
+                            putExtra(WorkerActiveOrderOverlayService.EXTRA_SHOW_FLOATING, showFloating)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(serviceIntent)
+                        } else {
+                            startService(serviceIntent)
+                        }
+                        result.success(true)
+                    }
+                    "hideFloatingWindow" -> {
+                        val serviceIntent = Intent(this, WorkerActiveOrderOverlayService::class.java).apply {
+                            action = WorkerActiveOrderOverlayService.ACTION_HIDE_BUBBLE
+                        }
+                        startService(serviceIntent)
+                        result.success(true)
+                    }
+                    "stopOverlay" -> {
+                        val serviceIntent = Intent(this, WorkerActiveOrderOverlayService::class.java).apply {
+                            action = WorkerActiveOrderOverlayService.ACTION_STOP
+                        }
+                        startService(serviceIntent)
+                        result.success(true)
+                    }
+                    "getLaunchBookingId" -> {
+                        val id = pendingLaunchBookingId
+                        pendingLaunchBookingId = null
+                        result.success(id)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
+        notifChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.shramsetu/device_notifications"
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "showPhoneNotification" -> {
+                        val title = call.argument<String>("title") ?: "ShramSetu Update"
+                        val body = call.argument<String>("body") ?: ""
+                        val bookingId = call.argument<String>("bookingId") ?: ""
+                        val channelId = call.argument<String>("channelId") ?: "shramsetu_booking_updates"
+                        postPhoneSystemNotification(title, body, bookingId, channelId)
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    private fun ensureDeviceNotificationChannels() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel("shramsetu_booking_updates") == null) {
+                val updatesChannel = NotificationChannel(
+                    "shramsetu_booking_updates",
+                    "Order, Approval & Dispatch Alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Real-time phone alerts for account approval, bookings, worker dispatch, and payments"
+                    enableVibration(true)
+                }
+                nm.createNotificationChannel(updatesChannel)
+            }
+        }
+    }
+
+    private fun postPhoneSystemNotification(
+        title: String,
+        body: String,
+        bookingId: String,
+        channelId: String
+    ) {
+        ensureDeviceNotificationChannels()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+        val launchIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (bookingId.isNotEmpty()) {
+                putExtra(WorkerActiveOrderOverlayService.EXTRA_BOOKING_ID, bookingId)
+            }
+        }
+        val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val pending = PendingIntent.getActivity(this, (System.currentTimeMillis() % 100000).toInt(), launchIntent, pendingFlags)
+
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, channelId)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this).setPriority(Notification.PRIORITY_HIGH)
+        }
+
+        val notif = builder
+            .setContentTitle(title)
+            .setContentText(body)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+            .setStyle(Notification.BigTextStyle().bigText(body))
+            .build()
+
+        nm.notify((System.currentTimeMillis() and 0x7FFFFFFF).toInt(), notif)
+    }
+}

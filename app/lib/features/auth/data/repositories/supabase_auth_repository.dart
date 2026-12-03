@@ -7,6 +7,7 @@ import '../../../../core/models/identity_verification_models.dart';
 import '../../../../core/repositories/i_auth_repository.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
+import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/utils/phone_number_util.dart';
 import '../../../../core/utils/uuid_util.dart';
@@ -425,6 +426,7 @@ class SupabaseAuthRepository implements IAuthRepository {
         if (uid != null) {
           try {
             await DI.notificationService.registerDeviceToken(userId: uid);
+            await LifecycleNotificationService.instance.startRealtimePhoneNotificationListener(uid);
           } catch (_) {}
         }
         return true;
@@ -461,6 +463,8 @@ class SupabaseAuthRepository implements IAuthRepository {
       if (res.session != null) {
         try {
           await DI.notificationService.registerDeviceToken(userId: res.session!.user.id);
+          await LifecycleNotificationService.instance
+              .startRealtimePhoneNotificationListener(res.session!.user.id);
         } catch (_) {}
         return true;
       }
@@ -480,6 +484,13 @@ class SupabaseAuthRepository implements IAuthRepository {
         if (uid != null && _client.auth.currentUser?.id == uid) {
           try {
             await DI.notificationService.registerDeviceToken(userId: uid);
+            await LifecycleNotificationService.instance.startRealtimePhoneNotificationListener(uid);
+            await LifecycleNotificationService.instance.notifyAccountCreated(
+              userId: uid,
+              fullName: 'ShramSetu Member',
+              role: (LocalStorageService.getString('pending_selected_role') ?? 'CUSTOMER').toUpperCase(),
+              phone: formattedPhone,
+            );
           } catch (_) {}
           return true;
         }
@@ -502,6 +513,8 @@ class SupabaseAuthRepository implements IAuthRepository {
     if (res.session != null) {
       try {
         await DI.notificationService.registerDeviceToken(userId: res.session!.user.id);
+        await LifecycleNotificationService.instance
+            .startRealtimePhoneNotificationListener(res.session!.user.id);
       } catch (_) {}
     }
     return true;

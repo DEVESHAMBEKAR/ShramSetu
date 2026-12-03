@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/repositories/i_customer_repository.dart';
 import '../../../../core/services/booking_realtime_service.dart';
+import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/config/dependency_injection.dart';
@@ -1319,17 +1320,43 @@ class SupabaseCustomerRepository implements ICustomerRepository {
         });
       } catch (_) {}
 
-      // 7. Dispatch push notification to worker
+      // 7. Dispatch multi-channel Email + Phone + Push alerts to BOTH Customer & Worker
       try {
-        DI.notificationRepo.sendPushNotification(
-          recipientUserId: finalWorkerId,
-          type: 'booking_requested',
-          title: 'New Service Request',
-          body: 'You have a new booking request for $scheduledDate at $scheduledTime.',
-          data: {
-            'bookingId': newBookingId,
-            'status': 'pending',
-          },
+        final custUser = await _client
+            .from('users')
+            .select('full_name, email, phone')
+            .eq('id', resolvedCustomerId)
+            .maybeSingle();
+        final custName = (custUser?['full_name'] as String?)?.trim().isNotEmpty == true
+            ? (custUser!['full_name'] as String).trim()
+            : 'Customer';
+        final custEmail = custUser?['email']?.toString();
+        final custPhone = custUser?['phone']?.toString();
+
+        String serviceLabel = 'Skilled Service';
+        if (finalServiceId.contains('1111') || serviceId == 'c1') {
+          serviceLabel = 'Electrical Service';
+        } else if (finalServiceId.contains('2222') || serviceId == 'c2') {
+          serviceLabel = 'Plumbing Service';
+        } else if (finalServiceId.contains('3333') || serviceId == 'c3') {
+          serviceLabel = 'Carpentry Service';
+        } else if (chosenWorker.specializations.isNotEmpty) {
+          serviceLabel = chosenWorker.specializations.first;
+        }
+
+        await LifecycleNotificationService.instance.notifyOrderPlaced(
+          bookingId: newBookingId,
+          customerId: resolvedCustomerId,
+          customerName: custName,
+          customerEmail: custEmail,
+          customerPhone: custPhone,
+          workerId: finalWorkerId,
+          workerName: chosenWorker.name,
+          serviceName: serviceLabel,
+          scheduledDate: scheduledDate,
+          scheduledTime: scheduledTime,
+          amount: amount,
+          otp: randomOtp,
         );
       } catch (_) {}
 
@@ -1643,17 +1670,18 @@ class SupabaseCustomerRepository implements ICustomerRepository {
             .eq('customer_id', customerId);
       }
 
-      // Notify the assigned worker
+      // Notify customer & assigned worker
       final workerId = current['worker_id'] as String?;
       if (workerId != null) {
-        final sName = (current['services'] as Map<String, dynamic>?)?['name'] ?? 'service';
+        final sName = (current['services'] as Map<String, dynamic>?)?['name']?.toString() ?? 'service';
         try {
-          DI.notificationRepo.sendPushNotification(
-            recipientUserId: workerId,
-            type: 'booking_status',
-            title: 'Booking Cancelled',
-            body: 'Customer cancelled the booking for $sName.',
-            data: {'bookingId': bookingId, 'status': 'cancelled'},
+          await LifecycleNotificationService.instance.notifyBookingStageChanged(
+            bookingId: bookingId,
+            statusKey: 'cancelled',
+            serviceName: sName,
+            customerId: customerId,
+            workerId: workerId,
+            note: reason,
           );
         } catch (_) {}
       }
@@ -1722,17 +1750,18 @@ class SupabaseCustomerRepository implements ICustomerRepository {
             .eq('customer_id', customerId);
       }
 
-      // Notify the assigned worker
+      // Notify customer & assigned worker
       final workerId = current['worker_id'] as String?;
       if (workerId != null) {
-        final sName = (current['services'] as Map<String, dynamic>?)?['name'] ?? 'service';
+        final sName = (current['services'] as Map<String, dynamic>?)?['name']?.toString() ?? 'service';
         try {
-          DI.notificationRepo.sendPushNotification(
-            recipientUserId: workerId,
-            type: 'booking_rescheduled',
-            title: 'Booking Rescheduled',
-            body: 'Customer rescheduled $sName to $newDate at $newTime.',
-            data: {'bookingId': bookingId, 'status': status},
+          await LifecycleNotificationService.instance.notifyBookingStageChanged(
+            bookingId: bookingId,
+            statusKey: 'rescheduled',
+            serviceName: sName,
+            customerId: customerId,
+            workerId: workerId,
+            note: 'New schedule: $newDate at $newTime.',
           );
         } catch (_) {}
       }

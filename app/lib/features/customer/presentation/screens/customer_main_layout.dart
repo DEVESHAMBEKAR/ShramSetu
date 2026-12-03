@@ -12,8 +12,10 @@ import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
 import '../../../../core/services/india_geography_service.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
+import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../shared/widgets/address_map_picker_tile.dart';
+import '../../../../shared/widgets/notification_preferences_sheet.dart';
 
 class CustomerMainLayout extends StatefulWidget {
   const CustomerMainLayout({super.key});
@@ -59,6 +61,8 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
       if (userId != null) {
         LocalStorageService.setString('active_customer_id', userId);
         LocalStorageService.setString('active_user_id', userId);
+        LifecycleNotificationService.instance
+            .startRealtimePhoneNotificationListener(userId);
         var profile = await DI.userRepo.getCustomerProfile(userId);
         if (profile == null) {
           final phone = user?.phone ?? FirebasePhoneAuthService.instance.activePhoneNumber;
@@ -825,6 +829,22 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
                 ),
                 const SizedBox(height: 20),
                 _buildProfileTile(Icons.location_on_outlined, 'Saved Addresses'.tr(), 'Manage home and work addresses'.tr(), onTap: _showSavedAddressesDialog),
+                _buildProfileTile(
+                  Icons.notifications_active_outlined,
+                  'Email, Phone SMS & Alerts',
+                  'Enable Email & Phone notifications for each stage',
+                  onTap: () {
+                    final uid = _currentUserId ?? 'local_customer';
+                    showNotificationPreferencesSheet(
+                      context,
+                      userId: uid,
+                      fullName: _customerName,
+                      email: _customerEmail,
+                      phone: _customerPhone,
+                      isWorker: false,
+                    );
+                  },
+                ),
                 _buildProfileTile(Icons.translate, 'Language Settings'.tr(), 'मराठी / English / हिंदी', onTap: _showLanguageDialog),
                 _buildProfileTile(Icons.shield_outlined, 'Cooperative Welfare Guarantee'.tr(), 'Direct deposit & damage protection policy'.tr(), onTap: _showWelfareGuaranteeDialog),
                 _buildProfileTile(Icons.headset_mic_outlined, 'Union Help & Support'.tr(), '1800-266-9090 (Toll free)', onTap: _showHelpSupportDialog),

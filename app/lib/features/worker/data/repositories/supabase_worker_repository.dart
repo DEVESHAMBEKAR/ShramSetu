@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/repositories/i_worker_repository.dart';
 import '../../../../core/services/booking_realtime_service.dart';
+import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/config/app_config.dart';
@@ -1552,57 +1553,24 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       final serviceData = updated['services'] is Map ? updated['services'] as Map<String, dynamic> : null;
       final serviceName = serviceData?['name'] as String? ?? 'your booking';
 
-      String title = 'Booking Update';
-      String body = 'Booking status changed to ${newStatus.label}.';
-
-      switch (newStatus) {
-        case BookingStatus.accepted:
-          title = 'Booking Confirmed!';
-          body = 'Your service partner has accepted $serviceName.';
-          break;
-        case BookingStatus.onTheWay:
-          title = 'Partner On The Way';
-          body = 'Your service partner is heading towards your location.';
-          break;
-        case BookingStatus.arrived:
-          title = 'Partner Arrived';
-          body = 'Your service partner has arrived at your location.';
-          break;
-        case BookingStatus.inProgress:
-          title = 'Work In Progress';
-          body = 'Service $serviceName has begun.';
-          break;
-        case BookingStatus.completed:
-          title = 'Service Completed';
-          body = 'Your service is complete. Please rate your experience!';
-          try {
-            await DI.paymentRepo.releaseEscrow(bookingId);
-          } catch (e) {
-            debugPrint('[WorkerRepo] auto-release escrow note: $e');
-          }
-          break;
-        case BookingStatus.cancelled:
-        case BookingStatus.rejected:
-          title = 'Booking Cancelled';
-          body = 'Your booking for $serviceName was cancelled.';
-          break;
-        default:
-          break;
+      if (newStatus == BookingStatus.completed) {
+        try {
+          await DI.paymentRepo.releaseEscrow(bookingId);
+        } catch (e) {
+          debugPrint('[WorkerRepo] auto-release escrow note: $e');
+        }
       }
 
       try {
-        await DI.notificationRepo.sendPushNotification(
-          recipientUserId: customerId,
-          type: 'booking_status',
-          title: title,
-          body: body,
-          data: {
-            'bookingId': bookingId,
-            'status': newStatus.toDbString(),
-          },
+        await LifecycleNotificationService.instance.notifyBookingStageChanged(
+          bookingId: bookingId,
+          statusKey: newStatus.toDbString(),
+          serviceName: serviceName,
+          customerId: customerId,
+          workerId: broadcastWorkerId ?? '',
         );
       } catch (e) {
-        debugPrint('[SupabaseWorkerRepo] Push dispatch notification error: $e');
+        debugPrint('[SupabaseWorkerRepo] Lifecycle notification error: $e');
       }
     }
   }
@@ -2212,6 +2180,17 @@ class SupabaseWorkerRepository implements IWorkerRepository {
     );
 
     MockCustomerRepository.registerOrUpdateWorker(newWorker);
+
+    try {
+      await LifecycleNotificationService.instance.notifyWorkerRegistrationSubmitted(
+        workerId: workerId,
+        workerName: fullName,
+        trade: trade?.trim().isNotEmpty == true ? trade!.trim() : skill,
+        federationName: targetFed.name,
+        email: email,
+        phone: phone,
+      );
+    } catch (_) {}
     RegisteredWorkerStore.registerWorker(
       workerId: workerId,
       fullName: fullName,

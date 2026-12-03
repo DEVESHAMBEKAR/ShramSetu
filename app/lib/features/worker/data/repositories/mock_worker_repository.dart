@@ -1,4 +1,5 @@
 import '../../../../core/repositories/i_worker_repository.dart';
+import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/persistent_ticket_store.dart';
 import '../../../../core/services/shared_booking_store.dart';
@@ -348,6 +349,17 @@ class MockWorkerRepository implements IWorkerRepository {
     );
 
     MockCustomerRepository.registerOrUpdateWorker(newWorker);
+
+    try {
+      await LifecycleNotificationService.instance.notifyWorkerRegistrationSubmitted(
+        workerId: workerId,
+        workerName: fullName,
+        trade: trade ?? skill,
+        federationName: effFedName,
+        email: email,
+        phone: phone,
+      );
+    } catch (_) {}
   }
 
   static final WorkerInsuranceModel _samplePolicy = WorkerInsuranceModel(

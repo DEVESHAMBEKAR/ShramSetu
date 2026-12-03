@@ -1,5 +1,7 @@
 import 'dart:async';
 import '../../../../core/repositories/i_admin_repository.dart';
+import '../../../../core/config/app_config.dart';
+import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/shared_booking_store.dart';
 import '../../../../core/models/insurance_models.dart';
 import '../../../../core/models/federation_models.dart';
@@ -461,6 +463,14 @@ class MockAdminRepository implements IAdminRepository {
       );
       _recordHistory(workerId, prev, 'UNDER_REVIEW', 'START_REVIEW', remarks);
       _recalculateStats();
+      await LifecycleNotificationService.instance.notifyWorkerApprovalStage(
+        workerId: workerId,
+        workerName: _workers[index].name,
+        action: 'START_REVIEW',
+        remarks: remarks,
+        email: _workers[index].email,
+        phone: _workers[index].phone,
+      );
     }
   }
 
@@ -515,6 +525,16 @@ class MockAdminRepository implements IAdminRepository {
         isUnionGold: true,
         isCoopMaster: true,
       ));
+
+      await LifecycleNotificationService.instance.notifyWorkerApprovalStage(
+        workerId: workerId,
+        workerName: updatedProfile.name,
+        action: 'APPROVE',
+        remarks: remarks,
+        workerCode: updatedProfile.formattedWorkerId,
+        email: updatedProfile.email,
+        phone: updatedProfile.phone,
+      );
     }
   }
 
@@ -530,6 +550,14 @@ class MockAdminRepository implements IAdminRepository {
       );
       _recordHistory(workerId, prev, 'CHANGES_REQUIRED', 'REQUEST_CHANGES', remarks);
       _recalculateStats();
+      await LifecycleNotificationService.instance.notifyWorkerApprovalStage(
+        workerId: workerId,
+        workerName: _workers[index].name,
+        action: 'REQUEST_CHANGES',
+        remarks: remarks,
+        email: _workers[index].email,
+        phone: _workers[index].phone,
+      );
     }
   }
 
@@ -546,6 +574,14 @@ class MockAdminRepository implements IAdminRepository {
       );
       _recordHistory(workerId, prev, 'REJECTED', 'REJECT', remarks);
       _recalculateStats();
+      await LifecycleNotificationService.instance.notifyWorkerApprovalStage(
+        workerId: workerId,
+        workerName: _workers[index].name,
+        action: 'REJECT',
+        remarks: remarks,
+        email: _workers[index].email,
+        phone: _workers[index].phone,
+      );
     }
   }
 
@@ -1185,6 +1221,22 @@ class MockAdminRepository implements IAdminRepository {
       isApproved ? 'BANK_VERIFIED' : 'BANK_$normalized',
       remarks ?? 'Bank details marked $normalized',
     );
+    if (AppConfig.useMockData) {
+      final w = _workers.where((e) => e.id == workerId).firstOrNull;
+      await LifecycleNotificationService.instance.notifyApprovalEvent(
+        recipientUserId: workerId,
+        recipientName: w?.name ?? 'ShramSetu Partner',
+        stageLabel: isApproved ? 'Bank Approved' : 'Bank $normalized',
+        title: isApproved
+            ? 'Bank Account & Passbook Verified'
+            : 'Bank Verification Update ($normalized)',
+        body: isApproved
+            ? 'Your bank account and passbook are approved for direct payouts.'
+            : 'Bank verification status updated to $normalized.',
+        email: w?.email,
+        phone: w?.phone,
+      );
+    }
   }
 
   @override
