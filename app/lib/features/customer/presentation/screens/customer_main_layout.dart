@@ -84,6 +84,12 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
             profile = await DI.userRepo.getCustomerProfileByPhone(phone);
           }
         }
+        if (profile != null && profile.id.isNotEmpty && profile.id != userId) {
+          InAppVoiceCallService.instance.startListeningForIncomingCalls(
+            identityIds: [userId, profile.id],
+            currentUserRole: CommunicationRole.customer,
+          );
+        }
         final userData = await DI.userRepo.getUserProfile(userId);
 
           setState(() {

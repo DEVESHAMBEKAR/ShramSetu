@@ -125,7 +125,11 @@ class _InAppVoiceCallScreenState extends State<InAppVoiceCallScreen>
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              if (remoteRenderer != null) remoteRenderer,
+                              if (remoteRenderer != null)
+                                KeyedSubtree(
+                                  key: ValueKey('remote_audio_${session.callId}'),
+                                  child: remoteRenderer,
+                                ),
 
                               // Top security / order bar
                               Column(

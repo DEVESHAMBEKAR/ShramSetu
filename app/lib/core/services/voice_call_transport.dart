@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
 /// Transport abstraction for ShramSetu P2P Internet Data Voice Calls.
@@ -38,20 +39,54 @@ abstract class VoiceCallTransport {
 class WebRtcVoiceCallTransport implements VoiceCallTransport {
   static const MethodChannel _nativeAudioChannel = MethodChannel('com.shramsetu/voice_call');
 
-  static const Map<String, dynamic> _rtcConfig = {
-    'iceServers': [
+  static Map<String, dynamic> _buildRtcConfig() {
+    final iceServers = <Map<String, dynamic>>[
       {'urls': 'stun:stun.l.google.com:19302'},
       {'urls': 'stun:stun1.l.google.com:19302'},
-      {'urls': 'stun:stun2.l.google.com:19302'},
-    ],
-    'sdpSemantics': 'unified-plan',
-  };
+      {'urls': 'stun:stun.cloudflare.com:3478'},
+      // Public OpenRelay TURN servers for mobile carrier CGNAT / laptop Wi-Fi traversal
+      {
+        'urls': [
+          'turn:openrelay.metered.ca:80',
+          'turn:openrelay.metered.ca:443',
+          'turn:openrelay.metered.ca:443?transport=tcp',
+          'turns:openrelay.metered.ca:443?transport=tcp',
+        ],
+        'username': 'openrelayproject',
+        'credential': 'openrelayproject',
+      },
+    ];
+
+    try {
+      final customTurn = dotenv.maybeGet('VOICE_TURN_URL')?.trim();
+      final customUser = dotenv.maybeGet('VOICE_TURN_USERNAME')?.trim();
+      final customPass = dotenv.maybeGet('VOICE_TURN_CREDENTIAL')?.trim();
+      if (customTurn != null && customTurn.isNotEmpty) {
+        iceServers.add({
+          'urls': customTurn,
+          if (customUser != null && customUser.isNotEmpty) 'username': customUser,
+          if (customPass != null && customPass.isNotEmpty) 'credential': customPass,
+        });
+      }
+    } catch (_) {}
+
+    return {
+      'iceServers': iceServers,
+      'sdpSemantics': 'unified-plan',
+      'iceCandidatePoolSize': 4,
+      'bundlePolicy': 'max-bundle',
+      'rtcpMuxPolicy': 'require',
+    };
+  }
 
   RTCPeerConnection? _pc;
   MediaStream? _localStream;
   RTCVideoRenderer? _remoteAudioRenderer;
   bool _remoteDescriptionSet = false;
   final List<RTCIceCandidate> _pendingIceCandidates = [];
+  final Set<String> _addedCandidateStrings = {};
+  Timer? _failureGraceTimer;
+  bool _isConnected = false;
   bool _disposed = false;
 
   @override
@@ -87,11 +122,11 @@ class WebRtcVoiceCallTransport implements VoiceCallTransport {
       _remoteAudioRenderer = renderer;
     }
 
-    final pc = await createPeerConnection(_rtcConfig);
+    final pc = await createPeerConnection(_buildRtcConfig());
     _pc = pc;
 
     pc.onIceCandidate = (RTCIceCandidate candidate) {
-      if (_disposed || candidate.candidate == null) return;
+      if (_disposed || candidate.candidate == null || candidate.candidate!.trim().isEmpty) return;
       unawaited(onIceCandidate({
         'candidate': candidate.candidate,
         'sdpMid': candidate.sdpMid,
@@ -113,14 +148,25 @@ class WebRtcVoiceCallTransport implements VoiceCallTransport {
       }
     };
 
+    void scheduleFailureGrace(Future<void> Function(String state) cb, int ms) {
+      if (_disposed || _isConnected) return;
+      _failureGraceTimer?.cancel();
+      _failureGraceTimer = Timer(Duration(milliseconds: ms), () {
+        if (!_disposed && !_isConnected) {
+          unawaited(cb('failed'));
+        }
+      });
+    }
+
     pc.onConnectionState = (RTCPeerConnectionState state) {
       if (_disposed) return;
       if (state == RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        _isConnected = true;
+        _failureGraceTimer?.cancel();
         unawaited(onConnectionState('connected'));
       } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
-        unawaited(onConnectionState('failed'));
-      } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateDisconnected ||
-          state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
+        scheduleFailureGrace(onConnectionState, 2200);
+      } else if (state == RTCPeerConnectionState.RTCPeerConnectionStateClosed) {
         unawaited(onConnectionState('disconnected'));
       }
     };
@@ -129,9 +175,13 @@ class WebRtcVoiceCallTransport implements VoiceCallTransport {
       if (_disposed) return;
       if (state == RTCIceConnectionState.RTCIceConnectionStateConnected ||
           state == RTCIceConnectionState.RTCIceConnectionStateCompleted) {
+        _isConnected = true;
+        _failureGraceTimer?.cancel();
         unawaited(onConnectionState('connected'));
+      } else if (state == RTCIceConnectionState.RTCIceConnectionStateChecking) {
+        _failureGraceTimer?.cancel();
       } else if (state == RTCIceConnectionState.RTCIceConnectionStateFailed) {
-        unawaited(onConnectionState('failed'));
+        scheduleFailureGrace(onConnectionState, 4000);
       }
     };
 
@@ -236,6 +286,8 @@ class WebRtcVoiceCallTransport implements VoiceCallTransport {
   Future<void> addRemoteIceCandidate(Map<String, dynamic> candidate) async {
     final rawCand = candidate['candidate']?.toString();
     if (rawCand == null || rawCand.isEmpty) return;
+    if (_addedCandidateStrings.contains(rawCand)) return;
+    _addedCandidateStrings.add(rawCand);
     final ice = RTCIceCandidate(
       rawCand,
       candidate['sdpMid']?.toString(),
@@ -290,6 +342,8 @@ class WebRtcVoiceCallTransport implements VoiceCallTransport {
   @override
   Future<void> dispose() async {
     _disposed = true;
+    _failureGraceTimer?.cancel();
+    _failureGraceTimer = null;
     try {
       final tracks = _localStream?.getTracks() ?? const <MediaStreamTrack>[];
       for (final track in tracks) {
@@ -309,6 +363,7 @@ class WebRtcVoiceCallTransport implements VoiceCallTransport {
     } catch (_) {}
     _remoteAudioRenderer = null;
     _pendingIceCandidates.clear();
+    _addedCandidateStrings.clear();
   }
 }
 

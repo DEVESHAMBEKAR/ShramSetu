@@ -11,6 +11,7 @@ import '../models/voice_call_models.dart';
 import 'communication_service.dart';
 import 'notification_service.dart';
 import 'shared_booking_store.dart';
+import 'voice_call_ringtone_service.dart';
 import 'voice_call_transport.dart';
 import '../../shared/widgets/in_app_voice_call_screen.dart';
 
@@ -34,8 +35,16 @@ class InAppVoiceCallService {
   RealtimeChannel? _dbCallsChannel;
   Timer? _ringTimeoutTimer;
   Timer? _durationTimer;
+  Timer? _callSyncTimer;
+  Timer? _incomingPollTimer;
+  List<String> _incomingIdentityIds = <String>[];
+  CommunicationRole? _incomingUserRole;
   bool _isCallScreenVisible = false;
   final Set<String> _handledCallIds = <String>{};
+  final List<Map<String, dynamic>> _bufferedOutgoingIce = <Map<String, dynamic>>[];
+  final List<Map<String, dynamic>> _pendingIncomingIceBeforeAccept = <Map<String, dynamic>>[];
+  final Set<String> _addedRemoteIceKeys = <String>{};
+  bool _isCallRecordPersisted = false;
 
   @visibleForTesting
   void setTransportFactoryForTesting(VoiceCallTransport Function()? factory) {
@@ -46,8 +55,19 @@ class InAppVoiceCallService {
   void resetForTesting() {
     _ringTimeoutTimer?.cancel();
     _durationTimer?.cancel();
+    _callSyncTimer?.cancel();
+    _incomingPollTimer?.cancel();
     _ringTimeoutTimer = null;
     _durationTimer = null;
+    _callSyncTimer = null;
+    _incomingPollTimer = null;
+    _incomingIdentityIds = <String>[];
+    _incomingUserRole = null;
+    _bufferedOutgoingIce.clear();
+    _pendingIncomingIceBeforeAccept.clear();
+    _addedRemoteIceKeys.clear();
+    _isCallRecordPersisted = false;
+    unawaited(VoiceCallRingtoneService.instance.stopAll());
     unawaited(_cleanupTransportAndChannels());
     activeCallNotifier.value = null;
     _isCallScreenVisible = false;
@@ -196,7 +216,13 @@ class InAppVoiceCallService {
       startedAt: DateTime.now(),
     );
 
+    _bufferedOutgoingIce.clear();
+    _pendingIncomingIceBeforeAccept.clear();
+    _addedRemoteIceKeys.clear();
+    _isCallRecordPersisted = false;
+
     activeCallNotifier.value = session;
+    unawaited(VoiceCallRingtoneService.instance.startOutgoingRingback());
 
     final transport = _createTransport();
     _transport = transport;
@@ -222,8 +248,21 @@ class InAppVoiceCallService {
       session = session.copyWith(sdpOffer: offer);
       activeCallNotifier.value = session;
 
-      await _persistCallRecord(session);
+      final initialCallerIce = List<Map<String, dynamic>>.from(_bufferedOutgoingIce);
+      _bufferedOutgoingIce.clear();
+      await _persistCallRecord(session, initialCallerIce: initialCallerIce);
+      _isCallRecordPersisted = true;
+
+      if (_bufferedOutgoingIce.isNotEmpty) {
+        final trailing = List<Map<String, dynamic>>.from(_bufferedOutgoingIce);
+        _bufferedOutgoingIce.clear();
+        for (final cand in trailing) {
+          await _persistIceCandidateToDb(callId, 'caller', cand);
+        }
+      }
+
       await _broadcastIncomingCall(session, effectiveWorkerId: effectiveWorkerId);
+      _startCallSyncPoller(callId);
 
       // Push notification fallback so backgrounded worker/customer gets an instant alert
       try {
@@ -251,6 +290,7 @@ class InAppVoiceCallService {
       return activeCallNotifier.value;
     } catch (e) {
       debugPrint('[InAppVoiceCall] Failed starting call: $e');
+      unawaited(VoiceCallRingtoneService.instance.stopAll());
       activeCallNotifier.value = session.copyWith(
         status: VoiceCallStatus.failed,
         endReason: e.toString().replaceFirst('Exception: ', ''),
@@ -274,6 +314,9 @@ class InAppVoiceCallService {
         .toSet()
         .toList();
     if (cleanIds.isEmpty) return;
+
+    _incomingIdentityIds = <String>{..._incomingIdentityIds, ...cleanIds}.toList();
+    _incomingUserRole = currentUserRole;
 
     final client = AppConfig.supabaseClient;
     for (final uid in cleanIds) {
@@ -303,7 +346,7 @@ class InAppVoiceCallService {
             callback: (payload) {
               final record = Map<String, dynamic>.from(payload.newRecord);
               final callee = record['callee_id']?.toString().trim() ?? '';
-              if (cleanIds.contains(callee) && record['status'] == 'ringing') {
+              if (_incomingIdentityIds.contains(callee) && record['status'] == 'ringing') {
                 unawaited(_handleIncomingSignal(record, currentUserRole: currentUserRole));
               }
             },
@@ -311,9 +354,15 @@ class InAppVoiceCallService {
           .subscribe();
       _dbCallsChannel = dbChannel;
     }
+
+    _startIncomingCallPoller();
   }
 
   Future<void> stopListeningForIncomingCalls() async {
+    _incomingPollTimer?.cancel();
+    _incomingPollTimer = null;
+    _incomingIdentityIds = <String>[];
+    _incomingUserRole = null;
     for (final ch in _incomingUserChannels.values) {
       try {
         await AppConfig.supabaseClient.removeChannel(ch);
@@ -373,8 +422,24 @@ class InAppVoiceCallService {
     }
 
     _handledCallIds.add(callId);
+    _pendingIncomingIceBeforeAccept.clear();
+    _addedRemoteIceKeys.clear();
+    _bufferedOutgoingIce.clear();
+    _isCallRecordPersisted = true;
+
+    final initialCallerCands = payload['caller_ice_candidates'];
+    if (initialCallerCands is List) {
+      for (final item in initialCallerCands) {
+        if (item is Map) {
+          await _handleRemoteIceCandidate(Map<String, dynamic>.from(item));
+        }
+      }
+    }
+
     activeCallNotifier.value = incoming;
+    unawaited(VoiceCallRingtoneService.instance.startIncomingRingtone());
     await _subscribeToCallSessionChannel(callId);
+    _startCallSyncPoller(callId);
 
     final navCtx = NotificationService.navigatorKey.currentContext;
     if (navCtx != null && navCtx.mounted) {
@@ -390,13 +455,33 @@ class InAppVoiceCallService {
     }
 
     _ringTimeoutTimer?.cancel();
+    unawaited(VoiceCallRingtoneService.instance.stopAll());
     activeCallNotifier.value = session.copyWith(status: VoiceCallStatus.connecting);
 
     final transport = _transport ?? _createTransport();
     _transport = transport;
 
     try {
+      if (_sessionChannel == null && !AppConfig.useMockData) {
+        await _subscribeToCallSessionChannel(session.callId);
+      }
+
+      final dbRow = await _fetchCallRowFromDb(session.callId);
+      if (dbRow != null) {
+        final remoteStatus = VoiceCallStatus.fromDb(dbRow['status']?.toString());
+        if (remoteStatus.isTerminal) {
+          await endCall(
+            reason: dbRow['end_reason']?.toString() ?? remoteStatus.displayLabel,
+            terminalStatus: remoteStatus,
+          );
+          return;
+        }
+      }
+
       final offer = session.sdpOffer ??
+          (dbRow != null && dbRow['sdp_offer'] is Map
+              ? Map<String, dynamic>.from(dbRow['sdp_offer'] as Map)
+              : null) ??
           await _fetchOfferFromDb(session.callId) ??
           const {'type': 'offer', 'sdp': ''};
 
@@ -412,8 +497,24 @@ class InAppVoiceCallService {
         },
       );
 
+      final pending = List<Map<String, dynamic>>.from(_pendingIncomingIceBeforeAccept);
+      _pendingIncomingIceBeforeAccept.clear();
+      for (final cand in pending) {
+        await _handleRemoteIceCandidate(cand);
+      }
+
+      final dbCallerCands = dbRow?['caller_ice_candidates'];
+      if (dbCallerCands is List) {
+        for (final item in dbCallerCands) {
+          if (item is Map) {
+            await _handleRemoteIceCandidate(Map<String, dynamic>.from(item));
+          }
+        }
+      }
+
       final updated = session.copyWith(
         status: VoiceCallStatus.connecting,
+        sdpOffer: offer,
         sdpAnswer: answer,
       );
       activeCallNotifier.value = updated;
@@ -427,6 +528,7 @@ class InAppVoiceCallService {
           'connected_at': DateTime.now().toUtc().toIso8601String(),
         },
       );
+      _startCallSyncPoller(session.callId);
 
       // In mock/test mode, mark connected smoothly once answer is generated
       if (AppConfig.useMockData || _transportFactoryOverride != null) {
@@ -475,8 +577,11 @@ class InAppVoiceCallService {
 
     _ringTimeoutTimer?.cancel();
     _durationTimer?.cancel();
+    _callSyncTimer?.cancel();
     _ringTimeoutTimer = null;
     _durationTimer = null;
+    _callSyncTimer = null;
+    unawaited(VoiceCallRingtoneService.instance.stopAll());
 
     if (!cur.status.isTerminal) {
       final finalSession = cur.copyWith(
@@ -531,6 +636,7 @@ class InAppVoiceCallService {
       return;
     }
     _ringTimeoutTimer?.cancel();
+    unawaited(VoiceCallRingtoneService.instance.stopAll());
     activeCallNotifier.value = cur.copyWith(
       status: VoiceCallStatus.connected,
       connectedAt: DateTime.now(),
@@ -561,6 +667,38 @@ class InAppVoiceCallService {
     });
   }
 
+  @visibleForTesting
+  Future<void> handleRemoteIceSignalForTesting(Map<String, dynamic> candidate) =>
+      _handleRemoteIceCandidate(candidate);
+
+  Future<void> _handleRemoteIceCandidate(Map<String, dynamic> cand) async {
+    final candStr = cand['candidate']?.toString() ?? '';
+    final mid = cand['sdpMid']?.toString() ?? '';
+    final mline = cand['sdpMLineIndex']?.toString() ?? '';
+    final key = '$candStr|$mid|$mline';
+    if (candStr.isEmpty || _addedRemoteIceKeys.contains(key)) {
+      return;
+    }
+
+    final transport = _transport;
+    if (transport == null) {
+      final alreadyPending = _pendingIncomingIceBeforeAccept.any(
+        (c) => '${c['candidate']}|${c['sdpMid']}|${c['sdpMLineIndex']}' == key,
+      );
+      if (!alreadyPending) {
+        _pendingIncomingIceBeforeAccept.add(Map<String, dynamic>.from(cand));
+      }
+      return;
+    }
+
+    _addedRemoteIceKeys.add(key);
+    try {
+      await transport.addRemoteIceCandidate(Map<String, dynamic>.from(cand));
+    } catch (e) {
+      debugPrint('[InAppVoiceCall] Remote ICE add note: $e');
+    }
+  }
+
   Future<void> _subscribeToCallSessionChannel(String callId) async {
     if (AppConfig.useMockData) return;
     try {
@@ -569,6 +707,7 @@ class InAppVoiceCallService {
         await client.removeChannel(_sessionChannel!);
       }
       final ch = client.channel('voice_call_session:$callId');
+      final subCompleter = Completer<void>();
       ch
           .onBroadcast(
             event: 'answer',
@@ -579,12 +718,14 @@ class InAppVoiceCallService {
               final answer = data['sdp_answer'];
               if (answer is Map) {
                 final cur = activeCallNotifier.value;
-                if (cur != null && cur.callId == callId && cur.isOutgoing) {
+                if (cur != null && cur.callId == callId && cur.isOutgoing && cur.sdpAnswer == null) {
+                  unawaited(VoiceCallRingtoneService.instance.stopAll());
+                  final parsedAnswer = Map<String, dynamic>.from(answer);
                   activeCallNotifier.value = cur.copyWith(
                     status: VoiceCallStatus.connecting,
-                    sdpAnswer: Map<String, dynamic>.from(answer),
+                    sdpAnswer: parsedAnswer,
                   );
-                  await _transport?.setRemoteAnswer(Map<String, dynamic>.from(answer));
+                  await _transport?.setRemoteAnswer(parsedAnswer);
                   if (_transportFactoryOverride != null) _markConnected();
                 }
               }
@@ -601,7 +742,7 @@ class InAppVoiceCallService {
               if (cur == null || cur.callId != callId) return;
               final expectedRemoteSide = cur.isOutgoing ? 'callee' : 'caller';
               if (side == expectedRemoteSide && data['candidate'] is Map) {
-                await _transport?.addRemoteIceCandidate(
+                await _handleRemoteIceCandidate(
                   Map<String, dynamic>.from(data['candidate'] as Map),
                 );
               }
@@ -618,6 +759,8 @@ class InAppVoiceCallService {
               if (cur != null && cur.callId == callId && nextStatus.isTerminal && !cur.status.isTerminal) {
                 _ringTimeoutTimer?.cancel();
                 _durationTimer?.cancel();
+                _callSyncTimer?.cancel();
+                unawaited(VoiceCallRingtoneService.instance.stopAll());
                 activeCallNotifier.value = cur.copyWith(
                   status: nextStatus,
                   endReason: data['end_reason']?.toString() ?? nextStatus.displayLabel,
@@ -638,46 +781,119 @@ class InAppVoiceCallService {
             ),
             callback: (payload) async {
               final record = Map<String, dynamic>.from(payload.newRecord);
-              final nextStatus = VoiceCallStatus.fromDb(record['status']?.toString());
-              final cur = activeCallNotifier.value;
-              if (cur == null || cur.callId != callId) return;
-
-              if (cur.isOutgoing && cur.sdpAnswer == null && record['sdp_answer'] is Map) {
-                final answer = Map<String, dynamic>.from(record['sdp_answer'] as Map);
-                activeCallNotifier.value = cur.copyWith(
-                  status: VoiceCallStatus.connecting,
-                  sdpAnswer: answer,
-                );
-                await _transport?.setRemoteAnswer(answer);
-              }
-
-              final iceField = cur.isOutgoing ? 'callee_ice_candidates' : 'caller_ice_candidates';
-              final cands = record[iceField];
-              if (cands is List) {
-                for (final item in cands) {
-                  if (item is Map) {
-                    await _transport?.addRemoteIceCandidate(Map<String, dynamic>.from(item));
-                  }
-                }
-              }
-
-              if (nextStatus.isTerminal && !cur.status.isTerminal) {
-                _ringTimeoutTimer?.cancel();
-                _durationTimer?.cancel();
-                activeCallNotifier.value = activeCallNotifier.value!.copyWith(
-                  status: nextStatus,
-                  endReason: record['end_reason']?.toString() ?? nextStatus.displayLabel,
-                  endedAt: DateTime.now(),
-                );
-                await _cleanupTransportAndChannels();
-              }
+              await _applyDbCallSnapshot(callId, record);
             },
           )
-          .subscribe();
+          .subscribe((status, [error]) {
+        if ((status == RealtimeSubscribeStatus.subscribed ||
+                status == RealtimeSubscribeStatus.channelError ||
+                status == RealtimeSubscribeStatus.timedOut) &&
+            !subCompleter.isCompleted) {
+          subCompleter.complete();
+        }
+      });
       _sessionChannel = ch;
+      await subCompleter.future.timeout(
+        const Duration(milliseconds: 1600),
+        onTimeout: () {},
+      );
     } catch (e) {
       debugPrint('[InAppVoiceCall] Subscribe channel note: $e');
     }
+  }
+
+  Future<void> _applyDbCallSnapshot(String callId, Map<String, dynamic> record) async {
+    final cur = activeCallNotifier.value;
+    if (cur == null || cur.callId != callId) return;
+
+    if (cur.isOutgoing && cur.sdpAnswer == null && record['sdp_answer'] is Map) {
+      unawaited(VoiceCallRingtoneService.instance.stopAll());
+      final answer = Map<String, dynamic>.from(record['sdp_answer'] as Map);
+      activeCallNotifier.value = cur.copyWith(
+        status: VoiceCallStatus.connecting,
+        sdpAnswer: answer,
+      );
+      await _transport?.setRemoteAnswer(answer);
+      if (_transportFactoryOverride != null) _markConnected();
+    }
+
+    final iceField = cur.isOutgoing ? 'callee_ice_candidates' : 'caller_ice_candidates';
+    final cands = record[iceField];
+    if (cands is List) {
+      for (final item in cands) {
+        if (item is Map) {
+          await _handleRemoteIceCandidate(Map<String, dynamic>.from(item));
+        }
+      }
+    }
+
+    final nextStatus = VoiceCallStatus.fromDb(record['status']?.toString());
+    final latest = activeCallNotifier.value;
+    if (latest != null && nextStatus.isTerminal && !latest.status.isTerminal) {
+      _ringTimeoutTimer?.cancel();
+      _durationTimer?.cancel();
+      _callSyncTimer?.cancel();
+      unawaited(VoiceCallRingtoneService.instance.stopAll());
+      activeCallNotifier.value = latest.copyWith(
+        status: nextStatus,
+        endReason: record['end_reason']?.toString() ?? nextStatus.displayLabel,
+        endedAt: DateTime.now(),
+      );
+      await _cleanupTransportAndChannels();
+    }
+  }
+
+  void _startCallSyncPoller(String callId) {
+    _callSyncTimer?.cancel();
+    if (AppConfig.useMockData || _transportFactoryOverride != null) return;
+    _callSyncTimer = Timer.periodic(const Duration(milliseconds: 1200), (_) async {
+      final cur = activeCallNotifier.value;
+      if (cur == null || cur.callId != callId || cur.status.isTerminal) {
+        _callSyncTimer?.cancel();
+        return;
+      }
+      final row = await _fetchCallRowFromDb(callId);
+      if (row != null) {
+        await _applyDbCallSnapshot(callId, row);
+      }
+    });
+  }
+
+  void _startIncomingCallPoller() {
+    _incomingPollTimer?.cancel();
+    if (AppConfig.useMockData || _transportFactoryOverride != null || _incomingIdentityIds.isEmpty) {
+      return;
+    }
+    _incomingPollTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) async {
+      final role = _incomingUserRole;
+      if (role == null || _incomingIdentityIds.isEmpty) return;
+      final cur = activeCallNotifier.value;
+      if (cur != null && !cur.status.isTerminal) {
+        final navCtx = NotificationService.navigatorKey.currentContext;
+        if (!cur.isOutgoing &&
+            cur.status == VoiceCallStatus.ringing &&
+            !_isCallScreenVisible &&
+            navCtx != null &&
+            navCtx.mounted) {
+          _openCallScreenIfNeeded(navCtx);
+        }
+        return;
+      }
+      try {
+        final rows = await AppConfig.supabaseClient
+            .from('booking_voice_calls')
+            .select()
+            .eq('status', 'ringing')
+            .inFilter('callee_id', _incomingIdentityIds)
+            .order('started_at', ascending: false)
+            .limit(3);
+        for (final raw in rows) {
+          final record = Map<String, dynamic>.from(raw);
+          await _handleIncomingSignal(record, currentUserRole: role);
+          break;
+        }
+      } catch (_) {}
+    });
   }
 
   Future<void> _broadcastIncomingCall(
@@ -689,15 +905,28 @@ class InAppVoiceCallService {
     if (effectiveWorkerId != null && effectiveWorkerId.trim().isNotEmpty) {
       targetIds.add(effectiveWorkerId.trim());
     }
+    final payload = session.toSignalPayload();
     for (final uid in targetIds) {
       try {
         final ch = AppConfig.supabaseClient.channel('voice_call_user:$uid');
-        await ch.sendBroadcastMessage(
+        await ch.httpSend(
           event: 'incoming_call',
-          payload: session.toSignalPayload(),
+          payload: payload,
         );
       } catch (e) {
-        debugPrint('[InAppVoiceCall] Broadcast incoming_call error ($uid): $e');
+        debugPrint('[InAppVoiceCall] Broadcast incoming_call httpSend error ($uid): $e');
+        try {
+          final ch = AppConfig.supabaseClient.channel('voice_call_user:$uid');
+          final c = Completer<void>();
+          ch.subscribe((status, [err]) {
+            if (status == RealtimeSubscribeStatus.subscribed && !c.isCompleted) {
+              c.complete();
+            }
+          });
+          await c.future.timeout(const Duration(milliseconds: 1200), onTimeout: () {});
+          await ch.sendBroadcastMessage(event: 'incoming_call', payload: payload);
+          await AppConfig.supabaseClient.removeChannel(ch);
+        } catch (_) {}
       }
     }
   }
@@ -705,11 +934,18 @@ class InAppVoiceCallService {
   Future<void> _sendAnswerSignal(String callId, Map<String, dynamic> answer) async {
     if (AppConfig.useMockData || _sessionChannel == null) return;
     try {
-      await _sessionChannel!.sendBroadcastMessage(
+      await _sessionChannel!.httpSend(
         event: 'answer',
         payload: {'call_id': callId, 'sdp_answer': answer},
       );
-    } catch (_) {}
+    } catch (_) {
+      try {
+        await _sessionChannel!.sendBroadcastMessage(
+          event: 'answer',
+          payload: {'call_id': callId, 'sdp_answer': answer},
+        );
+      } catch (_) {}
+    }
   }
 
   Future<void> _sendIceCandidateSignal(
@@ -724,6 +960,21 @@ class InAppVoiceCallService {
         payload: {'call_id': callId, 'side': side, 'candidate': candidate},
       );
     } catch (_) {}
+
+    if (side == 'caller' && !_isCallRecordPersisted) {
+      _bufferedOutgoingIce.add(Map<String, dynamic>.from(candidate));
+      return;
+    }
+
+    await _persistIceCandidateToDb(callId, side, candidate);
+  }
+
+  Future<void> _persistIceCandidateToDb(
+    String callId,
+    String side,
+    Map<String, dynamic> candidate,
+  ) async {
+    if (AppConfig.useMockData) return;
     try {
       await AppConfig.supabaseClient.rpc(
         'append_voice_call_ice_candidate',
@@ -743,20 +994,31 @@ class InAppVoiceCallService {
     int durationSeconds = 0,
   }) async {
     if (AppConfig.useMockData || _sessionChannel == null) return;
+    final payload = {
+      'call_id': callId,
+      'status': status.dbValue,
+      if (endReason != null) 'end_reason': endReason,
+      'duration_seconds': durationSeconds,
+    };
     try {
-      await _sessionChannel!.sendBroadcastMessage(
+      await _sessionChannel!.httpSend(
         event: 'status_update',
-        payload: {
-          'call_id': callId,
-          'status': status.dbValue,
-          if (endReason != null) 'end_reason': endReason,
-          'duration_seconds': durationSeconds,
-        },
+        payload: payload,
       );
-    } catch (_) {}
+    } catch (_) {
+      try {
+        await _sessionChannel!.sendBroadcastMessage(
+          event: 'status_update',
+          payload: payload,
+        );
+      } catch (_) {}
+    }
   }
 
-  Future<void> _persistCallRecord(VoiceCallSession session) async {
+  Future<void> _persistCallRecord(
+    VoiceCallSession session, {
+    List<Map<String, dynamic>> initialCallerIce = const [],
+  }) async {
     if (AppConfig.useMockData) return;
     try {
       await AppConfig.supabaseClient.from('booking_voice_calls').insert({
@@ -770,11 +1032,27 @@ class InAppVoiceCallService {
         'callee_name': session.calleeName,
         'status': session.status.dbValue,
         'sdp_offer': session.sdpOffer,
+        if (initialCallerIce.isNotEmpty) 'caller_ice_candidates': initialCallerIce,
         'started_at': session.startedAt.toUtc().toIso8601String(),
       });
     } catch (e) {
       debugPrint('[InAppVoiceCall] DB persist note: $e');
     }
+  }
+
+  Future<Map<String, dynamic>?> _fetchCallRowFromDb(String callId) async {
+    if (AppConfig.useMockData) return null;
+    try {
+      final row = await AppConfig.supabaseClient
+          .from('booking_voice_calls')
+          .select()
+          .eq('id', callId)
+          .maybeSingle();
+      if (row != null) {
+        return Map<String, dynamic>.from(row);
+      }
+    } catch (_) {}
+    return null;
   }
 
   Future<Map<String, dynamic>?> _fetchOfferFromDb(String callId) async {
@@ -813,6 +1091,13 @@ class InAppVoiceCallService {
   }
 
   Future<void> _cleanupTransportAndChannels() async {
+    _callSyncTimer?.cancel();
+    _callSyncTimer = null;
+    _bufferedOutgoingIce.clear();
+    _pendingIncomingIceBeforeAccept.clear();
+    _addedRemoteIceKeys.clear();
+    _isCallRecordPersisted = false;
+    unawaited(VoiceCallRingtoneService.instance.stopAll());
     try {
       await _transport?.dispose();
     } catch (_) {}

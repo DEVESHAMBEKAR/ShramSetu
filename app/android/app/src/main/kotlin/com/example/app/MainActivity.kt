@@ -11,10 +11,19 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.media.ToneGenerator
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -36,6 +45,15 @@ class MainActivity : FlutterActivity() {
     private var pendingGoogleAccountResult: MethodChannel.Result? = null
     private var pendingMicPermissionResult: MethodChannel.Result? = null
     private var pendingLaunchBookingId: String? = null
+    private var activeRingtone: Ringtone? = null
+    private var activeToneGenerator: ToneGenerator? = null
+    private val ringHandler = Handler(Looper.getMainLooper())
+    private var ringRunnable: Runnable? = null
+
+    override fun onDestroy() {
+        stopRingtoneInternal()
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -243,6 +261,18 @@ class MainActivity : FlutterActivity() {
                             result.success(false)
                         }
                     }
+                    "startOutgoingRingback" -> {
+                        startOutgoingRingbackInternal()
+                        result.success(true)
+                    }
+                    "startIncomingRingtone" -> {
+                        startIncomingRingtoneInternal()
+                        result.success(true)
+                    }
+                    "stopRingtone" -> {
+                        stopRingtoneInternal()
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -334,5 +364,106 @@ class MainActivity : FlutterActivity() {
             .build()
 
         nm.notify((System.currentTimeMillis() and 0x7FFFFFFF).toInt(), notif)
+    }
+
+    private fun startOutgoingRingbackInternal() {
+        stopRingtoneInternal()
+        try {
+            val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+            val tg = ToneGenerator(AudioManager.STREAM_VOICE_CALL, 72)
+            activeToneGenerator = tg
+            val runnable = object : Runnable {
+                override fun run() {
+                    try {
+                        activeToneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1100)
+                        ringHandler.postDelayed(this, 2800)
+                    } catch (_: Exception) {}
+                }
+            }
+            ringRunnable = runnable
+            ringHandler.post(runnable)
+        } catch (_: Exception) {}
+    }
+
+    private fun startIncomingRingtoneInternal() {
+        stopRingtoneInternal()
+        try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val rt = if (uri != null) RingtoneManager.getRingtone(applicationContext, uri) else null
+            if (rt != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    rt.isLooping = true
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                    rt.audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                }
+                rt.play()
+                activeRingtone = rt
+            } else {
+                // Fallback audible ring via ToneGenerator
+                val tg = ToneGenerator(AudioManager.STREAM_RING, 85)
+                activeToneGenerator = tg
+                val runnable = object : Runnable {
+                    override fun run() {
+                        try {
+                            activeToneGenerator?.startTone(ToneGenerator.TONE_SUP_RINGTONE, 1200)
+                            ringHandler.postDelayed(this, 2500)
+                        } catch (_: Exception) {}
+                    }
+                }
+                ringRunnable = runnable
+                ringHandler.post(runnable)
+            }
+            startRingVibration()
+        } catch (_: Exception) {}
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startRingVibration() {
+        try {
+            val pattern = longArrayOf(0, 500, 700)
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vm.defaultVibrator
+            } else {
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0))
+            } else {
+                vibrator.vibrate(pattern, 0)
+            }
+        } catch (_: Exception) {}
+    }
+
+    @Suppress("DEPRECATION")
+    private fun stopRingtoneInternal() {
+        try {
+            ringRunnable?.let { ringHandler.removeCallbacks(it) }
+            ringRunnable = null
+        } catch (_: Exception) {}
+        try {
+            activeRingtone?.stop()
+            activeRingtone = null
+        } catch (_: Exception) {}
+        try {
+            activeToneGenerator?.stopTone()
+            activeToneGenerator?.release()
+            activeToneGenerator = null
+        } catch (_: Exception) {}
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
+                vm.defaultVibrator
+            } else {
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            vibrator.cancel()
+        } catch (_: Exception) {}
     }
 }

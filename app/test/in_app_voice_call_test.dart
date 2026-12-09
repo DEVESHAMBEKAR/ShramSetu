@@ -7,6 +7,7 @@ import 'package:app/core/services/in_app_voice_call_service.dart';
 import 'package:app/core/services/local_storage_service.dart';
 import 'package:app/core/services/notification_service.dart';
 import 'package:app/core/services/shared_booking_store.dart';
+import 'package:app/core/services/voice_call_ringtone_service.dart';
 import 'package:app/core/services/voice_call_transport.dart';
 import 'package:app/features/customer/presentation/screens/customer_booking_detail_screen.dart';
 import 'package:app/shared/widgets/booking_communication_sheet.dart';
@@ -280,6 +281,153 @@ void main() {
 
       expect(find.text('Data Call Only With Connected Worker'), findsOneWidget);
       expect(find.text('Copy & Dial'), findsOneWidget);
+    });
+
+    testWidgets('Ringtone/ringback starts during ringing and stops on accept, decline, or endCall', (tester) async {
+      final mockTransport = MockVoiceCallTransport();
+      InAppVoiceCallService.instance.setTransportFactoryForTesting(() => mockTransport);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: NotificationService.navigatorKey,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                onPressed: () {
+                  InAppVoiceCallService.instance.startConnectedCall(
+                    context,
+                    bookingId: 'b-ringback-1',
+                    bookingStatus: BookingStatus.accepted,
+                    callerId: 'cust-ring-1',
+                    callerName: 'Aarav',
+                    callerRole: CommunicationRole.customer,
+                    calleeId: 'worker-ring-1',
+                    calleeName: 'Devesh',
+                    calleeRole: CommunicationRole.worker,
+                    assignedWorkerId: 'worker-ring-1',
+                    pushCallScreen: false,
+                  );
+                },
+                child: const Text('Start Outgoing Ring'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.text('Start Outgoing Ring'));
+      await tester.pump();
+      expect(VoiceCallRingtoneService.instance.isPlaying, isTrue);
+
+      await InAppVoiceCallService.instance.endCall(reason: 'Cancelled by caller');
+      await tester.pump();
+      expect(VoiceCallRingtoneService.instance.isPlaying, isFalse);
+
+      // Now test incoming ringtone -> decline
+      SharedBookingStore.instance.addExternalBooking({
+        'id': 'b-ring-incoming-1',
+        'status': 'onTheWay',
+        'customer_id': 'cust-ring-2',
+        'customer_name': 'Suryakant',
+        'worker_id': 'w-ring-2',
+        'worker_name': 'Devesh',
+        'service_name': 'Fan Repair',
+      });
+
+      await InAppVoiceCallService.instance.simulateIncomingCallForTesting(
+        {
+          'id': 'call-ring-incoming-1',
+          'booking_id': 'b-ring-incoming-1',
+          'caller_id': 'cust-ring-2',
+          'caller_name': 'Suryakant',
+          'caller_role': 'CUSTOMER',
+          'callee_id': 'w-ring-2',
+          'callee_name': 'Devesh',
+          'callee_role': 'WORKER',
+          'service_name': 'Fan Repair',
+          'status': 'ringing',
+          'sdp_offer': {'type': 'offer', 'sdp': 'mock-offer'},
+          'started_at': DateTime.now().toIso8601String(),
+        },
+        currentUserRole: CommunicationRole.worker,
+      );
+      await tester.pump();
+      expect(VoiceCallRingtoneService.instance.isPlaying, isTrue);
+
+      await InAppVoiceCallService.instance.declineIncomingCall();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(VoiceCallRingtoneService.instance.isPlaying, isFalse);
+    });
+
+    testWidgets('Buffers caller ICE candidates received before acceptIncomingCall and deduplicates them', (tester) async {
+      final mockTransport = MockVoiceCallTransport();
+      InAppVoiceCallService.instance.setTransportFactoryForTesting(() => mockTransport);
+
+      SharedBookingStore.instance.addExternalBooking({
+        'id': 'b-ice-buffer-1',
+        'status': 'inProgress',
+        'customer_id': 'cust-ice-1',
+        'customer_name': 'Rohan',
+        'worker_id': 'w-ice-1',
+        'worker_name': 'Devesh',
+        'service_name': 'MCB Fix',
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: NotificationService.navigatorKey,
+          home: const Scaffold(body: Center(child: Text('Ready'))),
+        ),
+      );
+
+      final cand1 = {
+        'candidate': 'candidate:1 1 UDP 2122252543 192.168.1.10 50000 typ host',
+        'sdpMid': '0',
+        'sdpMLineIndex': 0,
+      };
+      final cand2 = {
+        'candidate': 'candidate:2 1 UDP 1686052607 49.36.1.20 51000 typ srflx',
+        'sdpMid': '0',
+        'sdpMLineIndex': 0,
+      };
+
+      await InAppVoiceCallService.instance.simulateIncomingCallForTesting(
+        {
+          'id': 'call-ice-buffer-1',
+          'booking_id': 'b-ice-buffer-1',
+          'caller_id': 'cust-ice-1',
+          'caller_name': 'Rohan',
+          'caller_role': 'CUSTOMER',
+          'callee_id': 'w-ice-1',
+          'callee_name': 'Devesh',
+          'callee_role': 'WORKER',
+          'service_name': 'MCB Fix',
+          'status': 'ringing',
+          'sdp_offer': {'type': 'offer', 'sdp': 'mock-offer-ice'},
+          'caller_ice_candidates': [cand1],
+          'started_at': DateTime.now().toIso8601String(),
+        },
+        currentUserRole: CommunicationRole.worker,
+      );
+      await tester.pump();
+
+      // Simulate extra Broadcast ICE candidate and a duplicate before tapping Accept
+      await InAppVoiceCallService.instance.handleRemoteIceSignalForTesting(cand2);
+      await InAppVoiceCallService.instance.handleRemoteIceSignalForTesting(cand1);
+
+      expect(mockTransport.receivedIceCandidates, isEmpty);
+
+      await InAppVoiceCallService.instance.acceptIncomingCall();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(VoiceCallRingtoneService.instance.isPlaying, isFalse);
+      expect(mockTransport.receivedIceCandidates.length, 2);
+      expect(mockTransport.receivedIceCandidates[0]['candidate'], cand1['candidate']);
+      expect(mockTransport.receivedIceCandidates[1]['candidate'], cand2['candidate']);
+
+      await InAppVoiceCallService.instance.endCall();
+      await tester.pump(const Duration(milliseconds: 1400));
     });
   });
 }
