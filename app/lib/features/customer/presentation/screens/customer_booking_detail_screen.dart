@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../../../core/config/dependency_injection.dart';
+import '../../../../core/models/booking_status.dart';
 import '../../../../core/utils/order_id_formatter.dart';
 import '../../../../core/models/communication_models.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -469,37 +470,43 @@ class _CustomerBookingDetailScreenState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: fg,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(icon, size: 14, color: Colors.white),
-                    const SizedBox(width: 6),
-                    Text(
-                      label,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 11,
-                        fontWeight: FontWeight.bold,
-                        letterSpacing: 0.5,
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: fg,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(icon, size: 14, color: Colors.white),
+                      const SizedBox(width: 6),
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          letterSpacing: 0.5,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-              Text(
-                '#$orderRef',
-                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: fg),
-              ),
-            ],
+                Text(
+                  '#$orderRef',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: fg),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           Text(
@@ -554,25 +561,32 @@ class _CustomerBookingDetailScreenState
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  const Row(
-                    children: [
-                      Icon(Icons.shield_outlined, color: AppColors.onTertiaryContainer),
-                      SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Doorstep Release OTP',
-                            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.onTertiaryContainer),
+                  const Expanded(
+                    child: Row(
+                      children: [
+                        Icon(Icons.shield_outlined, color: AppColors.onTertiaryContainer),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Doorstep Release OTP',
+                                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: AppColors.onTertiaryContainer),
+                              ),
+                              Text(
+                                'Share with partner only after work is done',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 10, color: AppColors.onTertiaryContainer),
+                              ),
+                            ],
                           ),
-                          Text(
-                            'Share with partner only after work is done',
-                            style: TextStyle(fontSize: 10, color: AppColors.onTertiaryContainer),
-                          ),
-                        ],
-                      ),
-                    ],
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: 8),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                     decoration: BoxDecoration(
@@ -690,29 +704,57 @@ class _CustomerBookingDetailScreenState
               ),
             ),
             const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.primary,
-                  side: const BorderSide(color: AppColors.outlineVariant),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF059669),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: () => BookingCommunicationSheet.startInAppDataCall(
+                      context,
+                      bookingId: bookingId,
+                      bookingStatus: BookingStatus.fromDbString(status),
+                      currentUserRole: CommunicationRole.customer,
+                      currentUserName: _booking['customer_name']?.toString() ?? 'Customer',
+                      currentUserId: _booking['customer_id']?.toString(),
+                      counterpartName: workerName,
+                      counterpartRole: CommunicationRole.worker,
+                      counterpartId: _booking['worker_id']?.toString(),
+                      serviceName: serviceName,
+                    ),
+                    icon: const Icon(Icons.wifi_calling_3, size: 17),
+                    label: const Text('Voice Call (Data)', overflow: TextOverflow.ellipsis),
+                  ),
                 ),
-                onPressed: () => BookingCommunicationSheet.show(
-                  context,
-                  bookingId: bookingId,
-                  currentUserRole: CommunicationRole.customer,
-                  currentUserName: _booking['customer_name']?.toString() ?? 'Customer',
-                  currentUserId: _booking['customer_id']?.toString(),
-                  counterpartName: workerName,
-                  counterpartRole: CommunicationRole.worker,
-                  counterpartId: _booking['worker_id']?.toString(),
-                  counterpartPhone: workerPhone,
-                  serviceName: serviceName,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.primary,
+                      side: const BorderSide(color: AppColors.outlineVariant),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: () => BookingCommunicationSheet.show(
+                      context,
+                      bookingId: bookingId,
+                      currentUserRole: CommunicationRole.customer,
+                      currentUserName: _booking['customer_name']?.toString() ?? 'Customer',
+                      currentUserId: _booking['customer_id']?.toString(),
+                      counterpartName: workerName,
+                      counterpartRole: CommunicationRole.worker,
+                      counterpartId: _booking['worker_id']?.toString(),
+                      counterpartPhone: workerPhone,
+                      serviceName: serviceName,
+                      bookingStatus: BookingStatus.fromDbString(status),
+                    ),
+                    icon: const Icon(Icons.chat_bubble_outline, size: 17),
+                    label: Text('Message $workerName', overflow: TextOverflow.ellipsis),
+                  ),
                 ),
-                icon: const Icon(Icons.chat_bubble_outline, size: 18),
-                label: Text('Message $workerName'),
-              ),
+              ],
             ),
           ] else if (isInProgress) ...[
             Container(
@@ -736,29 +778,57 @@ class _CustomerBookingDetailScreenState
               ),
             ),
             const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.primary,
-                  side: const BorderSide(color: AppColors.outlineVariant),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: const Color(0xFF059669),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: () => BookingCommunicationSheet.startInAppDataCall(
+                      context,
+                      bookingId: bookingId,
+                      bookingStatus: BookingStatus.fromDbString(status),
+                      currentUserRole: CommunicationRole.customer,
+                      currentUserName: _booking['customer_name']?.toString() ?? 'Customer',
+                      currentUserId: _booking['customer_id']?.toString(),
+                      counterpartName: workerName,
+                      counterpartRole: CommunicationRole.worker,
+                      counterpartId: _booking['worker_id']?.toString(),
+                      serviceName: serviceName,
+                    ),
+                    icon: const Icon(Icons.wifi_calling_3, size: 17),
+                    label: const Text('Voice Call (Data)', overflow: TextOverflow.ellipsis),
+                  ),
                 ),
-                onPressed: () => BookingCommunicationSheet.show(
-                  context,
-                  bookingId: bookingId,
-                  currentUserRole: CommunicationRole.customer,
-                  currentUserName: _booking['customer_name']?.toString() ?? 'Customer',
-                  currentUserId: _booking['customer_id']?.toString(),
-                  counterpartName: workerName,
-                  counterpartRole: CommunicationRole.worker,
-                  counterpartId: _booking['worker_id']?.toString(),
-                  counterpartPhone: workerPhone,
-                  serviceName: serviceName,
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.primary,
+                      side: const BorderSide(color: AppColors.outlineVariant),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                    ),
+                    onPressed: () => BookingCommunicationSheet.show(
+                      context,
+                      bookingId: bookingId,
+                      currentUserRole: CommunicationRole.customer,
+                      currentUserName: _booking['customer_name']?.toString() ?? 'Customer',
+                      currentUserId: _booking['customer_id']?.toString(),
+                      counterpartName: workerName,
+                      counterpartRole: CommunicationRole.worker,
+                      counterpartId: _booking['worker_id']?.toString(),
+                      counterpartPhone: workerPhone,
+                      serviceName: serviceName,
+                      bookingStatus: BookingStatus.fromDbString(status),
+                    ),
+                    icon: const Icon(Icons.chat_bubble_outline, size: 17),
+                    label: Text('Message $workerName', overflow: TextOverflow.ellipsis),
+                  ),
                 ),
-                icon: const Icon(Icons.chat_bubble_outline, size: 18),
-                label: Text('Message $workerName'),
-              ),
+              ],
             ),
           ] else if (isCompleted) ...[
             Row(
@@ -974,10 +1044,14 @@ class _CustomerBookingDetailScreenState
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Payment Summary',
-                style: AppTypography.titleMd.copyWith(fontWeight: FontWeight.bold, color: AppColors.primary),
+              Expanded(
+                child: Text(
+                  'Payment Summary',
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.titleMd.copyWith(fontWeight: FontWeight.bold, color: AppColors.primary),
+                ),
               ),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
@@ -1038,7 +1112,15 @@ class _CustomerBookingDetailScreenState
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant)),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 13, color: AppColors.onSurfaceVariant),
+            ),
+          ),
+          const SizedBox(width: 8),
           Text(
             isZeroCommission ? '₹0 (0% Commission)' : '₹${price.toStringAsFixed(0)}',
             style: TextStyle(

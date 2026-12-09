@@ -256,7 +256,15 @@ class _WorkerKycScreenState extends State<WorkerKycScreen> {
       ),
       child: ListTile(
         contentPadding: const EdgeInsets.all(AppSpacing.spacingMd),
-        onTap: hasDoc && doc != null ? () => DocumentViewerModal.show(context, doc: doc) : null,
+        onTap: hasDoc && doc != null
+            ? () {
+                final enriched = Map<String, dynamic>.from(doc);
+                if (_worker != null) {
+                  enriched.putIfAbsent('worker_code', () => _worker!.formattedWorkerId);
+                }
+                DocumentViewerModal.show(context, doc: enriched);
+              }
+            : null,
         leading: Container(
           padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
@@ -295,7 +303,13 @@ class _WorkerKycScreenState extends State<WorkerKycScreen> {
                     IconButton(
                       tooltip: 'View Document',
                       icon: const Icon(Icons.visibility_outlined, size: 20, color: AppColors.primary),
-                      onPressed: () => DocumentViewerModal.show(context, doc: doc),
+                      onPressed: () {
+                        final enriched = Map<String, dynamic>.from(doc);
+                        if (_worker != null) {
+                          enriched.putIfAbsent('worker_code', () => _worker!.formattedWorkerId);
+                        }
+                        DocumentViewerModal.show(context, doc: enriched);
+                      },
                     ),
                   if (needsReupload)
                     TextButton.icon(

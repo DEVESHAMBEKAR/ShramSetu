@@ -214,7 +214,7 @@ class _WorkerTopAppBarActionsState extends State<WorkerTopAppBarActions> {
     final guildName = worker?.guildName.isNotEmpty == true
         ? worker!.guildName
         : 'Cooperative Federation';
-    final guildId = worker?.guildId.isNotEmpty == true ? worker!.guildId : '101';
+    final guildId = worker?.formattedWorkerId ?? guildName;
 
     showModalBottomSheet(
       context: context,
@@ -267,7 +267,7 @@ class _WorkerTopAppBarActionsState extends State<WorkerTopAppBarActions> {
                           ),
                         ),
                         Text(
-                          'कामगार सहाय्य व तक्रार निवारण कक्ष • Guild #$guildId',
+                          'कामगार सहाय्य व तक्रार निवारण कक्ष • $guildId',
                           style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),
                         ),
                       ],

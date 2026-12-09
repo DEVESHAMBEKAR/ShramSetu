@@ -619,8 +619,11 @@ class _LiveFleetMapWidgetState extends State<LiveFleetMapWidget> {
   @override
   void didUpdateWidget(covariant LiveFleetMapWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.deliveries.length != widget.deliveries.length ||
-        oldWidget.workers.length != widget.workers.length) {
+    final oldDeliveryIds = oldWidget.deliveries.map((d) => d.bookingId).join(',');
+    final newDeliveryIds = widget.deliveries.map((d) => d.bookingId).join(',');
+    final oldWorkerIds = oldWidget.workers.map((w) => w.workerId).join(',');
+    final newWorkerIds = widget.workers.map((w) => w.workerId).join(',');
+    if (oldDeliveryIds != newDeliveryIds || oldWorkerIds != newWorkerIds) {
       _fitAll();
     }
   }

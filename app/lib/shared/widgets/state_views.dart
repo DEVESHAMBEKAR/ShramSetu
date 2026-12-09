@@ -26,12 +26,19 @@ class AppLoadingView extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            SizedBox(
-              width: size ?? 36.0,
-              height: size ?? 36.0,
-              child: const CircularProgressIndicator(
-                strokeWidth: 3.0,
-                valueColor: AlwaysStoppedAnimation<Color>(AppColors.deepTeal),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: AppColors.primaryContainer.withValues(alpha: 0.45),
+                shape: BoxShape.circle,
+              ),
+              child: SizedBox(
+                width: size ?? 36.0,
+                height: size ?? 36.0,
+                child: const CircularProgressIndicator(
+                  strokeWidth: 3.0,
+                  valueColor: AlwaysStoppedAnimation<Color>(AppColors.deepTeal),
+                ),
               ),
             ),
             if (message != null) ...[
@@ -82,18 +89,37 @@ class AppEmptyView extends StatelessWidget {
           mainAxisAlignment: MainAxisAlignment.center,
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Container(
-              width: 72,
-              height: 72,
-              decoration: BoxDecoration(
-                color: AppColors.surfaceContainerLow,
-                shape: BoxShape.circle,
-                border: Border.all(color: AppColors.outlineVariant, width: 1.0),
-              ),
-              child: Icon(
-                icon,
-                size: 34,
-                color: AppColors.outline,
+            Semantics(
+              container: true,
+              child: Container(
+                width: 82,
+                height: 82,
+                decoration: BoxDecoration(
+                  color: AppColors.primaryContainer.withValues(alpha: 0.45),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: AppColors.surfaceContainerLowest,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppColors.outlineVariant, width: 1.0),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppColors.primary.withValues(alpha: 0.05),
+                        blurRadius: 10,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    icon,
+                    size: 30,
+                    color: AppColors.primary,
+                  ),
+                ),
               ),
             ),
             const SizedBox(height: AppSpacing.spacingMd),
@@ -320,4 +346,76 @@ class AppOfflineView extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Accessible, consistent confirmation dialog across all portals.
+Future<bool> showAppConfirmationDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  String confirmLabel = 'Confirm',
+  String cancelLabel = 'Cancel',
+  bool isDestructive = false,
+  IconData? icon,
+}) async {
+  final result = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      shape: const RoundedRectangleBorder(borderRadius: AppRadius.radiusXl),
+      title: Row(
+        children: [
+          if (icon != null) ...[
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: isDestructive
+                    ? AppColors.errorContainer
+                    : AppColors.primaryContainer,
+                borderRadius: AppRadius.radiusMd,
+              ),
+              child: Icon(
+                icon,
+                size: 20,
+                color: isDestructive ? AppColors.error : AppColors.primary,
+              ),
+            ),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: Text(
+              title.tr(),
+              style: AppTypography.titleMd.copyWith(
+                color: AppColors.primary,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+      content: Text(
+        message.tr(),
+        style: AppTypography.bodyMd.copyWith(
+          color: AppColors.onSurfaceVariant,
+          height: 1.45,
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: Text(cancelLabel.tr()),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.of(ctx).pop(true),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: isDestructive ? AppColors.error : AppColors.primary,
+            foregroundColor: Colors.white,
+            minimumSize: const Size(88, 42),
+            shape: const RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
+          ),
+          child: Text(confirmLabel.tr()),
+        ),
+      ],
+    ),
+  );
+  return result == true;
 }

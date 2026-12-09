@@ -10,13 +10,16 @@ import 'worker_discovery_screen.dart';
 import '../../data/models/customer_profile.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
+import '../../../../core/models/communication_models.dart';
 import '../../../../core/services/india_geography_service.dart';
 import '../../../../core/services/firebase_phone_auth_service.dart';
+import '../../../../core/services/in_app_voice_call_service.dart';
 import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../shared/widgets/address_map_picker_tile.dart';
 import '../../../../shared/widgets/notification_preferences_sheet.dart';
 import '../../../../shared/widgets/responsive_web_shell.dart';
+import '../../../../shared/widgets/state_views.dart';
 
 class CustomerMainLayout extends StatefulWidget {
   const CustomerMainLayout({super.key});
@@ -45,6 +48,12 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
     });
   }
 
+  @override
+  void dispose() {
+    InAppVoiceCallService.instance.stopListeningForIncomingCalls();
+    super.dispose();
+  }
+
   Future<void> _loadCustomerProfile() async {
     try {
       final user = await DI.authRepo.getCurrentUser();
@@ -64,6 +73,10 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
         LocalStorageService.setString('active_user_id', userId);
         LifecycleNotificationService.instance
             .startRealtimePhoneNotificationListener(userId);
+        InAppVoiceCallService.instance.startListeningForIncomingCalls(
+          identityIds: [userId],
+          currentUserRole: CommunicationRole.customer,
+        );
         var profile = await DI.userRepo.getCustomerProfile(userId);
         if (profile == null) {
           final phone = user?.phone ?? FirebasePhoneAuthService.instance.activePhoneNumber;
@@ -1136,6 +1149,15 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
                         side: const BorderSide(color: AppColors.outlineVariant),
                       ),
                       onPressed: () async {
+                        final confirmed = await showAppConfirmationDialog(
+                          context,
+                          title: 'Sign Out',
+                          message: 'Sign out of your ShramSetu Customer account?',
+                          confirmLabel: 'Sign Out',
+                          isDestructive: true,
+                          icon: Icons.logout_rounded,
+                        );
+                        if (!confirmed) return;
                         await DI.authRepo.logout();
                         if (mounted) Navigator.of(context).pushReplacementNamed('/onboarding');
                       },
@@ -1159,20 +1181,27 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
         child: Tooltip(
           message: label,
           preferBelow: false,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => setState(() => _currentIndex = index),
-            child: Container(
-              height: 44,
-              decoration: BoxDecoration(
-                color: isSelected ? AppColors.deepTeal.withValues(alpha: 0.12) : Colors.transparent,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              alignment: Alignment.center,
-              child: Icon(
-                isSelected ? iconFilled : iconOutlined,
-                color: isSelected ? AppColors.deepTeal : AppColors.outline,
-                size: 22,
+          child: Semantics(
+            button: true,
+            selected: isSelected,
+            label: label,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              hoverColor: AppColors.primary.withValues(alpha: 0.04),
+              onTap: () => setState(() => _currentIndex = index),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 160),
+                height: 44,
+                decoration: BoxDecoration(
+                  color: isSelected ? AppColors.primaryContainer : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  isSelected ? iconFilled : iconOutlined,
+                  color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
+                  size: 22,
+                ),
               ),
             ),
           ),
@@ -1181,24 +1210,40 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
     }
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       child: Material(
         color: Colors.transparent,
-        child: ListTile(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          tileColor: isSelected ? AppColors.deepTeal.withValues(alpha: 0.08) : Colors.transparent,
-          leading: Icon(
-            isSelected ? iconFilled : iconOutlined,
-            color: isSelected ? AppColors.deepTeal : AppColors.outline,
-          ),
-          title: Text(
-            label,
-            style: AppTypography.labelLg.copyWith(
-              color: isSelected ? AppColors.deepTeal : AppColors.outline,
-              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+        child: Semantics(
+          button: true,
+          selected: isSelected,
+          label: label,
+          child: ListTile(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            hoverColor: AppColors.primary.withValues(alpha: 0.04),
+            tileColor: isSelected ? AppColors.primaryContainer.withValues(alpha: 0.72) : Colors.transparent,
+            leading: Icon(
+              isSelected ? iconFilled : iconOutlined,
+              color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
             ),
+            title: Text(
+              label,
+              style: AppTypography.labelLg.copyWith(
+                color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+            trailing: isSelected
+                ? Container(
+                    width: 4,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: AppColors.secondary,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  )
+                : null,
+            onTap: () => setState(() => _currentIndex = index),
           ),
-          onTap: () => setState(() => _currentIndex = index),
         ),
       ),
     );
@@ -1207,54 +1252,63 @@ class _CustomerMainLayoutState extends State<CustomerMainLayout> {
   Widget _buildNavItem(int index, IconData iconOutlined, IconData iconFilled, String label, {bool hasBadge = false}) {
     final isSelected = _currentIndex == index;
     return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() => _currentIndex = index),
-        behavior: HitTestBehavior.opaque,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(
-                  isSelected ? iconFilled : iconOutlined,
-                  color: isSelected ? AppColors.secondary : AppColors.onSurfaceVariant,
-                  size: 22,
-                ),
-                if (hasBadge && !isSelected)
-                  Positioned(
-                    top: -1,
-                    right: -2,
-                    child: Container(
-                      width: 7,
-                      height: 7,
-                      decoration: const BoxDecoration(
-                        color: AppColors.secondary,
-                        shape: BoxShape.circle,
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        label: label,
+        child: InkWell(
+          onTap: () => setState(() => _currentIndex = index),
+          borderRadius: BorderRadius.circular(12),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Icon(
+                    isSelected ? iconFilled : iconOutlined,
+                    color: isSelected ? AppColors.secondary : AppColors.onSurfaceVariant,
+                    size: 22,
+                  ),
+                  if (hasBadge && !isSelected)
+                    Positioned(
+                      top: -1,
+                      right: -2,
+                      child: Container(
+                        width: 7,
+                        height: 7,
+                        decoration: const BoxDecoration(
+                          color: AppColors.secondary,
+                          shape: BoxShape.circle,
+                        ),
                       ),
                     ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: AppTypography.labelSm.copyWith(
-                color: isSelected ? AppColors.secondary : AppColors.onSurfaceVariant,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                fontSize: 10,
+                ],
               ),
-            ),
-            const SizedBox(height: 2),
-            Container(
-              width: 14,
-              height: 2,
-              decoration: BoxDecoration(
-                color: isSelected ? AppColors.secondary : Colors.transparent,
-                borderRadius: BorderRadius.circular(1),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.labelSm.copyWith(
+                  color: isSelected ? AppColors.secondary : AppColors.onSurfaceVariant,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                  fontSize: 10,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 2),
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                width: isSelected ? 18 : 0,
+                height: 2.5,
+                decoration: BoxDecoration(
+                  color: isSelected ? AppColors.secondary : Colors.transparent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

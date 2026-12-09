@@ -171,27 +171,32 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
                   child: SingleChildScrollView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.all(AppSpacing.marginMobile),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(height: 8),
-                        _buildHeader(),
-                        const SizedBox(height: 24),
-                        _buildOverviewCards(),
-                        const SizedBox(height: 24),
-                        _buildSectionTitle('Workforce', Icons.groups),
-                        const SizedBox(height: 12),
-                        _buildWorkforceGrid(),
-                        const SizedBox(height: 24),
-                        _buildSectionTitle('Operations', Icons.assignment),
-                        const SizedBox(height: 12),
-                        _buildOperationsGrid(),
-                        const SizedBox(height: 24),
-                        _buildSectionTitle('System Health', Icons.monitor_heart),
-                        const SizedBox(height: 12),
-                        _buildSystemHealthCards(),
-                        const SizedBox(height: 32),
-                      ],
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 1200),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SizedBox(height: 8),
+                            _buildHeader(),
+                            const SizedBox(height: 24),
+                            _buildOverviewCards(),
+                            const SizedBox(height: 24),
+                            _buildSectionTitle('Workforce', Icons.groups),
+                            const SizedBox(height: 12),
+                            _buildWorkforceGrid(),
+                            const SizedBox(height: 24),
+                            _buildSectionTitle('Operations', Icons.assignment),
+                            const SizedBox(height: 12),
+                            _buildOperationsGrid(),
+                            const SizedBox(height: 24),
+                            _buildSectionTitle('System Health', Icons.monitor_heart),
+                            const SizedBox(height: 12),
+                            _buildSystemHealthCards(),
+                            const SizedBox(height: 32),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -200,22 +205,48 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
 
   Widget _buildErrorState() {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Icon(Icons.error_outline, size: 48, color: AppColors.error),
-            const SizedBox(height: 16),
-            Text(_error!, style: AppTypography.bodyMd.copyWith(color: Colors.white70), textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            ElevatedButton.icon(
-              onPressed: _loadDashboardData,
-              icon: const Icon(Icons.refresh),
-              label: const Text('Retry'),
-              style: ElevatedButton.styleFrom(backgroundColor: AppColors.secondaryContainer),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: const Color(0xFF111827),
+              borderRadius: AppRadius.radiusMd,
+              border: Border.all(color: const Color(0xFF1F2937)),
             ),
-          ],
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: AppColors.error.withValues(alpha: 0.14),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(Icons.error_outline, size: 28, color: AppColors.error),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  _error!,
+                  style: AppTypography.bodyMd.copyWith(color: Colors.white70, height: 1.45),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 20),
+                ElevatedButton.icon(
+                  onPressed: _loadDashboardData,
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Retry'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.secondaryContainer,
+                    foregroundColor: Colors.white,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -343,36 +374,49 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
     Color color, {
     VoidCallback? onTap,
   }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: AppRadius.radiusMd,
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          borderRadius: AppRadius.radiusMd,
-          border: Border.all(color: color.withValues(alpha: 0.25)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: color, size: 20),
-            const SizedBox(height: 8),
-            Text(value, style: AppTypography.titleLg.copyWith(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 22)),
-            const SizedBox(height: 2),
-            Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppTypography.labelMd.copyWith(color: Colors.white70, fontSize: 11),
+    return Semantics(
+      button: onTap != null,
+      label: '$title: $value',
+      child: MouseRegion(
+        cursor: onTap != null ? SystemMouseCursors.click : MouseCursor.defer,
+        child: GestureDetector(
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.12),
+              borderRadius: AppRadius.radiusMd,
+              border: Border.all(color: color.withValues(alpha: 0.28)),
             ),
-            Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppTypography.labelSm.copyWith(color: Colors.white38, fontSize: 9),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Icon(icon, color: color, size: 20),
+                    if (onTap != null) Icon(Icons.arrow_outward_rounded, color: color.withValues(alpha: 0.7), size: 14),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(value, style: AppTypography.titleLg.copyWith(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 22)),
+                const SizedBox(height: 2),
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.labelMd.copyWith(color: Colors.white70, fontSize: 11),
+                ),
+                Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.labelSm.copyWith(color: Colors.white38, fontSize: 9),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
@@ -520,30 +564,36 @@ class _SuperAdminDashboardScreenState extends State<SuperAdminDashboardScreen> {
   }
 
   Widget _buildStatCard(String label, String value, IconData icon, Color color, {VoidCallback? onTap}) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: AppRadius.radiusMd,
-      child: Container(
-        width: MediaQuery.of(context).size.width > 600 ? 160 : (MediaQuery.of(context).size.width - 56) / 2,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: const Color(0xFF111827),
-          borderRadius: AppRadius.radiusMd,
-          border: Border.all(color: onTap != null ? color.withValues(alpha: 0.5) : const Color(0xFF1F2937)),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Icon(icon, color: color, size: 18),
-                Text(value, style: AppTypography.titleMd.copyWith(color: Colors.white, fontWeight: FontWeight.bold)),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(label, style: AppTypography.labelSm.copyWith(color: Colors.white54, fontSize: 10)),
-          ],
+    return Semantics(
+      button: onTap != null,
+      label: '$label: $value',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: AppRadius.radiusMd,
+        hoverColor: color.withValues(alpha: 0.12),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          width: MediaQuery.of(context).size.width > 600 ? 176 : (MediaQuery.of(context).size.width - 56) / 2,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFF111827),
+            borderRadius: AppRadius.radiusMd,
+            border: Border.all(color: onTap != null ? color.withValues(alpha: 0.45) : const Color(0xFF1F2937)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Icon(icon, color: color, size: 18),
+                  Text(value, style: AppTypography.titleMd.copyWith(color: Colors.white, fontWeight: FontWeight.bold)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Text(label, style: AppTypography.labelSm.copyWith(color: Colors.white60, fontSize: 11)),
+            ],
+          ),
         ),
       ),
     );

@@ -35,6 +35,9 @@ class Booking {
 class BookingFlowState {
   ServiceCategory? selectedCategory;
   Worker? selectedWorker;
+  String? selectedServiceName;
+  double? selectedServiceRate;
+  String? pricingExplanation;
   String? selectedDate;
   String? selectedTime;
   String? address;
@@ -47,6 +50,9 @@ class BookingFlowState {
   BookingFlowState({
     this.selectedCategory,
     this.selectedWorker,
+    this.selectedServiceName,
+    this.selectedServiceRate,
+    this.pricingExplanation,
     this.selectedDate,
     this.selectedTime,
     this.address,

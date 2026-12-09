@@ -526,17 +526,19 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
             ? booking['customer_name'].toString().trim()
             : 'Customer');
 
+    final bookingStatus = BookingStatus.fromDbString(booking['status']?.toString());
+
     if (type == 'Call') {
-      BookingCommunicationSheet.showCallDialog(
+      BookingCommunicationSheet.startInAppDataCall(
         context,
         bookingId: widget.bookingId,
+        bookingStatus: bookingStatus,
         currentUserRole: CommunicationRole.customer,
         currentUserName: customerName,
         currentUserId: customerId,
         counterpartName: workerName,
         counterpartRole: CommunicationRole.worker,
         counterpartId: workerId,
-        phoneNumber: phone,
         serviceName: serviceName,
       );
       return;
@@ -553,6 +555,7 @@ class _CustomerLiveTrackingScreenState extends State<CustomerLiveTrackingScreen>
       counterpartId: workerId,
       counterpartPhone: phone,
       serviceName: serviceName,
+      bookingStatus: bookingStatus,
     );
   }
 

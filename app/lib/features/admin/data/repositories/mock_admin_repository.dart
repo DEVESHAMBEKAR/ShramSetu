@@ -123,6 +123,10 @@ class MockAdminRepository implements IAdminRepository {
             bankVerified: w.bankVerified,
             bankVerificationStatus: w.bankVerificationStatus,
             bankVerificationRemarks: w.bankVerificationRemarks,
+            workerSerial: w.workerSerial,
+            workerCode: w.workerCode,
+            countryCode: w.countryCode,
+            verificationToken: w.verificationToken,
           ),
         )
         .toList();
@@ -526,6 +530,14 @@ class MockAdminRepository implements IAdminRepository {
         ],
         isUnionGold: true,
         isCoopMaster: true,
+        workerCode: updatedProfile.formattedWorkerId.startsWith('SS-') ? updatedProfile.formattedWorkerId : updatedProfile.workerCode,
+        workerSerial: updatedProfile.workerSerial,
+        countryCode: updatedProfile.countryCode,
+        guildId: updatedProfile.guildId,
+        federationRefId: updatedProfile.federationRefId,
+        federationName: updatedProfile.guildName,
+        district: updatedProfile.district,
+        city: updatedProfile.city,
       ));
 
       await LifecycleNotificationService.instance.notifyWorkerApprovalStage(

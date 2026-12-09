@@ -72,6 +72,14 @@ class FairMatchService implements IFairMatchService {
           isUnionGold: res.worker.isUnionGold,
           isCoopMaster: res.worker.isCoopMaster,
           customTag: res.rank == 1 ? 'FairMatch Recommended' : null,
+          workerCode: res.worker.workerCode,
+          workerSerial: res.worker.workerSerial,
+          countryCode: res.worker.countryCode,
+          guildId: res.worker.guildId,
+          federationRefId: res.worker.federationRefId,
+          federationName: res.worker.federationName,
+          district: res.worker.district,
+          city: res.worker.city,
         );
 
         return FairMatchResult(

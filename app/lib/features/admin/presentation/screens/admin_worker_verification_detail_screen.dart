@@ -169,9 +169,11 @@ class _AdminWorkerVerificationDetailScreenState
 
   /// Opens the document directly inside the app viewer modal.
   Future<void> _viewDocument(Map<String, dynamic> doc) async {
+    final enrichedDoc = Map<String, dynamic>.from(doc)
+      ..putIfAbsent('worker_code', () => _worker.formattedWorkerId);
     await DocumentViewerModal.show(
       context,
-      doc: doc,
+      doc: enrichedDoc,
       isAdmin: true,
       onApprove: () => _updateDocumentStatus(doc, 'APPROVED'),
       onFlag: () => _updateDocumentStatus(doc, 'FLAGGED'),
@@ -1277,7 +1279,7 @@ class _AdminWorkerVerificationDetailScreenState
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Worker ID: ${_worker.id.length > 12 ? _worker.id.substring(0, 12) : _worker.id} • Phone: ${_worker.phone}',
+                      'Worker ID: ${_worker.formattedWorkerId} • Phone: ${_worker.phone}',
                       style: const TextStyle(fontSize: 12, color: AppColors.outline),
                     ),
                   ],
@@ -2452,11 +2454,7 @@ class _AdminWorkerVerificationDetailScreenState
                     location: _worker.serviceLocation,
                     address: _worker.address,
                   );
-            final memId = (_worker.membershipId?.isNotEmpty == true && _worker.membershipId != 'Pending Assignment')
-                ? _worker.membershipId!
-                : ((_worker.guildId.isNotEmpty && _worker.guildId != 'None' && _worker.guildId != '#' && _worker.guildId != 'Pending Assignment')
-                    ? _worker.guildId
-                    : 'FED-${fed.city.substring(0, fed.city.length >= 3 ? 3 : fed.city.length).toUpperCase()}-2024-${_worker.id.replaceAll(RegExp(r'[^0-9]'), '').padRight(4, '7').substring(0, 4)}');
+            final memId = _worker.formattedWorkerId;
 
             final displayFedName = (_worker.guildName.isNotEmpty &&
                     _worker.guildName != 'None' &&

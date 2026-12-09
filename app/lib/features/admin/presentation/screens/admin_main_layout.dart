@@ -3,6 +3,7 @@ import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_radius.dart';
+import '../../../../shared/widgets/state_views.dart';
 import 'admin_dashboard_screen.dart';
 import 'admin_services_screen.dart';
 import 'admin_bookings_screen.dart';
@@ -235,6 +236,15 @@ class _AdminMainLayoutState extends State<AdminMainLayout> {
                   side: const BorderSide(color: AppColors.outlineVariant),
                 ),
                 onPressed: () async {
+                  final confirmed = await showAppConfirmationDialog(
+                    context,
+                    title: 'Sign Out',
+                    message: 'Sign out of the Federation Admin portal on this device?',
+                    confirmLabel: 'Sign Out',
+                    isDestructive: true,
+                    icon: Icons.logout_rounded,
+                  );
+                  if (!confirmed) return;
                   await DI.authRepo.logout();
                   if (mounted) Navigator.of(context).pushReplacementNamed('/onboarding');
                 },
@@ -250,51 +260,114 @@ class _AdminMainLayoutState extends State<AdminMainLayout> {
 
   Widget _buildDesktopNavItem(int index, IconData iconOutlined, IconData iconFilled, String label) {
     final isSelected = _currentIndex == index;
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      child: ListTile(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        tileColor: isSelected ? AppColors.primary.withValues(alpha: 0.08) : Colors.transparent,
-        leading: Icon(
-          isSelected ? iconFilled : iconOutlined,
-          color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
-        ),
-        title: Text(
-          label,
-          style: AppTypography.labelLg.copyWith(
-            color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: label,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            onTap: () => setState(() => _currentIndex = index),
+            borderRadius: BorderRadius.circular(10),
+            hoverColor: AppColors.primary.withValues(alpha: 0.04),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              decoration: BoxDecoration(
+                color: isSelected
+                    ? AppColors.primary.withValues(alpha: 0.08)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: isSelected
+                      ? AppColors.primary.withValues(alpha: 0.14)
+                      : Colors.transparent,
+                ),
+              ),
+              child: Row(
+                children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    width: 3,
+                    height: isSelected ? 18 : 0,
+                    margin: EdgeInsets.only(right: isSelected ? 10 : 0),
+                    decoration: BoxDecoration(
+                      color: AppColors.secondary,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Icon(
+                    isSelected ? iconFilled : iconOutlined,
+                    size: 20,
+                    color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.labelLg.copyWith(
+                        color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
+                        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ),
-        onTap: () => setState(() => _currentIndex = index),
       ),
     );
   }
 
   Widget _buildNavItem(int index, IconData iconOutlined, IconData iconFilled, String label) {
     final isSelected = _currentIndex == index;
-    return GestureDetector(
-      onTap: () => setState(() => _currentIndex = index),
-      behavior: HitTestBehavior.opaque,
-      child: SizedBox(
-        width: 64,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              isSelected ? iconFilled : iconOutlined,
-              color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
-              size: 22,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: AppTypography.labelSm.copyWith(
-                color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: label,
+      child: GestureDetector(
+        onTap: () => setState(() => _currentIndex = index),
+        behavior: HitTestBehavior.opaque,
+        child: SizedBox(
+          width: 64,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                width: isSelected ? 22 : 0,
+                height: 2.5,
+                margin: const EdgeInsets.only(bottom: 3),
+                decoration: BoxDecoration(
+                  color: AppColors.secondary,
+                  borderRadius: BorderRadius.circular(2),
+                ),
               ),
-            ),
-          ],
+              Icon(
+                isSelected ? iconFilled : iconOutlined,
+                color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
+                size: 22,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.labelSm.copyWith(
+                  color: isSelected ? AppColors.primary : AppColors.onSurfaceVariant,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

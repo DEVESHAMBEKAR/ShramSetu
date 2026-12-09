@@ -7,6 +7,8 @@ import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/utils/order_id_formatter.dart';
 import 'worker_job_detail_screen.dart';
 import '../widgets/worker_bank_update_dialog.dart';
+import '../../../../shared/widgets/app_card.dart';
+import '../../../../shared/widgets/state_views.dart';
 
 class WorkerJobRequestsScreen extends StatefulWidget {
   const WorkerJobRequestsScreen({super.key});
@@ -86,7 +88,14 @@ class _WorkerJobRequestsScreenState extends State<WorkerJobRequestsScreen> {
         future: _jobsFuture,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator(color: AppColors.primary));
+            return const AppLoadingView(message: 'Loading active & queued jobs...');
+          }
+          if (snapshot.hasError) {
+            return AppErrorView(
+              title: 'Unable to Load Jobs',
+              message: snapshot.error.toString(),
+              onRetry: _refresh,
+            );
           }
           final jobs = snapshot.data ?? [];
           final bankLocked = _workerProfile?.requiresBankVerificationForWork == true;
@@ -96,35 +105,10 @@ class _WorkerJobRequestsScreenState extends State<WorkerJobRequestsScreen> {
               if (bankLocked && _workerProfile != null) _buildBankLockBanner(_workerProfile!),
               Expanded(
                 child: jobs.isEmpty
-                    ? Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: 72,
-                              height: 72,
-                              decoration: BoxDecoration(
-                                color: AppColors.outlineVariant.withValues(alpha: 0.5),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(Icons.assignment_outlined, size: 36, color: AppColors.onSurfaceVariant),
-                            ),
-                            const SizedBox(height: 16),
-                            const Text(
-                              'No active job requests',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            const Text(
-                              'New customer bookings will appear here instantly',
-                              style: TextStyle(fontSize: 12, color: AppColors.onSurfaceVariant),
-                            ),
-                          ],
-                        ),
+                    ? const AppEmptyView(
+                        icon: Icons.assignment_outlined,
+                        title: 'No active job requests',
+                        subtitle: 'New customer bookings will appear here instantly',
                       )
                     : RefreshIndicator(
                         color: AppColors.primary,
@@ -223,7 +207,8 @@ class _WorkerJobRequestsScreenState extends State<WorkerJobRequestsScreen> {
   Widget _buildJobCard(JobRequest job) {
     final bankLocked = (_workerProfile?.requiresBankVerificationForWork ?? false) &&
         job.status == BookingStatus.pending;
-    return GestureDetector(
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpacing.spacingMd),
       onTap: () {
         if (bankLocked && _workerProfile != null) {
           showWorkerBankUpdatePopup(
@@ -238,21 +223,7 @@ class _WorkerJobRequestsScreenState extends State<WorkerJobRequestsScreen> {
           MaterialPageRoute(builder: (_) => WorkerJobDetailScreen(jobId: job.id)),
         ).then((_) => _refresh());
       },
-      child: Container(
-        padding: const EdgeInsets.all(AppSpacing.spacingMd),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.outlineVariant),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.03),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Column(
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
@@ -380,7 +351,6 @@ class _WorkerJobRequestsScreenState extends State<WorkerJobRequestsScreen> {
             ),
           ],
         ),
-      ),
     );
   }
 }

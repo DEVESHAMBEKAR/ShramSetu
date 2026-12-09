@@ -1,8 +1,12 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../../core/models/booking_status.dart';
 import '../../core/models/communication_models.dart';
+import '../../core/models/voice_call_models.dart';
 import '../../core/services/communication_service.dart';
+import '../../core/services/in_app_voice_call_service.dart';
+import '../../core/utils/order_id_formatter.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/app_radius.dart';
 import '../../core/theme/app_spacing.dart';
@@ -20,6 +24,7 @@ class BookingCommunicationSheet extends StatefulWidget {
   final String? counterpartId;
   final String? counterpartPhone;
   final String serviceName;
+  final BookingStatus? bookingStatus;
 
   const BookingCommunicationSheet({
     super.key,
@@ -32,6 +37,7 @@ class BookingCommunicationSheet extends StatefulWidget {
     this.counterpartId,
     this.counterpartPhone,
     this.serviceName = 'Cooperative Service',
+    this.bookingStatus,
   });
 
   /// Opens the real-time in-app messaging sheet for [bookingId].
@@ -46,6 +52,7 @@ class BookingCommunicationSheet extends StatefulWidget {
     String? counterpartId,
     String? counterpartPhone,
     String serviceName = 'Cooperative Service',
+    BookingStatus? bookingStatus,
   }) {
     return showModalBottomSheet<void>(
       context: context,
@@ -61,12 +68,47 @@ class BookingCommunicationSheet extends StatefulWidget {
         counterpartId: counterpartId,
         counterpartPhone: counterpartPhone,
         serviceName: serviceName,
+        bookingStatus: bookingStatus,
       ),
     );
   }
 
-  /// Opens a consistent direct-call modal with clipboard copy + quick switch to live chat,
-  /// and logs the call attempt into the booking communication timeline.
+  /// Directly launches a WhatsApp-style in-app internet voice call for connected bookings.
+  static Future<VoiceCallSession?> startInAppDataCall(
+    BuildContext context, {
+    required String bookingId,
+    BookingStatus? bookingStatus,
+    required CommunicationRole currentUserRole,
+    required String currentUserName,
+    String? currentUserId,
+    required String counterpartName,
+    required CommunicationRole counterpartRole,
+    String? counterpartId,
+    String serviceName = 'Cooperative Service',
+  }) async {
+    final resolvedCallerId = await CommunicationService.instance.resolveSenderId(
+      explicitSenderId: currentUserId,
+      role: currentUserRole,
+    );
+    if (!context.mounted) return null;
+    return InAppVoiceCallService.instance.startConnectedCall(
+      context,
+      bookingId: bookingId,
+      bookingStatus: bookingStatus,
+      callerId: resolvedCallerId,
+      callerName: currentUserName,
+      callerRole: currentUserRole,
+      calleeId: counterpartId,
+      calleeName: counterpartName,
+      calleeRole: counterpartRole,
+      assignedWorkerId:
+          counterpartRole == CommunicationRole.worker ? counterpartId : resolvedCallerId,
+      serviceName: serviceName,
+    );
+  }
+
+  /// Opens a consistent direct-call modal offering in-app internet voice call (for connected
+  /// booking counterparts) plus clipboard phone fallback, and logs call attempts cleanly.
   static Future<void> showCallDialog(
     BuildContext context, {
     required String bookingId,
@@ -78,13 +120,19 @@ class BookingCommunicationSheet extends StatefulWidget {
     String? counterpartId,
     String? phoneNumber,
     String serviceName = 'Cooperative Service',
+    BookingStatus? bookingStatus,
   }) async {
     final cleanPhone = (phoneNumber != null && phoneNumber.trim().isNotEmpty)
         ? phoneNumber.trim()
         : '+91 98000 12345';
-    final shortRef = bookingId.length >= 4
-        ? bookingId.substring(0, 4).toUpperCase()
-        : bookingId.toUpperCase();
+    final orderDisplay = OrderIdFormatter.display(bookingId);
+    final isCustomerWorkerPair =
+        currentUserRole != CommunicationRole.admin &&
+        counterpartRole != CommunicationRole.admin &&
+        currentUserRole != counterpartRole;
+    final canAttemptDataCall = isCustomerWorkerPair &&
+        (bookingStatus == null ||
+            BookingCallEligibility.isConnectedBookingStatus(bookingStatus));
 
     return showDialog<void>(
       context: context,
@@ -116,10 +164,50 @@ class BookingCommunicationSheet extends StatefulWidget {
                 borderRadius: AppRadius.radiusSm,
               ),
               child: Text(
-                '${counterpartRole.displayLabel} • #SS-$shortRef',
+                '${counterpartRole.displayLabel} • $orderDisplay',
                 style: AppTypography.labelSm.copyWith(color: AppColors.onSurfaceVariant),
               ),
             ),
+            if (isCustomerWorkerPair) ...[
+              const SizedBox(height: AppSpacing.spacingSm),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: canAttemptDataCall
+                        ? const Color(0xFF059669)
+                        : AppColors.surfaceContainerHigh,
+                    foregroundColor: canAttemptDataCall ? Colors.white : AppColors.outline,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: AppRadius.radiusLg),
+                  ),
+                  onPressed: canAttemptDataCall
+                      ? () {
+                          Navigator.pop(dialogCtx);
+                          startInAppDataCall(
+                            context,
+                            bookingId: bookingId,
+                            bookingStatus: bookingStatus,
+                            currentUserRole: currentUserRole,
+                            currentUserName: currentUserName,
+                            currentUserId: currentUserId,
+                            counterpartName: counterpartName,
+                            counterpartRole: counterpartRole,
+                            counterpartId: counterpartId,
+                            serviceName: serviceName,
+                          );
+                        }
+                      : null,
+                  icon: const Icon(Icons.wifi_calling_3, size: 18),
+                  label: Text(
+                    canAttemptDataCall
+                        ? 'Voice Call (Internet Data)'
+                        : 'Data Call Only With Connected Worker',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(height: AppSpacing.spacingSm),
             Text(
               'Direct Cooperative Line:',
@@ -435,6 +523,7 @@ class _BookingCommunicationSheetState extends State<BookingCommunicationSheet> {
                           counterpartId: widget.counterpartId,
                           phoneNumber: widget.counterpartPhone,
                           serviceName: widget.serviceName,
+                          bookingStatus: widget.bookingStatus,
                         );
                       },
                     ),

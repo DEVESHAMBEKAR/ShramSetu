@@ -10,6 +10,7 @@ import '../../../booking/data/models/booking_models.dart';
 import '../../../booking/presentation/screens/booking_date_time_screen.dart';
 import '../../../../shared/widgets/shramsetu_brand_mark.dart';
 import '../../../../core/localization/locale_controller.dart';
+import '../../../../core/services/ai_skill_pricing_service.dart';
 
 class WorkerProfileScreen extends StatefulWidget {
   final Worker worker;
@@ -433,15 +434,23 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                                         letterSpacing: 0.6,
                                       ),
                                     ),
-                                    Text(
-                                      'Member #${widget.worker.id} • ${widget.worker.locationTag}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppTypography.labelSm.copyWith(
-                                        color: AppColors.primary,
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 10.5,
-                                      ),
+                                    Builder(
+                                      builder: (context) {
+                                        final code = widget.worker.generatedWorkerId;
+                                        final subtitle = (code != null && code.isNotEmpty)
+                                            ? 'Worker ID: $code • ${widget.worker.locationTag}'
+                                            : widget.worker.locationTag;
+                                        return Text(
+                                          subtitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: AppTypography.labelSm.copyWith(
+                                            color: AppColors.primary,
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 10.5,
+                                          ),
+                                        );
+                                      },
                                     ),
                                   ],
                                 ),
@@ -697,6 +706,12 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
   }
 
   Widget _buildGazetteTariffRateCard() {
+    final priceRec = AiSkillPricingService.instance.recommend(
+      categoryId: widget.category.id,
+      serviceName: bookingFlowState.selectedServiceName ?? widget.category.name,
+      explicitServiceRate: bookingFlowState.selectedServiceRate,
+      worker: widget.worker,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(AppSpacing.marginMobile, 4, AppSpacing.marginMobile, 8),
       child: Container(
@@ -800,14 +815,14 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        '₹${widget.worker.rate.toStringAsFixed(0)}',
+                        '₹${priceRec.bestPrice}',
                         style: AppTypography.titleMd.copyWith(
                           color: AppColors.primary,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
                       Text(
-                        'Max Govt Cap',
+                        'Best Price • ₹0 Extra',
                         style: AppTypography.labelSm.copyWith(
                           color: AppColors.civicVerifiedGreen,
                           fontSize: 9,
@@ -847,7 +862,7 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                           ),
                         ),
                         Text(
-                          'Standard repair per running item / fixture',
+                          priceRec.explanation,
                           style: AppTypography.bodySm.copyWith(
                             color: AppColors.onSurfaceVariant,
                             fontSize: 10,
@@ -860,14 +875,14 @@ class _WorkerProfileScreenState extends State<WorkerProfileScreen> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       Text(
-                        '₹${(widget.worker.rate * 0.75).round()}',
+                        '₹${priceRec.skillLaborComponent}',
                         style: AppTypography.titleMd.copyWith(
                           color: AppColors.primary,
                           fontWeight: FontWeight.bold,
                         ),
                       ),
                       Text(
-                        'Per Task Cap',
+                        'Included Skill Share',
                         style: AppTypography.labelSm.copyWith(
                           color: AppColors.onSurfaceVariant,
                           fontSize: 9,

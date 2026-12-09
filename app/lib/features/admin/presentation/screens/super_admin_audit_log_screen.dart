@@ -132,10 +132,15 @@ class _SuperAdminAuditLogScreenState extends State<SuperAdminAuditLogScreen> {
               ? _buildEmptyState()
               : RefreshIndicator(
                   onRefresh: _loadAuditLogs,
-                  child: ListView.builder(
-                    padding: const EdgeInsets.all(AppSpacing.marginMobile),
-                    itemCount: _entries.length,
-                    itemBuilder: (context, index) => _buildLogEntry(_entries[index]),
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 960),
+                      child: ListView.builder(
+                        padding: const EdgeInsets.all(AppSpacing.marginMobile),
+                        itemCount: _entries.length,
+                        itemBuilder: (context, index) => _buildLogEntry(_entries[index]),
+                      ),
+                    ),
                   ),
                 ),
     );

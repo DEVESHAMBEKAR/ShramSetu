@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/config/app_config.dart';
+import '../../../../core/services/ai_skill_pricing_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -17,6 +18,7 @@ import 'customer_booking_detail_screen.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
 import '../../../../core/models/booking_status.dart';
+import '../../../../shared/widgets/app_card.dart';
 import '../../../../shared/widgets/booking_status_badge.dart';
 import '../../../../shared/widgets/state_views.dart';
 import '../../../../shared/widgets/shramsetu_brand_mark.dart';
@@ -273,6 +275,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
 
 
   void _navigateToCategory(ServiceCategory category, {String? searchQuery}) {
+    bookingFlowState.selectedServiceName = null;
+    bookingFlowState.selectedServiceRate = null;
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -293,6 +297,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           : const ServiceCategory(id: 'c2', name: 'Plumbing', iconData: 'plumbing'),
     );
 
+    bookingFlowState.selectedServiceName = null;
+    bookingFlowState.selectedServiceRate = null;
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -313,6 +319,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           ? _categories.first
           : const ServiceCategory(id: 'c2', name: 'Plumbing', iconData: 'plumbing'),
     );
+    bookingFlowState.selectedServiceName = null;
+    bookingFlowState.selectedServiceRate = null;
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -397,7 +405,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   Navigator.pop(ctx);
                   final bId = _activeBooking!['id']?.toString() ?? '';
                   if (bId.isNotEmpty) {
-                    Navigator.push(
+                    bookingFlowState.selectedServiceName = null;
+    bookingFlowState.selectedServiceRate = null;
+    Navigator.push(
                       context,
                       MaterialPageRoute(
                         builder: (_) => CustomerLiveTrackingScreen(bookingId: bId),
@@ -1659,7 +1669,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
-          Navigator.push(
+          bookingFlowState.selectedServiceName = null;
+    bookingFlowState.selectedServiceRate = null;
+    Navigator.push(
             context,
             MaterialPageRoute(
               builder: (_) => CustomerBookingDetailScreen(booking: booking),
@@ -1790,7 +1802,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       padding: const EdgeInsets.symmetric(vertical: 8),
                     ),
                     onPressed: () {
-                      Navigator.push(
+                      bookingFlowState.selectedServiceName = null;
+    bookingFlowState.selectedServiceRate = null;
+    Navigator.push(
                         context,
                         MaterialPageRoute(
                           builder: (_) => CustomerBookingDetailScreen(booking: booking),
@@ -1812,7 +1826,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       elevation: 0,
                     ),
                     onPressed: () {
-                      Navigator.push(
+                      bookingFlowState.selectedServiceName = null;
+    bookingFlowState.selectedServiceRate = null;
+    Navigator.push(
                         context,
                         MaterialPageRoute(
                           builder: (_) => CustomerLiveTrackingScreen(bookingId: bookingId),
@@ -3291,8 +3307,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                           ),
                                           onPressed: () {
                                             Navigator.pop(modalCtx);
-                                            // Preselect category and worker
+                                            // Preselect exact sub-service rate & worker (zero extra surcharge)
                                             bookingFlowState.selectedCategory = matchedCategory;
+                                            bookingFlowState.selectedServiceName = sub.title;
+                                            bookingFlowState.selectedServiceRate = sub.rate;
                                             if (currentWorkers.isNotEmpty) {
                                               bookingFlowState.selectedWorker = currentWorkers.first;
                                             }
@@ -3504,6 +3522,8 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                                                 onPressed: () {
                                                   Navigator.pop(modalCtx);
                                                   bookingFlowState.selectedCategory = matchedCategory;
+                                                  bookingFlowState.selectedServiceName = null;
+                                                  bookingFlowState.selectedServiceRate = null;
                                                   bookingFlowState.selectedWorker = worker;
                                                   Navigator.of(context).push(
                                                     MaterialPageRoute(
@@ -3861,28 +3881,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
   }
 
   Widget _buildArtisanCard(Worker worker) {
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        borderRadius: AppRadius.radiusXl,
-        onTap: () => _navigateToWorkerProfile(worker),
-        child: Container(
-          padding: const EdgeInsets.all(AppSpacing.spacingMd),
-          decoration: BoxDecoration(
-            color: AppColors.surfaceContainerLowest,
-            borderRadius: AppRadius.radiusXl,
-            border: Border.all(color: AppColors.outlineVariant.withValues(alpha: 0.6)),
-            boxShadow: [
-              BoxShadow(
-                color: AppColors.primaryContainer.withValues(alpha: 0.04),
-                blurRadius: 6,
-                offset: const Offset(0, 2),
-              ),
-            ],
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpacing.spacingMd),
+      onTap: () => _navigateToWorkerProfile(worker),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -4101,7 +4105,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                           TextSpan(
                             children: [
                               TextSpan(
-                                text: '₹${worker.rate.toStringAsFixed(0)} ',
+                                text: '₹${AiSkillPricingService.instance.recommend(categoryId: worker.categoryId, worker: worker).bestPrice} ',
                                 style: AppTypography.titleMd.copyWith(
                                   color: AppColors.onSurface,
                                   fontWeight: FontWeight.bold,
@@ -4170,8 +4174,6 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               ),
             ],
           ),
-        ),
-      ),
     );
   }
 

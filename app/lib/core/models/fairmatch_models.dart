@@ -278,6 +278,14 @@ class FairMatchResult {
       isCoopMaster: json['is_coop_master'] == true,
       serviceAreas: parsedServiceAreas,
       customTag: rank == 1 ? 'FairMatch Recommended' : null,
+      workerCode: (json['worker_code'] as String?)?.trim() ?? (json['membership_id'] as String?)?.trim(),
+      workerSerial: (json['worker_serial'] as num?)?.toInt(),
+      countryCode: (json['country_code'] as String?)?.trim().isNotEmpty == true ? json['country_code'].toString().trim() : 'IN',
+      guildId: (json['worker_code'] ?? json['membership_id'])?.toString(),
+      federationRefId: json['federation_ref_id']?.toString() ?? json['federation_id']?.toString(),
+      federationName: json['federation_name']?.toString(),
+      district: json['district']?.toString(),
+      city: json['city']?.toString(),
     );
 
     return FairMatchResult(

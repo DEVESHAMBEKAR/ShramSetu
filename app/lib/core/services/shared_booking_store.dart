@@ -167,7 +167,7 @@ class SharedBookingStore {
       'base_amount': amount,
       'booking_type': bookingType,
       'payment_method': paymentMethod,
-      'labor_allowance': 50.0,
+      'labor_allowance': 0.0,
       'distance_km': 1.4,
       'status': status ?? BookingStatus.pending.toDbString(),
       'otp': generatedOtp,
@@ -371,11 +371,11 @@ class SharedBookingStore {
       final rawBase = b['base_amount'] ?? b['amount'];
       final base = (rawBase is num)
           ? rawBase.toDouble()
-          : (double.tryParse(rawBase?.toString() ?? '') ?? 358.0);
+          : (double.tryParse(rawBase?.toString() ?? '') ?? 249.0);
       final rawAllow = b['labor_allowance'];
       final allowance = (rawAllow is num)
           ? rawAllow.toDouble()
-          : (double.tryParse(rawAllow?.toString() ?? '') ?? 35.0);
+          : (double.tryParse(rawAllow?.toString() ?? '') ?? 0.0);
       final dist = b['distance_km'] != null ? '${b['distance_km']} km' : '1.8 km';
 
       final serviceMap = (b['services'] is Map) ? b['services'] as Map : null;

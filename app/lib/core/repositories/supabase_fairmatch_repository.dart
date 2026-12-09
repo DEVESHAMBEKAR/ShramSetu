@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/fairmatch_models.dart';
 import '../services/fairmatch_engine.dart';
+import '../services/ai_skill_pricing_service.dart';
 import '../../features/customer/data/models/customer_models.dart';
 import 'i_fairmatch_repository.dart';
 
@@ -58,15 +59,57 @@ class SupabaseFairMatchRepository implements IFairMatchRepository {
       }
 
       final workersRaw = data['workers'] as List? ?? [];
-      final List<FairMatchResult> results = [];
-
-      for (int i = 0; i < workersRaw.length; i++) {
-        final rawItem = workersRaw[i];
+      final List<Map<String, dynamic>> rawItems = [];
+      for (final rawItem in workersRaw) {
         if (rawItem is Map) {
           final item = Map<String, dynamic>.from(rawItem);
           item.putIfAbsent('requested_service_id', () => serviceId);
-          results.add(FairMatchResult.fromJson(item, i + 1));
+          rawItems.add(item);
         }
+      }
+
+      // Enrich with generated Worker IDs (worker_code / worker_serial) so UI never shows raw UUIDs
+      if (rawItems.isNotEmpty) {
+        try {
+          final wIds = rawItems
+              .map((m) => (m['id'] ?? m['worker_id'])?.toString() ?? '')
+              .where((id) => id.isNotEmpty)
+              .toList();
+          if (wIds.isNotEmpty) {
+            final metaRows = await _supabase
+                .from('workers')
+                .select('id, worker_code, worker_serial, membership_id, country_code, federation_ref_id, federation_name, district, city')
+                .inFilter('id', wIds);
+            final metaById = <String, Map<String, dynamic>>{};
+            for (final mr in (metaRows as List)) {
+              final id = mr['id']?.toString();
+              if (id != null && id.isNotEmpty) {
+                metaById[id] = Map<String, dynamic>.from(mr as Map);
+              }
+            }
+            for (final item in rawItems) {
+              final id = (item['id'] ?? item['worker_id'])?.toString() ?? '';
+              final meta = metaById[id];
+              if (meta != null) {
+                item.putIfAbsent('worker_code', () => meta['worker_code']);
+                item.putIfAbsent('worker_serial', () => meta['worker_serial']);
+                item.putIfAbsent('membership_id', () => meta['membership_id']);
+                item.putIfAbsent('country_code', () => meta['country_code']);
+                item.putIfAbsent('federation_ref_id', () => meta['federation_ref_id']);
+                item.putIfAbsent('federation_name', () => meta['federation_name']);
+                item.putIfAbsent('district', () => meta['district']);
+                item.putIfAbsent('city', () => meta['city']);
+              }
+            }
+          }
+        } catch (metaErr) {
+          debugPrint('[FairMatchRepo] Worker code enrichment note: $metaErr');
+        }
+      }
+
+      final List<FairMatchResult> results = [];
+      for (int i = 0; i < rawItems.length; i++) {
+        results.add(FairMatchResult.fromJson(rawItems[i], i + 1));
       }
 
       debugPrint('[FairMatchRepo] Successfully fetched ${results.length} FairMatch ranked workers from DB.');
@@ -91,6 +134,7 @@ class SupabaseFairMatchRepository implements IFairMatchRepository {
       final workerRows = await _supabase.from('workers').select('''
         id, bio, experience_years, rating, review_count, completed_jobs, is_available,
         worker_status, location_tag, service_areas, city, district, federation_ref_id,
+        federation_name, worker_code, worker_serial, membership_id, country_code,
         trade, primary_skill, latitude, longitude, is_union_gold, is_coop_master,
         users!inner(full_name, avatar_url)
       ''');
@@ -134,11 +178,11 @@ class SupabaseFairMatchRepository implements IFairMatchRepository {
         final dist = _haversineKm(customerLat, customerLng, wLat, wLng);
         final areas = (r['service_areas'] as List?)?.map((e) => e.toString()).toList() ?? const <String>[];
 
-        final worker = Worker(
+        final baseWorker = Worker(
           id: wId,
           name: (u['full_name']?.toString() ?? 'Verified Artisan'),
           categoryId: serviceId,
-          rate: 349,
+          rate: 249,
           rating: (r['rating'] as num?)?.toDouble() ?? 0.0,
           reviewCount: (r['review_count'] as num?)?.toInt() ?? 0,
           jobsCompleted: (r['completed_jobs'] as num?)?.toInt() ?? 0,
@@ -157,6 +201,49 @@ class SupabaseFairMatchRepository implements IFairMatchRepository {
           serviceAreas: areas,
           isUnionGold: r['is_union_gold'] == true,
           isCoopMaster: r['is_coop_master'] == true,
+          workerCode: (r['worker_code'] as String?)?.trim() ?? (r['membership_id'] as String?)?.trim(),
+          workerSerial: (r['worker_serial'] as num?)?.toInt(),
+          countryCode: (r['country_code'] as String?)?.trim().isNotEmpty == true ? r['country_code'].toString().trim() : 'IN',
+          guildId: (r['worker_code'] ?? r['membership_id'])?.toString(),
+          federationRefId: r['federation_ref_id']?.toString(),
+          federationName: r['federation_name']?.toString(),
+          district: r['district']?.toString(),
+          city: r['city']?.toString(),
+        );
+        final bestPrice = AiSkillPricingService.instance
+            .recommend(
+              categoryId: serviceId,
+              serviceName: r['trade']?.toString() ?? serviceName,
+              worker: baseWorker,
+            )
+            .bestPrice;
+        final worker = Worker(
+          id: baseWorker.id,
+          name: baseWorker.name,
+          categoryId: baseWorker.categoryId,
+          rate: bestPrice,
+          rating: baseWorker.rating,
+          reviewCount: baseWorker.reviewCount,
+          jobsCompleted: baseWorker.jobsCompleted,
+          distanceKm: baseWorker.distanceKm,
+          experience: baseWorker.experience,
+          availability: baseWorker.availability,
+          specializations: baseWorker.specializations,
+          locationTag: baseWorker.locationTag,
+          imageUrl: baseWorker.imageUrl,
+          bio: baseWorker.bio,
+          federationId: baseWorker.federationId,
+          serviceAreas: baseWorker.serviceAreas,
+          isUnionGold: baseWorker.isUnionGold,
+          isCoopMaster: baseWorker.isCoopMaster,
+          workerCode: baseWorker.workerCode,
+          workerSerial: baseWorker.workerSerial,
+          countryCode: baseWorker.countryCode,
+          guildId: baseWorker.guildId,
+          federationRefId: baseWorker.federationRefId,
+          federationName: baseWorker.federationName,
+          district: baseWorker.district,
+          city: baseWorker.city,
         );
 
         candidates.add(FairMatchCandidate(

@@ -206,6 +206,14 @@ class FairMatchEngine {
         insuranceAmount: original.insuranceAmount,
         languages: original.languages,
         serviceAreas: original.serviceAreas,
+        workerCode: original.workerCode,
+        workerSerial: original.workerSerial,
+        countryCode: original.countryCode,
+        guildId: original.guildId,
+        federationRefId: original.federationRefId,
+        federationName: original.federationName,
+        district: original.district,
+        city: original.city,
       );
 
       results.add(FairMatchResult(

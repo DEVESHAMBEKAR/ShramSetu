@@ -43,6 +43,9 @@ class MockCustomerRepository implements ICustomerRepository {
       serviceAreas: ['Sinhagad Road', 'Vadgaon Budruk', 'Katraj & Dhankawadi, Pune', 'Pune', 'All Areas'],
       isUnionGold: true,
       isCoopMaster: true,
+      workerCode: 'SS-IN-PUN-000002',
+      workerSerial: 2,
+      federationRefId: '11111111-0000-0000-0000-000000000001',
     ),
     // 1. Registered Worker: Rahul Patil (Kothrud, Pune - Plumbing)
     const Worker(
@@ -67,6 +70,9 @@ class MockCustomerRepository implements ICustomerRepository {
       serviceAreas: ['Kothrud', 'Bavdhan', 'Warje', 'Deccan', 'Pune', 'All Areas'],
       isUnionGold: true,
       isCoopMaster: true,
+      workerCode: 'SS-IN-PUN-000001',
+      workerSerial: 1,
+      federationRefId: '11111111-0000-0000-0000-000000000001',
     ),
     // 2. Registered Worker: Ramesh Deshpande (Kothrud, Pune - Plumbing)
     const Worker(

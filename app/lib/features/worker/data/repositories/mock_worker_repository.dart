@@ -351,6 +351,9 @@ class MockWorkerRepository implements IWorkerRepository {
       serviceAreas: [serviceLocation.replaceAll(', Pune', '').trim(), 'Pune', 'All Areas'],
       isUnionGold: true,
       isCoopMaster: true,
+      workerCode: (membershipId?.trim().startsWith('SS-') == true) ? membershipId!.trim() : null,
+      federationRefId: effFedId,
+      federationName: effFedName,
     );
 
     MockCustomerRepository.registerOrUpdateWorker(newWorker);

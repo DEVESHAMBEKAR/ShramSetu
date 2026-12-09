@@ -701,20 +701,20 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                   height: 44,
                   child: ElevatedButton.icon(
                     onPressed: () {
-                      BookingCommunicationSheet.showCallDialog(
+                      BookingCommunicationSheet.startInAppDataCall(
                         context,
                         bookingId: job.id,
+                        bookingStatus: job.status,
                         currentUserRole: CommunicationRole.worker,
                         currentUserName: _resolvedWorkerName(job),
                         currentUserId: _trackingWorkerId ?? _workerProfile?.id ?? job.workerId,
                         counterpartName: job.customerName,
                         counterpartRole: CommunicationRole.customer,
                         counterpartId: job.customerId,
-                        phoneNumber: job.customerPhone,
                         serviceName: job.serviceName,
                       );
                     },
-                    icon: const Icon(Icons.call, size: 15),
+                    icon: const Icon(Icons.wifi_calling_3, size: 15),
                     label: const Text(
                       'Call',
                       overflow: TextOverflow.ellipsis,
@@ -747,6 +747,7 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
                         counterpartId: job.customerId,
                         counterpartPhone: job.customerPhone,
                         serviceName: job.serviceName,
+                        bookingStatus: job.status,
                       );
                     },
                     icon: const Icon(Icons.chat_bubble_outline, size: 15, color: AppColors.primary),
@@ -1596,9 +1597,15 @@ class _WorkerJobDetailScreenState extends State<WorkerJobDetailScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          _buildSettlementRow('Base Visit & Inspection Fee', '₹${job.baseAmount.toInt()}.00'),
-          const Divider(height: 16, color: AppColors.surfaceContainerLow),
-          _buildSettlementRow('Skill & Labor Allowance', '₹${job.laborAllowance.toInt()}.00'),
+          if (job.laborAllowance > 0) ...[
+            _buildSettlementRow('Base Visit & Inspection Fee', '₹${job.baseAmount.toInt()}.00'),
+            const Divider(height: 16, color: AppColors.surfaceContainerLow),
+            _buildSettlementRow('Skill & Labor Allowance', '₹${job.laborAllowance.toInt()}.00'),
+          ] else ...[
+            _buildSettlementRow('All-Inclusive Service Tariff', '₹${job.baseAmount.toInt()}.00'),
+            const Divider(height: 16, color: AppColors.surfaceContainerLow),
+            _buildSettlementRow('Extra Hidden Charges / Surcharge', '₹0.00'),
+          ],
           for (final part in _hardwareParts) ...[
             const Divider(height: 16, color: AppColors.surfaceContainerLow),
             Row(

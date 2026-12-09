@@ -18,6 +18,7 @@ import '../../../../core/services/firebase_phone_auth_service.dart';
 import '../../../../core/utils/phone_number_util.dart';
 import '../../../../core/utils/uuid_util.dart';
 import '../../../worker/data/models/worker_models.dart';
+import '../../../../core/services/ai_skill_pricing_service.dart';
 import '../models/customer_models.dart';
 import 'mock_customer_repository.dart';
 
@@ -421,6 +422,12 @@ class SupabaseCustomerRepository implements ICustomerRepository {
                 primary_skill,
                 latitude,
                 longitude,
+                worker_code,
+                worker_serial,
+                membership_id,
+                country_code,
+                federation_ref_id,
+                federation_name,
                 users!inner (
                   full_name,
                   phone,
@@ -793,11 +800,11 @@ class SupabaseCustomerRepository implements ICustomerRepository {
               ? (liveReviewCount > 0 ? (reviewsAvgMap[workerId] ?? 0.0) : 0.0)
               : ((wData['rating'] as num?)?.toDouble() ?? 0.0);
 
-          final workerObj = Worker(
+          final baseWorkerObj = Worker(
             id: workerId,
             name: displayName,
             categoryId: workerCategoryId,
-            rate: 349,
+            rate: 249,
             rating: liveRating,
             reviewCount: liveReviewCount,
             jobsCompleted: liveCompleted,
@@ -813,6 +820,46 @@ class SupabaseCustomerRepository implements ICustomerRepository {
             isUnionGold: wData['is_union_gold'] == true,
             isCoopMaster: wData['is_coop_master'] == true,
             serviceAreas: serviceAreas,
+            workerCode: (wData['worker_code'] as String?)?.trim() ?? (wData['membership_id'] as String?)?.trim(),
+            workerSerial: (wData['worker_serial'] as num?)?.toInt(),
+            countryCode: (wData['country_code'] as String?)?.trim().isNotEmpty == true ? wData['country_code'].toString().trim() : 'IN',
+            guildId: (wData['worker_code'] ?? wData['membership_id'])?.toString(),
+            federationRefId: wData['federation_ref_id']?.toString(),
+            federationName: wData['federation_name']?.toString(),
+            district: wData['district']?.toString(),
+            city: wData['city']?.toString(),
+          );
+          final smartRate = AiSkillPricingService.instance
+              .recommend(categoryId: workerCategoryId, serviceName: tradeLabel, worker: baseWorkerObj)
+              .bestPrice;
+          final workerObj = Worker(
+            id: baseWorkerObj.id,
+            name: baseWorkerObj.name,
+            categoryId: baseWorkerObj.categoryId,
+            rate: smartRate,
+            rating: baseWorkerObj.rating,
+            reviewCount: baseWorkerObj.reviewCount,
+            jobsCompleted: baseWorkerObj.jobsCompleted,
+            distanceKm: baseWorkerObj.distanceKm,
+            experience: baseWorkerObj.experience,
+            availability: baseWorkerObj.availability,
+            specializations: baseWorkerObj.specializations,
+            locationTag: baseWorkerObj.locationTag,
+            imageUrl: baseWorkerObj.imageUrl,
+            bio: baseWorkerObj.bio,
+            federationId: baseWorkerObj.federationId,
+            insuranceAmount: baseWorkerObj.insuranceAmount,
+            isUnionGold: baseWorkerObj.isUnionGold,
+            isCoopMaster: baseWorkerObj.isCoopMaster,
+            serviceAreas: baseWorkerObj.serviceAreas,
+            workerCode: baseWorkerObj.workerCode,
+            workerSerial: baseWorkerObj.workerSerial,
+            countryCode: baseWorkerObj.countryCode,
+            guildId: baseWorkerObj.guildId,
+            federationRefId: baseWorkerObj.federationRefId,
+            federationName: baseWorkerObj.federationName,
+            district: baseWorkerObj.district,
+            city: baseWorkerObj.city,
           );
 
           RegisteredWorkerStore.registerWorker(
@@ -973,7 +1020,29 @@ class SupabaseCustomerRepository implements ICustomerRepository {
                 id: wp.id,
                 name: wp.name,
                 categoryId: catId,
-                rate: 349,
+                rate: AiSkillPricingService.instance
+                    .recommend(
+                      categoryId: catId,
+                      serviceName: wp.primarySkill ?? wp.trade,
+                      worker: Worker(
+                        id: wp.id,
+                        name: wp.name,
+                        categoryId: catId,
+                        rate: 249,
+                        rating: wp.rating,
+                        reviewCount: wp.reviewCount,
+                        jobsCompleted: wp.completedJobs,
+                        distanceKm: 0.7,
+                        experience: wp.experience,
+                        availability: 'Available Today',
+                        specializations: wp.skills,
+                        locationTag: wp.serviceLocation,
+                        imageUrl: wp.profileImage,
+                        isUnionGold: true,
+                        isCoopMaster: true,
+                      ),
+                    )
+                    .bestPrice,
                 rating: wp.rating,
                 reviewCount: wp.reviewCount,
                 jobsCompleted: wp.completedJobs,
@@ -986,6 +1055,14 @@ class SupabaseCustomerRepository implements ICustomerRepository {
                 serviceAreas: wAreas,
                 isUnionGold: true,
                 isCoopMaster: true,
+                workerCode: wp.formattedWorkerId.startsWith('SS-') ? wp.formattedWorkerId : wp.workerCode,
+                workerSerial: wp.workerSerial,
+                countryCode: wp.countryCode,
+                guildId: wp.guildId,
+                federationRefId: wp.federationRefId,
+                federationName: wp.guildName,
+                district: wp.district,
+                city: wp.city,
               );
 
               seenWorkerIds.add(wObj.id);
@@ -1195,7 +1272,7 @@ class SupabaseCustomerRepository implements ICustomerRepository {
           try {
             final row = await _client
                 .from('workers')
-                .select('id, bio, rating, completed_jobs, experience_years, location_tag, service_areas, trade, primary_skill, is_union_gold, is_coop_master, latitude, longitude, users(full_name, avatar_url)')
+                .select('id, bio, rating, completed_jobs, experience_years, location_tag, service_areas, trade, primary_skill, is_union_gold, is_coop_master, latitude, longitude, worker_code, worker_serial, membership_id, country_code, federation_ref_id, federation_name, district, city, users(full_name, avatar_url)')
                 .eq('id', workerId)
                 .maybeSingle();
             if (row != null) {
@@ -1221,6 +1298,14 @@ class SupabaseCustomerRepository implements ICustomerRepository {
                 imageUrl: uData['avatar_url']?.toString() ?? '',
                 isUnionGold: row['is_union_gold'] == true,
                 isCoopMaster: row['is_coop_master'] == true,
+                workerCode: (row['worker_code'] as String?)?.trim() ?? (row['membership_id'] as String?)?.trim(),
+                workerSerial: (row['worker_serial'] as num?)?.toInt(),
+                countryCode: (row['country_code'] as String?)?.trim().isNotEmpty == true ? row['country_code'].toString().trim() : 'IN',
+                guildId: (row['worker_code'] ?? row['membership_id'])?.toString(),
+                federationRefId: row['federation_ref_id']?.toString(),
+                federationName: row['federation_name']?.toString(),
+                district: row['district']?.toString(),
+                city: row['city']?.toString(),
               );
             }
           } catch (_) {}
@@ -1286,7 +1371,7 @@ class SupabaseCustomerRepository implements ICustomerRepository {
         'scheduled_date': normalizedDate,
         'scheduled_time': normalizedTime,
         'base_amount': amount,
-        'labor_allowance': 35.0,
+        'labor_allowance': 0.0,
         'distance_km': distanceKm,
         'status': 'pending',
         'otp': randomOtp,
@@ -1357,7 +1442,7 @@ class SupabaseCustomerRepository implements ICustomerRepository {
           'scheduled_time': normalizedTime,
           'amount': amount,
           'base_amount': amount,
-          'labor_allowance': 35.0,
+          'labor_allowance': 0.0,
           'distance_km': distanceKm,
           'status': 'pending',
           'otp': randomOtp,

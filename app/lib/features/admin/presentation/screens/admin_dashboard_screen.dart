@@ -11,6 +11,7 @@ import 'admin_payments_screen.dart';
 import 'admin_complaints_screen.dart';
 import 'admin_bookings_screen.dart';
 import 'admin_profile_screen.dart';
+import '../../../../shared/widgets/app_card.dart';
 import '../../../../shared/widgets/state_views.dart';
 
 class AdminDashboardScreen extends StatefulWidget {
@@ -194,20 +195,25 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 _buildSubHeader(),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.marginMobile,
-                    vertical: AppSpacing.spacingSm,
-                  ),
-                  child: Column(
-                    children: [
-                      _buildMetricGrid(stats),
-                      const SizedBox(height: 14),
-                      _buildFairWorkIndex(),
-                      const SizedBox(height: 14),
-                      _buildUrgentActionsSection(pending, openComplaints),
-                      const SizedBox(height: 80),
-                    ],
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1200),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.marginMobile,
+                        vertical: AppSpacing.spacingSm,
+                      ),
+                      child: Column(
+                        children: [
+                          _buildMetricGrid(stats),
+                          const SizedBox(height: 14),
+                          _buildFairWorkIndex(),
+                          const SizedBox(height: 14),
+                          _buildUrgentActionsSection(pending, openComplaints),
+                          const SizedBox(height: 80),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ],
@@ -376,13 +382,15 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   }
 
   Widget _buildMetricGrid(AdminDashboardStats stats) {
+    final screenWidth = MediaQuery.of(context).size.width;
+    final columns = screenWidth >= 960 ? 4 : 2;
     return GridView(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 2,
-        mainAxisSpacing: 10,
-        crossAxisSpacing: 10,
+        crossAxisCount: columns,
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
         mainAxisExtent: 124.0 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35),
       ),
       children: [
@@ -436,23 +444,11 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     required Color badgeBg,
     VoidCallback? onTap,
   }) {
-    return GestureDetector(
+    return AppCard(
       onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.outlineVariant),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.02),
-              blurRadius: 4,
-              offset: const Offset(0, 1),
-            ),
-          ],
-        ),
-        child: Column(
+      padding: const EdgeInsets.all(14),
+      borderRadius: BorderRadius.circular(16),
+      child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -521,8 +517,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             ),
           ],
         ),
-      ),
-    );
+      );
   }
 
   Widget _buildFairWorkIndex() {

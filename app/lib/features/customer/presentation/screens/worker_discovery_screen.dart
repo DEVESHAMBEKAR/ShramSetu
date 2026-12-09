@@ -11,6 +11,7 @@ import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
 import '../../../../shared/widgets/shramsetu_brand_mark.dart';
 import '../../../../shared/widgets/state_views.dart';
+import '../../../../core/services/ai_skill_pricing_service.dart';
 
 class WorkerDiscoveryScreen extends StatefulWidget {
   final ServiceCategory? initialCategory;
@@ -1180,78 +1181,87 @@ class _WorkerDiscoveryScreenState extends State<WorkerDiscoveryScreen> {
                     ),
                     const SizedBox(height: 8),
 
-                    // Gazette Tariff Rate Box
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                      decoration: BoxDecoration(
-                        color: AppColors.surfaceContainerLow,
-                        borderRadius: AppRadius.radiusMd,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  LocaleController.instance.isMarathi
-                                      ? 'शासकीय तपासणी शुल्क'
-                                      : (LocaleController.instance.isHindi
-                                          ? 'शासकीय जांच शुल्क'
-                                          : 'Diagnostic Tariff'),
+                    // AI Skill & FairMatch Best Price Box (Strictly ₹0 Extra)
+                    Builder(
+                      builder: (context) {
+                        final priceRec = AiSkillPricingService.instance.recommend(
+                          categoryId: _currentCategory.id,
+                          serviceName: _currentCategory.name,
+                          worker: worker,
+                        );
+                        return Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceContainerLow,
+                            borderRadius: AppRadius.radiusMd,
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      LocaleController.instance.isMarathi
+                                          ? 'AI व FairMatch सर्वोत्तम दर'
+                                          : (LocaleController.instance.isHindi
+                                              ? 'AI व FairMatch सर्वोत्तम दर'
+                                              : 'AI FairMatch Best Price'),
+                                      style: AppTypography.labelSm.copyWith(
+                                        color: AppColors.onSurfaceVariant,
+                                        fontSize: 9.5,
+                                      ),
+                                    ),
+                                    Text.rich(
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      TextSpan(
+                                        children: [
+                                          TextSpan(
+                                            text: '₹${priceRec.bestPrice} ',
+                                            style: AppTypography.titleMd.copyWith(
+                                              color: AppColors.primary,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                          TextSpan(
+                                            text: LocaleController.instance.isMarathi
+                                                ? '/ सर्वसमावेशक (₹० अतिरिक्त)'
+                                                : (LocaleController.instance.isHindi
+                                                    ? '/ कुल शुल्क (₹० अतिरिक्त)'
+                                                    : '/ All-Inclusive (₹0 Extra)'),
+                                            style: AppTypography.labelSm.copyWith(
+                                              color: AppColors.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: AppColors.surfaceContainerLowest,
+                                  borderRadius: AppRadius.radiusSm,
+                                  border: Border.all(color: AppColors.outlineVariant.withValues(alpha: 0.5)),
+                                ),
+                                child: Text(
+                                  '₹0 Platform Cut',
                                   style: AppTypography.labelSm.copyWith(
-                                    color: AppColors.onSurfaceVariant,
+                                    color: AppColors.civicVerifiedGreen,
+                                    fontWeight: FontWeight.bold,
                                     fontSize: 9.5,
                                   ),
                                 ),
-                                Text.rich(
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  TextSpan(
-                                    children: [
-                                      TextSpan(
-                                        text: '₹${worker.rate.toStringAsFixed(0)} ',
-                                        style: AppTypography.titleMd.copyWith(
-                                          color: AppColors.primary,
-                                          fontWeight: FontWeight.bold,
-                                        ),
-                                      ),
-                                      TextSpan(
-                                        text: LocaleController.instance.isMarathi
-                                            ? '/ प्रथम भेट + अहवाल'
-                                            : (LocaleController.instance.isHindi
-                                                ? '/ प्रथम मुलाकात + रिपोर्ट'
-                                                : '/ Visit & Report'),
-                                        style: AppTypography.labelSm.copyWith(
-                                          color: AppColors.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: AppColors.surfaceContainerLowest,
-                              borderRadius: AppRadius.radiusSm,
-                              border: Border.all(color: AppColors.outlineVariant.withValues(alpha: 0.5)),
-                            ),
-                            child: Text(
-                              '₹0 Platform Cut',
-                              style: AppTypography.labelSm.copyWith(
-                                color: AppColors.civicVerifiedGreen,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 9.5,
                               ),
-                            ),
+                            ],
                           ),
-                        ],
-                      ),
+                        );
+                      },
                     ),
                     const SizedBox(height: 8),
 

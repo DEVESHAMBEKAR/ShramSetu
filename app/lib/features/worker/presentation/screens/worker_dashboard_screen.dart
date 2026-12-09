@@ -12,6 +12,7 @@ import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
 import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/local_storage_service.dart';
+import '../../../../shared/widgets/app_card.dart';
 import '../../../../shared/widgets/state_views.dart';
 
 class WorkerDashboardScreen extends StatefulWidget {
@@ -111,32 +112,37 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                 horizontal: AppSpacing.marginMobile,
                 vertical: AppSpacing.spacingSm,
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (bankLocked) ...[
-                    _buildBankVerificationLockBanner(worker),
-                    const SizedBox(height: AppSpacing.spacingMd),
-                  ],
-                  _buildIdentityAndDutyCard(worker),
-                  const SizedBox(height: AppSpacing.spacingMd),
-                  if (activeRequests.isNotEmpty && worker.isAvailable && !bankLocked) ...[
-                    _buildUrgentJobAlertCard(activeRequests.first),
-                    const SizedBox(height: AppSpacing.spacingMd),
-                  ],
-                  _buildPerformanceGrid(
-                    worker,
-                    completedJobsCount: worker.completedJobs > completedJobs.length
-                        ? worker.completedJobs
-                        : completedJobs.length,
-                    activeQueueCount: activeRequests.length,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1080),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (bankLocked) ...[
+                        _buildBankVerificationLockBanner(worker),
+                        const SizedBox(height: AppSpacing.spacingMd),
+                      ],
+                      _buildIdentityAndDutyCard(worker),
+                      const SizedBox(height: AppSpacing.spacingMd),
+                      if (activeRequests.isNotEmpty && worker.isAvailable && !bankLocked) ...[
+                        _buildUrgentJobAlertCard(activeRequests.first),
+                        const SizedBox(height: AppSpacing.spacingMd),
+                      ],
+                      _buildPerformanceGrid(
+                        worker,
+                        completedJobsCount: worker.completedJobs > completedJobs.length
+                            ? worker.completedJobs
+                            : completedJobs.length,
+                        activeQueueCount: activeRequests.length,
+                      ),
+                      const SizedBox(height: AppSpacing.spacingMd),
+                      _buildCompletedSchedule(completedJobs),
+                      const SizedBox(height: AppSpacing.spacingMd),
+                      _buildWelfareBanner(),
+                      const SizedBox(height: 90),
+                    ],
                   ),
-                  const SizedBox(height: AppSpacing.spacingMd),
-                  _buildCompletedSchedule(completedJobs),
-                  const SizedBox(height: AppSpacing.spacingMd),
-                  _buildWelfareBanner(),
-                  const SizedBox(height: 90),
-                ],
+                ),
               ),
             ),
           ),
@@ -180,7 +186,7 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
                     const SizedBox(width: 5),
                     Flexible(
                       child: Text(
-                        '${worker.guildName.toUpperCase()} #${worker.guildId}',
+                        '${worker.guildName.toUpperCase()} • ${worker.formattedWorkerId}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -999,7 +1005,7 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
             const SizedBox(width: 8),
             Flexible(
               child: Text(
-                'Guild Cycle #${worker.guildId}',
+                'Worker ID: ${worker.formattedWorkerId}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.end,
@@ -1017,9 +1023,9 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 2,
-            mainAxisSpacing: 10,
-            crossAxisSpacing: 10,
+            crossAxisCount: MediaQuery.of(context).size.width >= 960 ? 4 : 2,
+            mainAxisSpacing: 12,
+            crossAxisSpacing: 12,
             mainAxisExtent: 146.0 * MediaQuery.textScalerOf(context).scale(1.0).clamp(1.0, 1.35),
           ),
           children: [
@@ -1082,20 +1088,9 @@ class _WorkerDashboardScreenState extends State<WorkerDashboardScreen> {
     bool showProgress = false,
     required String footer,
   }) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.outlineVariant),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.02),
-            blurRadius: 4,
-            offset: const Offset(0, 1),
-          ),
-        ],
-      ),
+    return AppCard(
+      padding: const EdgeInsets.all(14),
+      borderRadius: BorderRadius.circular(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -893,6 +893,14 @@ class SupabaseWorkerRepository implements IWorkerRepository {
         serviceAreas: old.serviceAreas,
         isUnionGold: old.isUnionGold,
         isCoopMaster: old.isCoopMaster,
+        workerCode: old.workerCode,
+        workerSerial: old.workerSerial,
+        countryCode: old.countryCode,
+        guildId: old.guildId,
+        federationRefId: old.federationRefId,
+        federationName: old.federationName,
+        district: old.district,
+        city: old.city,
       );
       MockCustomerRepository.registerOrUpdateWorker(updated);
     }
@@ -1211,8 +1219,8 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           serviceName: sData?['name'] ?? 'Plumbing Service',
           date: b['scheduled_date'] ?? 'Today',
           time: b['scheduled_time'] ?? 'Now',
-          baseAmount: (b['base_amount'] as num?)?.toDouble() ?? (b['amount'] as num?)?.toDouble() ?? 358.0,
-          laborAllowance: (b['labor_allowance'] as num?)?.toDouble() ?? 35.0,
+          baseAmount: (b['base_amount'] as num?)?.toDouble() ?? (b['amount'] as num?)?.toDouble() ?? 249.0,
+          laborAllowance: (b['labor_allowance'] as num?)?.toDouble() ?? 0.0,
           status: _mapBookingStatus(b['status']),
           distanceKm: b['distance_km'] != null ? '${b['distance_km']} km' : 'Nearby',
           createdAt: b['created_at'] != null ? _formatTimeAgo(DateTime.tryParse(b['created_at']) ?? DateTime.now()) : 'Just now',
@@ -1330,8 +1338,8 @@ class SupabaseWorkerRepository implements IWorkerRepository {
           serviceName: service['name'] ?? 'Plumbing Service',
           date: row['scheduled_date'] ?? 'Today',
           time: row['scheduled_time'] ?? 'Now',
-          baseAmount: (row['base_amount'] as num?)?.toDouble() ?? (row['amount'] as num?)?.toDouble() ?? 358.0,
-          laborAllowance: (row['labor_allowance'] as num?)?.toDouble() ?? 35.0,
+          baseAmount: (row['base_amount'] as num?)?.toDouble() ?? (row['amount'] as num?)?.toDouble() ?? 249.0,
+          laborAllowance: (row['labor_allowance'] as num?)?.toDouble() ?? 0.0,
           status: status,
           distanceKm: row['distance_km'] != null ? '${row['distance_km']} km' : 'Nearby',
           createdAt: row['created_at'] != null
@@ -1388,8 +1396,8 @@ class SupabaseWorkerRepository implements IWorkerRepository {
             serviceName: service['name'] ?? 'Plumbing Service',
             date: row['scheduled_date'] ?? 'Today',
             time: row['scheduled_time'] ?? 'Now',
-            baseAmount: (row['base_amount'] as num?)?.toDouble() ?? (row['amount'] as num?)?.toDouble() ?? 358.0,
-            laborAllowance: (row['labor_allowance'] as num?)?.toDouble() ?? 35.0,
+            baseAmount: (row['base_amount'] as num?)?.toDouble() ?? (row['amount'] as num?)?.toDouble() ?? 249.0,
+            laborAllowance: (row['labor_allowance'] as num?)?.toDouble() ?? 0.0,
             status: status,
             distanceKm: row['distance_km'] != null ? '${row['distance_km']} km' : 'Nearby',
             createdAt: row['created_at'] != null
@@ -1441,8 +1449,8 @@ class SupabaseWorkerRepository implements IWorkerRepository {
               serviceName: 'Plumbing Service',
               date: row['scheduled_date'] ?? 'Today',
               time: row['scheduled_time'] ?? 'Now',
-              baseAmount: (row['base_amount'] as num?)?.toDouble() ?? (row['amount'] as num?)?.toDouble() ?? 358.0,
-              laborAllowance: (row['labor_allowance'] as num?)?.toDouble() ?? 35.0,
+              baseAmount: (row['base_amount'] as num?)?.toDouble() ?? (row['amount'] as num?)?.toDouble() ?? 249.0,
+              laborAllowance: (row['labor_allowance'] as num?)?.toDouble() ?? 0.0,
               status: status,
               distanceKm: row['distance_km'] != null ? '${row['distance_km']} km' : 'Nearby',
               createdAt: row['created_at'] != null
@@ -2309,6 +2317,11 @@ class SupabaseWorkerRepository implements IWorkerRepository {
       serviceAreas: [serviceLocation.replaceAll(', Pune', '').trim(), 'Pune', 'All Areas'],
       isUnionGold: true,
       isCoopMaster: true,
+      workerCode: (membershipId?.trim().startsWith('SS-') == true) ? membershipId!.trim() : null,
+      federationRefId: targetFed.id,
+      federationName: targetFed.name,
+      district: targetFed.district,
+      city: targetFed.city,
     );
 
     MockCustomerRepository.registerOrUpdateWorker(newWorker);

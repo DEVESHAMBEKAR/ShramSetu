@@ -4,6 +4,10 @@ import 'package:flutter/services.dart';
 import '../../../../core/config/dependency_injection.dart';
 import '../../../../core/utils/order_id_formatter.dart';
 import '../../../../core/models/booking_status.dart';
+import '../../../../core/models/communication_models.dart';
+import '../../../../core/models/voice_call_models.dart';
+import '../../../../core/services/in_app_voice_call_service.dart';
+import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_typography.dart';
 import '../../../../core/theme/app_spacing.dart';
@@ -13,6 +17,7 @@ import 'customer_booking_detail_screen.dart';
 import '../widgets/review_rating_modal.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
+import '../../../../shared/widgets/app_card.dart';
 import '../../../../shared/widgets/booking_status_badge.dart';
 import '../../../../shared/widgets/state_views.dart';
 
@@ -409,28 +414,13 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
     final scheduledDate = booking['scheduled_date']?.toString() ?? 'Today';
     final scheduledTime = booking['scheduled_time']?.toString() ?? 'Standard Slot';
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
+    return AppCard(
+      padding: const EdgeInsets.all(14),
       onTap: () => _openBookingDetail(booking),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: AppRadius.radiusXl,
-          border: Border.all(color: AppColors.outlineVariant),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.03),
-              blurRadius: 6,
-              offset: const Offset(0, 2),
-            ),
-          ],
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
             // Top Row: Status Badge + Order Reference (wraps cleanly on narrow viewports)
             SizedBox(
               width: double.infinity,
@@ -540,16 +530,54 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
                     ],
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.call_outlined, color: AppColors.civicNavy),
-                  tooltip: 'Helpline: 1800-266-9090',
-                  onPressed: () {
-                    Clipboard.setData(const ClipboardData(text: '1800-266-9090'));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Union Helpline: 1800-266-9090 copied to clipboard!'),
-                        backgroundColor: AppColors.primary,
-                      ),
+                Builder(
+                  builder: (context) {
+                    final assignedWorkerId = workerData?['id']?.toString() ??
+                        booking['worker_id']?.toString() ??
+                        '';
+                    final isConnectedCallReady = isLive &&
+                        BookingCallEligibility.isConnectedBookingStatus(bookingStatus) &&
+                        assignedWorkerId.trim().isNotEmpty;
+                    if (!isConnectedCallReady) {
+                      return IconButton(
+                        icon: const Icon(Icons.call_outlined, color: AppColors.civicNavy),
+                        tooltip: 'Helpline: 1800-266-9090',
+                        onPressed: () {
+                          Clipboard.setData(const ClipboardData(text: '1800-266-9090'));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Union Helpline: 1800-266-9090 copied to clipboard!'),
+                              backgroundColor: AppColors.primary,
+                            ),
+                          );
+                        },
+                      );
+                    }
+                    return IconButton(
+                      icon: const Icon(Icons.wifi_calling_3, color: Color(0xFF059669)),
+                      tooltip: 'Call $workerName (Internet Data)',
+                      onPressed: () {
+                        final customerId = booking['customer_id']?.toString() ??
+                            LocalStorageService.getString('active_customer_id') ??
+                            LocalStorageService.getString('active_user_id') ??
+                            'customer_caller';
+                        final customerName = booking['customer_name']?.toString().trim().isNotEmpty == true
+                            ? booking['customer_name'].toString().trim()
+                            : 'Customer';
+                        InAppVoiceCallService.instance.startConnectedCall(
+                          context,
+                          bookingId: bookingId,
+                          bookingStatus: bookingStatus,
+                          callerId: customerId,
+                          callerName: customerName,
+                          callerRole: CommunicationRole.customer,
+                          calleeId: assignedWorkerId,
+                          calleeName: workerName,
+                          calleeRole: CommunicationRole.worker,
+                          assignedWorkerId: assignedWorkerId,
+                          serviceName: serviceName,
+                        );
+                      },
                     );
                   },
                 ),
@@ -689,7 +717,6 @@ class _CustomerBookingsScreenState extends State<CustomerBookingsScreen> {
               ],
             ),
           ],
-        ),
       ),
     );
   }

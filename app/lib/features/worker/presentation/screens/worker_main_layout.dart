@@ -12,11 +12,14 @@ import '../widgets/worker_bank_update_dialog.dart';
 import '../../data/models/worker_models.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
+import '../../../../core/models/communication_models.dart';
+import '../../../../core/services/in_app_voice_call_service.dart';
 import '../../../../core/services/lifecycle_notification_service.dart';
 import '../../../../core/services/live_location_tracking_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/services/worker_active_order_overlay_service.dart';
 import '../../../../shared/widgets/responsive_web_shell.dart';
+import '../../../../shared/widgets/state_views.dart';
 
 class WorkerMainLayout extends StatefulWidget {
   const WorkerMainLayout({super.key});
@@ -45,6 +48,7 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
 
   @override
   void dispose() {
+    InAppVoiceCallService.instance.stopListeningForIncomingCalls();
     WorkerActiveOrderOverlayService.instance.stopMonitoring();
     LiveLocationTrackingService.instance.stopWorkerTracking();
     super.dispose();
@@ -105,6 +109,10 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
         _syncPortalLiveTracking(profile);
         LifecycleNotificationService.instance
             .startRealtimePhoneNotificationListener(profile.id);
+        InAppVoiceCallService.instance.startListeningForIncomingCalls(
+          identityIds: [userId, profile.id],
+          currentUserRole: CommunicationRole.worker,
+        );
         if (profile.verificationStatus == VerificationStatus.approved) {
           WorkerActiveOrderOverlayService.instance.startMonitoring(profile.id);
         }
@@ -366,6 +374,15 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
                   side: const BorderSide(color: AppColors.outlineVariant),
                 ),
                 onPressed: () async {
+                  final confirmed = await showAppConfirmationDialog(
+                    context,
+                    title: 'Sign Out',
+                    message: 'Sign out of your ShramSetu Artisan Partner portal?',
+                    confirmLabel: 'Sign Out',
+                    isDestructive: true,
+                    icon: Icons.logout_rounded,
+                  );
+                  if (!confirmed) return;
                   await DI.authRepo.logout();
                   if (mounted) Navigator.of(context).pushReplacementNamed('/onboarding');
                 },
@@ -389,26 +406,42 @@ class _WorkerMainLayoutState extends State<WorkerMainLayout> {
     final isSelected = _currentIndex == index;
     final activeTint = isAlert ? const Color(0xFFE65100) : AppColors.primary;
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       child: Material(
         color: Colors.transparent,
-        child: ListTile(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-          tileColor: isSelected
-              ? activeTint.withValues(alpha: 0.1)
-              : (isAlert ? const Color(0xFFFFF8E1) : Colors.transparent),
-          leading: Icon(
-            isSelected ? activeIcon : inactiveIcon,
-            color: isSelected ? activeTint : (isAlert ? const Color(0xFFE65100) : AppColors.onSurfaceVariant),
-          ),
-          title: Text(
-            label,
-            style: TextStyle(
-              color: isSelected ? activeTint : (isAlert ? const Color(0xFFBF360C) : AppColors.onSurfaceVariant),
-              fontWeight: isSelected || isAlert ? FontWeight.bold : FontWeight.normal,
+        child: Semantics(
+          button: true,
+          selected: isSelected,
+          label: label,
+          child: ListTile(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            hoverColor: activeTint.withValues(alpha: 0.05),
+            tileColor: isSelected
+                ? activeTint.withValues(alpha: 0.1)
+                : (isAlert ? const Color(0xFFFFF8E1) : Colors.transparent),
+            leading: Icon(
+              isSelected ? activeIcon : inactiveIcon,
+              color: isSelected ? activeTint : (isAlert ? const Color(0xFFE65100) : AppColors.onSurfaceVariant),
             ),
+            title: Text(
+              label,
+              style: TextStyle(
+                color: isSelected ? activeTint : (isAlert ? const Color(0xFFBF360C) : AppColors.onSurfaceVariant),
+                fontWeight: isSelected || isAlert ? FontWeight.w700 : FontWeight.w500,
+              ),
+            ),
+            trailing: isSelected
+                ? Container(
+                    width: 4,
+                    height: 18,
+                    decoration: BoxDecoration(
+                      color: isAlert ? activeTint : AppColors.secondary,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  )
+                : null,
+            onTap: () => setState(() => _currentIndex = index),
           ),
-          onTap: () => setState(() => _currentIndex = index),
         ),
       ),
     );

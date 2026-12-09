@@ -14,6 +14,7 @@ import '../../../../core/services/india_geography_service.dart';
 import '../../../../core/services/local_storage_service.dart';
 import 'booking_confirmation_screen.dart';
 import '../../../../core/localization/locale_controller.dart';
+import '../../../../core/services/ai_skill_pricing_service.dart';
 
 class BookingDetailsScreen extends StatefulWidget {
   const BookingDetailsScreen({super.key});
@@ -492,11 +493,18 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
           imageUrl: '',
         );
     
-    // Transparent Gazette cooperative tariff breakdown
-    final baseVisit = (worker.rate * 0.65).round();
-    final laborAllowance = worker.rate - baseVisit;
-    final cess = (worker.rate * 0.02).round().clamp(9, 99);
-    final total = worker.rate + cess;
+    // Transparent Gazette & AI FairMatch pricing breakdown (strictly ₹0 extra charges)
+    final priceRec = AiSkillPricingService.instance.recommend(
+      categoryId: bookingFlowState.selectedCategory?.id ?? worker.categoryId,
+      serviceName: bookingFlowState.selectedServiceName ??
+          bookingFlowState.selectedCategory?.name,
+      explicitServiceRate: bookingFlowState.selectedServiceRate,
+      worker: worker,
+    );
+    final total = priceRec.bestPrice;
+    final baseVisit = priceRec.baseVisitComponent;
+    final laborAllowance = priceRec.skillLaborComponent;
+    const cess = 0;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -582,7 +590,13 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                 const SizedBox(height: 12),
 
                 // 2. Sovereign Gazette Approved Tariff Schedule
-                _buildGazetteApprovedTariffSchedule(baseVisit, laborAllowance, cess, total),
+                _buildGazetteApprovedTariffSchedule(
+                  baseVisit,
+                  laborAllowance,
+                  cess,
+                  total,
+                  priceRec: priceRec,
+                ),
 
                 const SizedBox(height: 12),
 
@@ -618,19 +632,27 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              const Icon(Icons.verified, size: 16, color: AppColors.tertiaryFixed),
-              const SizedBox(width: 6),
-              Text(
-                'Govt Order Reference: #MH-PN-2024-${worker.id.hashCode.abs() % 9000 + 1000}',
-                style: AppTypography.labelSm.copyWith(
-                  color: AppColors.primaryFixed,
-                  letterSpacing: 0.3,
-                  fontSize: 11,
+          Expanded(
+            child: Row(
+              children: [
+                const Icon(Icons.verified, size: 16, color: AppColors.tertiaryFixed),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    worker.generatedWorkerId != null
+                        ? 'Verified Worker ID: ${worker.generatedWorkerId}'
+                        : 'DPI Cooperative Service Registry',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.labelSm.copyWith(
+                      color: AppColors.primaryFixed,
+                      letterSpacing: 0.3,
+                      fontSize: 11,
+                    ),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -732,22 +754,28 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                             children: [
                               const Icon(Icons.plumbing, size: 14, color: AppColors.secondary),
                               const SizedBox(width: 4),
-                              Builder(
-                                builder: (context) {
-                                  String? a;
-                                  try {
-                                    a = worker?.area?.toString() ?? worker?.locationTag?.toString();
-                                  } catch (_) {}
-                                  final areaText = (a != null && a.isNotEmpty) ? a : 'Pune';
-                                  final idHash = worker?.id != null ? worker.id.hashCode.abs() % 20 + 1 : 1;
-                                  return Text(
-                                    '$areaText Guild #$idHash',
-                                    style: AppTypography.labelSm.copyWith(
-                                      color: AppColors.onSurfaceVariant,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  );
-                                },
+                              Expanded(
+                                child: Builder(
+                                  builder: (context) {
+                                    String? a;
+                                    try {
+                                      a = worker.area ?? worker.locationTag;
+                                    } catch (_) {}
+                                    final areaText = (a != null && a.isNotEmpty) ? a : 'Pune';
+                                    final code = worker.generatedWorkerId;
+                                    return Text(
+                                      (code != null && code.isNotEmpty)
+                                          ? '$areaText • Worker ID: $code'
+                                          : areaText,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTypography.labelSm.copyWith(
+                                        color: AppColors.onSurfaceVariant,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    );
+                                  },
+                                ),
                               ),
                             ],
                           ),
@@ -818,7 +846,7 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Order #${worker.id.hashCode.abs() % 9000 + 1000}',
+                          'Pre-Booking Review',
                           style: AppTypography.labelSm.copyWith(
                             color: AppColors.onSurfaceVariant,
                             fontSize: 10,
@@ -902,7 +930,13 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
     );
   }
 
-  Widget _buildGazetteApprovedTariffSchedule(int baseVisit, int laborAllowance, int cess, int total) {
+  Widget _buildGazetteApprovedTariffSchedule(
+    int baseVisit,
+    int laborAllowance,
+    int cess,
+    int total, {
+    AiPriceRecommendation? priceRec,
+  }) {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surfaceContainerLowest,
@@ -955,16 +989,17 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
             ],
           ),
           const SizedBox(height: 12),
-          _buildTariffRow('Base Visit & Diagnostic', 'Standard District Co-op threshold', '₹$baseVisit.00'),
+          _buildTariffRow('Base Visit & Diagnostic (Included)', 'Standard District Co-op threshold', '₹$baseVisit.00'),
           const SizedBox(height: 8),
-          _buildTariffRow('Guild Certified Labor Allowance', 'Tier-1 master artisan rates', '₹$laborAllowance.00'),
+          _buildTariffRow('Skill & Labor Component (Included)', 'Balanced inside quoted service tariff', '₹$laborAllowance.00'),
           const SizedBox(height: 8),
           _buildTariffRow(
-            'Co-op Welfare Cess (2%)',
-            'Direct to Karigar Insurance Fund',
+            'Co-op Welfare Shield & Extras',
+            'Covered in Co-op Charter • Zero extra surcharge',
             '₹$cess.00',
             icon: Icons.shield_outlined,
             isGreenSubtitle: true,
+            valueColor: AppColors.civicVerifiedGreen,
           ),
           const SizedBox(height: 8),
           _buildTariffRow(
@@ -973,6 +1008,48 @@ class _BookingDetailsScreenState extends State<BookingDetailsScreen> {
             '₹0.00',
             valueColor: AppColors.civicVerifiedGreen,
           ),
+          if (priceRec != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: AppColors.tertiaryContainer.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: AppColors.tertiaryFixed),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.auto_awesome, size: 15, color: AppColors.onTertiaryContainer),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          priceRec.tierLabel,
+                          style: AppTypography.labelSm.copyWith(
+                            color: AppColors.onTertiaryContainer,
+                            fontWeight: FontWeight.w800,
+                            fontSize: 11,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          priceRec.explanation,
+                          style: AppTypography.bodySm.copyWith(
+                            color: AppColors.onSurfaceVariant,
+                            fontSize: 10,
+                            height: 1.35,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(AppSpacing.spacingSm),

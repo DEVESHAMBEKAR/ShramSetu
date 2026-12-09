@@ -242,7 +242,10 @@ class WorkerProfile {
     final parsedDigits = int.tryParse(RegExp(r'\d+').firstMatch(gid)?.group(0) ?? '');
     final effectiveSerial = (workerSerial != null && workerSerial! > 0)
         ? workerSerial!
-        : (parsedDigits != null && parsedDigits > 0 ? parsedDigits : (id.hashCode.abs() % 900000 + 1));
+        : parsedDigits;
+    if (effectiveSerial == null || effectiveSerial <= 0) {
+      return 'Pending Assignment';
+    }
     return formatStructuredWorkerCode(
       countryCode: countryCode,
       federationRefId: federationRefId,

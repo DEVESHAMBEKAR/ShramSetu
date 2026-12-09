@@ -45,7 +45,7 @@ void main() {
         workerName: 'Vikram Pawar',
         scheduledDate: 'Today',
         scheduledTime: '03:00 PM',
-        amount: 343.0,
+        amount: 393.0,
         customerId: 'cust-1',
         customerName: 'Suryakant',
         customerLocation: 'College Road, Nashik',
@@ -53,7 +53,7 @@ void main() {
         status: BookingStatus.inProgress.toDbString(),
         otp: '1234',
       );
-      // Note: SharedBookingStore adds labor_allowance=50.0 -> totalAmount = 393.0
+      // Zero hidden extra labor_allowance added -> totalAmount remains exact 393.0
 
       await tester.pumpWidget(
         MaterialApp(home: WorkerJobDetailScreen(jobId: cashBookingId)),

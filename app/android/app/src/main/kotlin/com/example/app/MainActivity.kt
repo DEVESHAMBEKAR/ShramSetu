@@ -1,5 +1,6 @@
 package com.example.app
 
+import android.Manifest
 import android.accounts.AccountManager
 import android.app.Activity
 import android.app.Notification
@@ -9,10 +10,14 @@ import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -21,12 +26,15 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val REQ_PICK_GOOGLE_ACCOUNT = 9401
+        private const val REQ_RECORD_AUDIO = 9402
     }
 
     private var overlayChannel: MethodChannel? = null
     private var notifChannel: MethodChannel? = null
     private var nativeAuthChannel: MethodChannel? = null
+    private var voiceCallChannel: MethodChannel? = null
     private var pendingGoogleAccountResult: MethodChannel.Result? = null
+    private var pendingMicPermissionResult: MethodChannel.Result? = null
     private var pendingLaunchBookingId: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -190,6 +198,68 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+        }
+
+        voiceCallChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.shramsetu/voice_call"
+        ).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "hasMicrophonePermission" -> {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        result.success(granted)
+                    }
+                    "ensureMicrophonePermission" -> {
+                        val granted = ContextCompat.checkSelfPermission(
+                            this,
+                            Manifest.permission.RECORD_AUDIO
+                        ) == PackageManager.PERMISSION_GRANTED
+                        if (granted) {
+                            result.success(true)
+                        } else if (pendingMicPermissionResult != null) {
+                            result.success(false)
+                        } else {
+                            pendingMicPermissionResult = result
+                            ActivityCompat.requestPermissions(
+                                this,
+                                arrayOf(Manifest.permission.RECORD_AUDIO),
+                                REQ_RECORD_AUDIO
+                            )
+                        }
+                    }
+                    "setSpeakerphone" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        try {
+                            val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                            audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+                            @Suppress("DEPRECATION")
+                            audioManager.isSpeakerphoneOn = enabled
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_RECORD_AUDIO) {
+            val callback = pendingMicPermissionResult
+            pendingMicPermissionResult = null
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            callback?.success(granted)
         }
     }
 

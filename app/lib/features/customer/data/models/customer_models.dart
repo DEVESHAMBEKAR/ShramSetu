@@ -1,3 +1,5 @@
+import '../../../worker/data/models/worker_models.dart';
+
 class ServiceCategory {
   final String id;
   final String name;
@@ -49,6 +51,16 @@ class Worker {
   final List<String> languages;
   final List<String> serviceAreas;
 
+  // Canonical DB-generated Worker ID fields (never raw UUID / random hash)
+  final String? workerCode;
+  final int? workerSerial;
+  final String countryCode;
+  final String? guildId;
+  final String? federationRefId;
+  final String? federationName;
+  final String? district;
+  final String? city;
+
   const Worker({
     required this.id,
     required this.name,
@@ -71,7 +83,37 @@ class Worker {
     this.insuranceAmount,
     this.languages = const [],
     this.serviceAreas = const [],
+    this.workerCode,
+    this.workerSerial,
+    this.countryCode = 'IN',
+    this.guildId,
+    this.federationRefId,
+    this.federationName,
+    this.district,
+    this.city,
   });
+
+  /// Returns only the canonical generated Worker ID (e.g. `SS-IN-PUN-000002`),
+  /// or `null` if not yet assigned — never falls back to raw UUID or random hash.
+  String? get generatedWorkerId {
+    final wc = workerCode?.trim();
+    if (wc != null && wc.startsWith('SS-')) return wc;
+    final gid = guildId?.trim();
+    if (gid != null && gid.startsWith('SS-')) return gid;
+    if (workerSerial != null && workerSerial! > 0) {
+      return WorkerProfile.formatStructuredWorkerCode(
+        countryCode: countryCode,
+        federationRefId: federationRefId ?? federationId,
+        guildName: federationName,
+        district: district,
+        city: city,
+        serial: workerSerial!,
+      );
+    }
+    return null;
+  }
+
+  String get formattedWorkerId => generatedWorkerId ?? '';
 
   /// Compatibility getter for screens expecting worker.area (maps to locationTag)
   String? get area => locationTag.isNotEmpty ? locationTag : null;

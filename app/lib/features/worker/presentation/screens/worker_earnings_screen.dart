@@ -12,6 +12,7 @@ import '../../../../core/services/local_storage_service.dart';
 import '../../../../core/localization/locale_controller.dart';
 import '../../../../core/localization/app_strings.dart';
 import '../../../../core/services/worker_earnings_slip_service.dart';
+import '../../../../shared/widgets/state_views.dart';
 
 class _EarningsData {
   final WorkerProfile worker;
@@ -181,9 +182,7 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
           return Scaffold(
             backgroundColor: AppColors.background,
             appBar: _buildAppBar('#101'),
-            body: const Center(
-              child: CircularProgressIndicator(color: AppColors.primary),
-            ),
+            body: const AppLoadingView(message: 'Loading earnings & ledger...'),
           );
         }
 
@@ -191,31 +190,10 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
           return Scaffold(
             backgroundColor: AppColors.background,
             appBar: _buildAppBar('#101'),
-            body: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.spacingLg),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(Icons.error_outline, size: 48, color: AppColors.error),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Failed to load earnings: ${snapshot.error}',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontSize: 14, color: AppColors.onSurfaceVariant),
-                    ),
-                    const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: _refreshData,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: AppColors.primary,
-                        foregroundColor: AppColors.onPrimary,
-                      ),
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                ),
-              ),
+            body: AppErrorView(
+              title: 'Unable to Load Earnings',
+              message: snapshot.error.toString(),
+              onRetry: _refreshData,
             ),
           );
         }
@@ -225,7 +203,7 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
         final releasedPayments = data.releasedPayments;
         final allBookings = data.allBookings;
         final workerName = worker.name.isNotEmpty ? worker.name : 'Artisan';
-        final guildId = worker.guildId.isNotEmpty ? worker.guildId : '101';
+        final guildId = worker.formattedWorkerId;
 
         // 1. Unify all completed / released items
         final List<_SettledPayoutItem> allSettledItems = [];
@@ -439,7 +417,7 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
                     const SizedBox(width: 5),
                     Expanded(
                       child: Text(
-                        '$guildDistrict GUILD #$guildId',
+                        '$guildDistrict GUILD • $guildId',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -1253,7 +1231,7 @@ class _WorkerEarningsScreenState extends State<WorkerEarningsScreen> {
                       ],
                     ),
                     Text(
-                      '$workerName • ShramSetu Member #$guildId',
+                      '$workerName • Worker ID: $guildId',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 11, color: AppColors.onSurfaceVariant),

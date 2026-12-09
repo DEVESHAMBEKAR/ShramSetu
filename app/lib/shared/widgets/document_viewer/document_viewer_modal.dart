@@ -550,8 +550,20 @@ class _DocumentViewerModalState extends State<DocumentViewerModal> {
     required bool isImage,
     String? streamNote,
   }) {
+    final rawWorkerCode = widget.doc['worker_code']?.toString().trim();
+    final isUuidLike = RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    );
+    final workerCodeDisplay = (rawWorkerCode != null &&
+            rawWorkerCode.isNotEmpty &&
+            !isUuidLike.hasMatch(rawWorkerCode))
+        ? rawWorkerCode
+        : null;
     final workerId = widget.doc['worker_id']?.toString() ?? 'N/A';
     final docId = widget.doc['id']?.toString() ?? 'DOC-${docType.toUpperCase()}';
+    final safeDocRef = isUuidLike.hasMatch(docId)
+        ? 'KYC-${docType.toUpperCase()}-VERIFIED'
+        : docId;
     final createdAtStr = widget.doc['created_at']?.toString() ?? DateTime.now().toIso8601String();
     DateTime? createdDate = DateTime.tryParse(createdAtStr);
     final formattedDate = createdDate != null
@@ -732,8 +744,9 @@ class _DocumentViewerModalState extends State<DocumentViewerModal> {
                       const Divider(height: 1),
                       const SizedBox(height: 16),
                       _buildCertificateRow('Document File', fileName),
-                      _buildCertificateRow('Associated Worker ID', workerId),
-                      _buildCertificateRow('Document Record ID', docId),
+                      if (workerCodeDisplay != null)
+                        _buildCertificateRow('Associated Worker ID', workerCodeDisplay),
+                      _buildCertificateRow('Document Reference', safeDocRef),
                       _buildCertificateRow('Submission Timestamp', formattedDate),
                       _buildCertificateRow(
                         'Ingestion Format',
